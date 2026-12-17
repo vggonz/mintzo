@@ -5,11 +5,11 @@ struct ContactsView: View {
     let model: AppModel
     @State private var searchText = ""
 
-    private var filtered: [DemoContact] {
+    private var filtered: [Contact] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return model.contacts }
         return model.contacts.filter {
-            $0.name.localizedCaseInsensitiveContains(query) || $0.jid.localizedCaseInsensitiveContains(query)
+            $0.displayName.localizedCaseInsensitiveContains(query) || $0.jid.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -18,9 +18,11 @@ struct ContactsView: View {
             List(filtered) { contact in
                 NavigationLink(value: contact.jid) {
                     HStack(spacing: 12) {
-                        AvatarView(name: contact.name, seed: contact.jid, size: 44, isOnline: contact.isOnline)
+                        AvatarView(
+                            name: contact.displayName, seed: contact.jid, size: 44,
+                            isOnline: model.onlineJids.contains(contact.jid))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: contact.name).font(.headline)
+                            Text(verbatim: contact.displayName).font(.headline)
                             Text(verbatim: contact.jid).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
@@ -30,8 +32,15 @@ struct ContactsView: View {
             .listStyle(.plain)
             .navigationTitle("Contacts")
             .searchable(text: $searchText, prompt: Text("Search contacts"))
+            .overlay {
+                if model.contacts.isEmpty {
+                    ContentUnavailableView(
+                        "No contacts yet", systemImage: "person.2",
+                        description: Text("Your contacts appear here once the server sends your roster."))
+                }
+            }
             .navigationDestination(for: String.self) { jid in
-                ChatLoaderView(model: model, jid: jid, title: model.contacts.first { $0.jid == jid }?.name)
+                ChatLoaderView(model: model, jid: jid, title: model.contacts.first { $0.jid == jid }?.displayName)
             }
         }
     }

@@ -1,22 +1,18 @@
 import Foundation
 
-public struct DemoContact: Sendable, Equatable, Identifiable {
-    public var id: String { jid }
-    public let jid: String
-    public let name: String
-    public let isOnline: Bool
-}
-
-/// Sample data used until the XMPP connection exists, and for UI development without a server.
+/// Sample data used for UI development without a server ("Try demo" on the sign-in screen).
 public enum DemoSeeder {
     public static let accountJid = "you@mintza.demo"
     public static let accountName = "You"
 
-    public static let contacts: [DemoContact] = [
-        DemoContact(jid: "alice@mintza.demo", name: "Alice Martin", isOnline: true),
-        DemoContact(jid: "bob@mintza.demo", name: "Bob Keller", isOnline: false),
-        DemoContact(jid: "carol@mintza.demo", name: "Carol Ndiaye", isOnline: true),
-        DemoContact(jid: "dani@mintza.demo", name: "Dani Etxeberria", isOnline: false),
+    /// Contacts that look online in demo mode.
+    public static let onlineJids: Set<String> = ["alice@mintza.demo", "carol@mintza.demo"]
+
+    private static let contactSeeds: [(jid: String, name: String)] = [
+        ("alice@mintza.demo", "Alice Martin"),
+        ("bob@mintza.demo", "Bob Keller"),
+        ("carol@mintza.demo", "Carol Ndiaye"),
+        ("dani@mintza.demo", "Dani Etxeberria"),
     ]
 
     @discardableResult
@@ -24,6 +20,11 @@ public enum DemoSeeder {
         let account = try await store.upsertAccount(jid: accountJid, displayName: accountName)
         let accountId = account.id!
         var counter = 0
+
+        for seed in contactSeeds {
+            try await store.upsertContact(
+                Contact(accountId: accountId, jid: seed.jid, name: seed.name, subscription: .both, updatedAt: now))
+        }
 
         func nextId() -> String {
             counter += 1

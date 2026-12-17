@@ -1,8 +1,11 @@
+import MintzaCore
 import SwiftUI
 
 struct SettingsView: View {
     let model: AppModel
+    let launch: AppLaunch
     @AppStorage("omemoByDefault") private var omemoByDefault = true
+    @State private var confirmsSignOut = false
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
@@ -23,9 +26,24 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.vertical, 4)
+
+                    if model.isDemo {
+                        Button("Sign in with your account") { launch.leaveDemo() }
+                    } else {
+                        HStack(spacing: 8) {
+                            Circle().fill(model.connectionStatus.indicatorColor).frame(width: 9, height: 9)
+                            Text(verbatim: model.connectionStatus.label).font(.subheadline)
+                        }
+                        .accessibilityElement(children: .combine)
+                        NavigationLink("Server features") { ServerFeaturesView(model: model) }
+                        Button("Sign out", role: .destructive) { confirmsSignOut = true }
+                            .disabled(launch.isSigningOut)
+                    }
+                } header: {
+                    Text("Account")
                 } footer: {
                     if model.isDemo {
-                        Text("You are viewing sample data. Connecting to an XMPP server arrives in the next milestone.")
+                        Text("You are viewing sample data. Sign in to use your own XMPP account.")
                     }
                 }
 
@@ -47,12 +65,17 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Version", value: appVersion)
-                    NavigationLink("Diagnostics") { DiagnosticsView() }
+                    NavigationLink("Diagnostics") { DiagnosticsView(session: model.session) }
                 } header: {
                     Text("About")
                 }
             }
             .navigationTitle("Settings")
+            .confirmationDialog("Sign out of \(model.myJid)?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { Task { await launch.signOut() } }
+            } message: {
+                Text("Chats and contacts stored on this device will be removed. Your server keeps your account.")
+            }
         }
     }
 }

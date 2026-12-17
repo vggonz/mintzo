@@ -12,8 +12,9 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 |---|---|
 | CI pipeline → unsigned IPA | Done (first build: 1m52s on `xcode-27`) |
 | Domain core + database (Linux tests) | Done |
-| UI shell with demo data, es/en localization | In progress (needs a device check) |
-| XMPP connection, chats, groups, reactions, OMEMO, files, calls | Planned |
+| UI shell with demo data, es/en localization | Done (installed and checked on a device) |
+| XMPP connection (sign-in, roster, presence, reconnection) | In progress (written; awaiting a CI build and a device check against a real server) |
+| Chats, groups, reactions, OMEMO, files, calls | Planned |
 | Push notifications | Prepared; blocked until a paid developer account |
 
 ## Planned features

@@ -1,47 +1,68 @@
 import Foundation
 import MintzaCore
+import MintzaXMPP
 import Observation
 
-/// Root application state shared by all screens. For now it runs on demo data; the XMPP
-/// session replaces `isDemo` and the simulated delivery later.
+/// Root application state shared by all screens. It runs either on a live XMPP session or on demo data.
 @MainActor
 @Observable
 final class AppModel {
     let store: ChatStore
     let account: Account
-    let isDemo: Bool
-    let contacts: [DemoContact]
+    /// `nil` in demo mode.
+    let session: XMPPAccountSession?
 
     private(set) var conversations: [ConversationListItem] = []
+    private(set) var contacts: [Contact] = []
     var errorMessage: String?
 
-    @ObservationIgnored private var observationTask: Task<Void, Never>?
+    @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
 
-    init(store: ChatStore, account: Account, isDemo: Bool, contacts: [DemoContact] = []) {
+    init(store: ChatStore, account: Account, session: XMPPAccountSession?) {
         self.store = store
         self.account = account
-        self.isDemo = isDemo
-        self.contacts = contacts
+        self.session = session
     }
 
+    var isDemo: Bool { session == nil }
     var myJid: String { account.jid }
     var accountId: Int64 { account.id ?? 0 }
     var unreadTotal: Int { conversations.filter { !$0.conversation.isMuted() }.reduce(0) { $0 + $1.conversation.unreadCount } }
+    /// Presence is unknown while the stream is down (nobody is shown online); it is kept in the session so a resumed stream restores it.
+    var onlineJids: Set<String> {
+        guard let session else { return DemoSeeder.onlineJids }
+        return session.status == .connected ? session.onlineJids : []
+    }
+    var connectionStatus: ConnectionStatus { session?.status ?? .connected }
 
     static func makeDemo() async throws -> AppModel {
         let store = ChatStore(database: try MintzaDatabase.inMemory())
         let account = try await DemoSeeder.seed(into: store)
-        return AppModel(store: store, account: account, isDemo: true, contacts: DemoSeeder.contacts)
+        return AppModel(store: store, account: account, session: nil)
     }
 
-    /// Starts the long-lived observation of the conversation list.
+    /// Starts the long-lived observation of the conversation list and the roster.
     func start() {
-        guard observationTask == nil else { return }
-        let stream = store.conversationListStream(accountId: accountId)
-        observationTask = Task { [weak self] in
+        guard observationTasks.isEmpty else { return }
+        observationTasks = [
+            observe(store.conversationListStream(accountId: accountId)) { $0.conversations = $1 },
+            observe(store.contactsStream(accountId: accountId)) { $0.contacts = $1 },
+        ]
+    }
+
+    func stopObserving() {
+        observationTasks.forEach { $0.cancel() }
+        observationTasks = []
+    }
+
+    private func observe<Value: Sendable>(
+        _ stream: AsyncThrowingStream<Value, Error>, apply: @escaping @MainActor (AppModel, Value) -> Void
+    ) -> Task<Void, Never> {
+        Task { [weak self] in
             do {
-                for try await list in stream {
-                    self?.conversations = list
+                for try await value in stream {
+                    guard let self else { return }
+                    apply(self, value)
                 }
             } catch is CancellationError {
                 return

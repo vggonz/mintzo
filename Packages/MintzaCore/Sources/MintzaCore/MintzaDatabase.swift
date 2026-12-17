@@ -105,6 +105,19 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v2_contacts") { db in
+            try db.create(table: "contact") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("jid", .text).notNull()
+                t.column("name", .text)
+                t.column("subscription", .text).notNull().defaults(to: "none")
+                t.column("ask", .boolean).notNull().defaults(to: false)
+                t.column("groupsJSON", .text).notNull().defaults(to: "[]")
+                t.column("updatedAt", .datetime).notNull()
+                t.primaryKey(["accountId", "jid"])
+            }
+        }
+
         return migrator
     }
 }

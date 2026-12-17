@@ -2,33 +2,34 @@ import SwiftUI
 
 @main
 struct MintzaApp: App {
-    @State private var model: AppModel?
-    @State private var failure: String?
+    @State private var launch = AppLaunch()
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let model {
-                    RootView(model: model)
-                } else if let failure {
-                    ContentUnavailableView(
-                        "Couldn't start Mintza", systemImage: "exclamationmark.triangle", description: Text(failure))
-                } else {
-                    ProgressView()
-                }
-            }
-            .task { await bootstrap() }
+            AppContentView(launch: launch)
         }
     }
+}
 
-    private func bootstrap() async {
-        guard model == nil else { return }
-        do {
-            let demo = try await AppModel.makeDemo()
-            demo.start()
-            model = demo
-        } catch {
-            failure = error.localizedDescription
+private struct AppContentView: View {
+    let launch: AppLaunch
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+            switch launch.phase {
+            case .launching:
+                ProgressView()
+            case .needsLogin:
+                LoginView(launch: launch)
+            case .ready(let model):
+                RootView(model: model, launch: launch)
+            case .failed(let message):
+                ContentUnavailableView(
+                    "Couldn't start Mintza", systemImage: "exclamationmark.triangle", description: Text(message))
+            }
         }
+        .task { await launch.bootstrap() }
+        .onChange(of: scenePhase) { _, newPhase in launch.scenePhaseChanged(newPhase) }
     }
 }

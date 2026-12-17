@@ -4,12 +4,13 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 
 | Area | XEP / RFC | Source | Status |
 |---|---|---|---|
-| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-256/512, DirectTLS 0368 + STARTTLS | Martin | ⬜ |
-| Stream Management | 0198 | Martin | ⬜ |
-| Client State Indication | 0352 | Martin | ⬜ |
+| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-256/512, DirectTLS 0368 + STARTTLS | Martin | 🟨 awaiting device test |
+| Stream Management | 0198 | Martin | 🟨 awaiting device test |
+| Client State Indication | 0352 | Martin | 🟨 awaiting device test |
 | Message Carbons | 0280 | Martin | ⬜ |
 | Message Archive Management (MAM) | 0313 | Martin | ⬜ |
-| Disco / Caps / PEP | 0030 / 0115 / 0163 | Martin | ⬜ |
+| Disco / Caps / PEP | 0030 / 0115 / 0163 | Martin | 🟨 disco + caps awaiting device test; PEP ⬜ |
+| Ping / Software Version | 0199 / 0092 | Martin | 🟨 awaiting device test |
 | Stable IDs | 0359 | Martin | ⬜ |
 | Chat states | 0085 | Martin | ⬜ |
 | Receipts / markers | 0184 / 0333 | Martin | ⬜ |

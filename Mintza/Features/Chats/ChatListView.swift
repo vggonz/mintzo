@@ -56,6 +56,7 @@ struct ChatListView: View {
                 }
             }
             .listStyle(.plain)
+            .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner(model: model) }
             .navigationTitle("Chats")
             .searchable(text: $searchText, prompt: Text("Search chats"))
             .toolbar {

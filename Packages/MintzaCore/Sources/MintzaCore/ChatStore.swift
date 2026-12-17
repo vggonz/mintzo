@@ -383,7 +383,7 @@ public struct ChatStore: Sendable {
         return Self.stream(observation, in: database.writer)
     }
 
-    private static func stream<Value: Sendable>(
+    static func stream<Value: Sendable>(
         _ observation: ValueObservation<ValueReducers.Fetch<Value>>, in writer: any DatabaseWriter
     ) -> AsyncThrowingStream<Value, Error> {
         AsyncThrowingStream { continuation in

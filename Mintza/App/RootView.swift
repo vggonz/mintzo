@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     let model: AppModel
+    let launch: AppLaunch
 
     var body: some View {
         TabView {
@@ -20,7 +21,7 @@ struct RootView: View {
             }
 
             Tab("Settings", systemImage: "gearshape.fill") {
-                SettingsView(model: model)
+                SettingsView(model: model, launch: launch)
             }
         }
         .alert(
