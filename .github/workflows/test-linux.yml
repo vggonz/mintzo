@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 15
     container: swift:6.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install system dependencies
         run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev pkg-config
       - name: Run MintzaCore tests

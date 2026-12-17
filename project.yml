@@ -24,8 +24,9 @@ packages:
     path: Packages/MintzaXMPP
   MintzaCalls:
     path: Packages/MintzaCalls
-  # Dynamic products from transitive dependencies are declared here as well so
-  # Xcode embeds them in the app. Versions must match the local packages.
+  # Products of transitive dependencies are declared here as well so Xcode
+  # embeds/links them in the app. Versions must match the local packages.
+  # WebRTC is a dynamic framework (embedded); libsignal links statically.
   libsignal:
     url: https://github.com/tigase/libsignal
     exactVersion: 1.0.0
@@ -72,3 +73,4 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"

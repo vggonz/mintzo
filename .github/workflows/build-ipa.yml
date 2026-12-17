@@ -30,7 +30,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Toolchain versions
         run: |
@@ -48,7 +48,7 @@ jobs:
         run: xcodegen generate --spec project.yml
 
       - name: Cache Swift packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .build/SourcePackages
           key: spm-${{ runner.os }}-${{ inputs.runner }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
@@ -93,7 +93,7 @@ jobs:
           grep -E "error:|warning: unable to" build/xcodebuild.log | sort -u | head -60 || true
 
       - name: Upload IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Mintza-unsigned-ipa
           path: build/Mintza-unsigned.ipa
@@ -102,7 +102,7 @@ jobs:
 
       - name: Upload build log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: xcodebuild-log
           path: build/xcodebuild.log

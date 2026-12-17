@@ -14,6 +14,8 @@ On private repositories macOS minutes count ~10× compared to Linux (≈$0.062/m
 
 ## Measurements (fill in after each build)
 
-| Date | Workflow | Runner | Duration | Notes |
-|---|---|---|---|---|
-| — | — | — | — | — |
+GitHub bills each job rounded up to whole minutes, times the macOS multiplier (10× on private repos).
+
+| Date | Workflow | Runner | Duration | Billed (Actions min) | Notes |
+|---|---|---|---|---|---|
+| 2026-12-17 | Build IPA (Release) | xcode-27 (Xcode 27.1, SDK iphoneos27.1) | 1m 52s | ≈20 (2 min × 10) | Cold cache; hello app + Martin, MartinOMEMO, GRDB, WebRTC. IPA 8 MB. |
