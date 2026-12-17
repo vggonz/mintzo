@@ -4,7 +4,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 
 | Area | XEP / RFC | Source | Status |
 |---|---|---|---|
-| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-1/-SHA-256, DirectTLS 0368 + STARTTLS | Martin | 🟨 awaiting device test |
+| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-1/-SHA-256, DirectTLS 0368 + STARTTLS (TLS 1.2/1.3 through OpenSSL) | Martin + MintzaTLS | 🟨 awaiting device test |
 | Stream Management | 0198 | Martin | 🟨 awaiting device test |
 | Client State Indication | 0352 | Martin | 🟨 awaiting device test |
 | Message Carbons | 0280 | Martin | ⬜ |
@@ -63,7 +63,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | Channel search | search.jabber.network | Custom | 12 | ⬜ |
 | Dynamic tags | Roster groups shown as tags | UI | 12 | ⬜ |
 | iOS Contacts integration | Match address-book entries with roster contacts | UI | 12 | ⬜ |
-| SASL channel binding | SCRAM-*-PLUS (0440 / RFC 9266): Martin offers SHA-1/-256 only, so this needs a custom SASL mechanism and a TLS exporter | **Custom** | 12 | ⬜ |
+| SASL channel binding | SCRAM-*-PLUS (0440 / RFC 9266): Martin offers SHA-1/-256 only, so this needs a custom SASL mechanism and the TLS exporter, which the OpenSSL engine in `MintzaTLS` can provide (`SSL_export_keying_material`) | **Custom** | 12 | ⬜ |
 | 0027 | Current Jabber OpenPGP Usage (legacy, superseded by OMEMO) | **Custom** (needs a PGP library) | 12 | ⬜ |
 | UnifiedPush | Android only | — | — | not applicable |
 

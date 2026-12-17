@@ -1,4 +1,4 @@
 FROM swift:6.1
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libsqlite3-dev pkg-config \
+    && apt-get install -y --no-install-recommends libsqlite3-dev libssl-dev openssl pkg-config \
     && rm -rf /var/lib/apt/lists/*

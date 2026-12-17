@@ -26,13 +26,16 @@ packages:
     path: Packages/MintzaCalls
   # Products of transitive dependencies are declared here as well so Xcode
   # embeds/links them in the app. Versions must match the local packages.
-  # WebRTC is a dynamic framework (embedded); libsignal links statically.
+  # WebRTC and OpenSSL are dynamic frameworks (embedded); libsignal links statically.
   libsignal:
     url: https://github.com/tigase/libsignal
     exactVersion: 1.0.0
   WebRTC:
     url: https://github.com/stasel/WebRTC
     exactVersion: 159.0.0
+  OpenSSL:
+    url: https://github.com/krzyzanowskim/OpenSSL-Package
+    exactVersion: 3.6.5000
 
 targets:
   Mintza:
@@ -48,6 +51,7 @@ targets:
       - package: MintzaCalls
       - package: libsignal
       - package: WebRTC
+      - package: OpenSSL
     info:
       path: Mintza/Resources/Info.plist
       properties:

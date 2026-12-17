@@ -2,9 +2,10 @@ import Foundation
 import Network
 import Security
 
-/// Replays the stages of an XMPP connection one by one, each with a different networking API, so that a failed
-/// sign-in shows which stage breaks: plain XMPP over Network.framework, the STARTTLS upgrade over CFStream
-/// exactly as Martin does it, and Direct TLS over Network.framework. Results are lines for the connection log.
+/// Probes a server through the system networking stack (Network.framework) independently of the XMPP library,
+/// so that a failed sign-in can be told apart from a server or network problem: plain XMPP up to the STARTTLS
+/// offer and Direct TLS with the negotiated protocol, cipher and certificate. Results are lines for the
+/// connection log.
 enum TLSLab {
     static func run(host: String, domain: String) async -> [String] {
         await withTaskGroup(of: (Int, String).self) { group in
@@ -12,16 +13,13 @@ enum TLSLab {
                 (0, "Lab XMPP \(host):5222 (Network.framework): \(await plainXMPP(host: host, port: 5222, domain: domain))")
             }
             group.addTask {
-                (1, "Lab STARTTLS \(host):5222 (CFStream, as Martin does): \(await cfStreamStartTLS(host: host, port: 5222, domain: domain))")
+                (1, "Lab Direct TLS \(host):5223 (Network.framework): \(await directTLS(host: host, port: 5223, serverName: domain, trustAnyCertificate: false))")
             }
             group.addTask {
-                (2, "Lab Direct TLS \(host):5223 (Network.framework): \(await directTLS(host: host, port: 5223, serverName: domain, trustAnyCertificate: false))")
+                (2, "Lab Direct TLS \(host):5223 (Network.framework, any certificate): \(await directTLS(host: host, port: 5223, serverName: domain, trustAnyCertificate: true))")
             }
             group.addTask {
-                (3, "Lab Direct TLS \(host):5223 (Network.framework, any certificate): \(await directTLS(host: host, port: 5223, serverName: domain, trustAnyCertificate: true))")
-            }
-            group.addTask {
-                (4, "Lab HTTPS \(host):443 (Network.framework): \(await directTLS(host: host, port: 443, serverName: domain, trustAnyCertificate: false))")
+                (3, "Lab HTTPS \(host):443 (Network.framework): \(await directTLS(host: host, port: 443, serverName: domain, trustAnyCertificate: false))")
             }
             var collected: [(Int, String)] = []
             for await line in group { collected.append(line) }
@@ -37,19 +35,6 @@ enum TLSLab {
         return await withCheckedContinuation { continuation in
             let probe = PlainProbe(host: host, port: nwPort, domain: domain) { continuation.resume(returning: $0) }
             probe.start(timeout: timeout)
-        }
-    }
-
-    // MARK: STARTTLS through CFStream
-
-    /// The same steps as Martin's socket connector: plain streams, features, `<starttls/>`, then the SSL settings
-    /// set on the already open streams. Any stream error is reported with its domain and code.
-    static func cfStreamStartTLS(host: String, port: Int, domain: String, timeout: TimeInterval = 8) async -> String {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async {
-                let trial = StreamTrial(host: host, port: port, domain: domain) { continuation.resume(returning: $0) }
-                trial.start(timeout: timeout)
-            }
         }
     }
 
@@ -244,182 +229,5 @@ private final class PlainProbe: @unchecked Sendable {
         guard gate.claim() else { return }
         connection.cancel()
         completion(text)
-    }
-}
-
-/// Runs on the main run loop like Martin's connector does.
-private final class StreamTrial: NSObject, StreamDelegate, @unchecked Sendable {
-    private enum Stage: String {
-        case plain = "plain stream"
-        case awaitingProceed = "waiting for <proceed/>"
-        case secured = "TLS handshake"
-    }
-
-    private let host: String
-    private let port: Int
-    private let domain: String
-    private let completion: (String) -> Void
-    private let started = Date()
-    private var input: InputStream?
-    private var output: OutputStream?
-    private var stage = Stage.plain
-    private var buffer = ""
-    private var features = ""
-    private var trustNote: String?
-    private var pending: [UInt8] = []
-    private var finished = false
-
-    init(host: String, port: Int, domain: String, completion: @escaping (String) -> Void) {
-        self.host = host
-        self.port = port
-        self.domain = domain
-        self.completion = completion
-        super.init()
-    }
-
-    private var elapsed: String { String(format: "%.1f s", Date().timeIntervalSince(started)) }
-
-    func start(timeout: TimeInterval) {
-        var inStream: InputStream?
-        var outStream: OutputStream?
-        Stream.getStreamsToHost(withName: host, port: port, inputStream: &inStream, outputStream: &outStream)
-        guard let inStream, let outStream else {
-            finish("could not create the streams")
-            return
-        }
-        input = inStream
-        output = outStream
-        for stream in [inStream, outStream] as [Stream] {
-            stream.delegate = self
-            stream.schedule(in: .main, forMode: .default)
-        }
-        enqueue(TLSLab.streamOpening(domain: domain))
-        inStream.open()
-        outStream.open()
-        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [self] in
-            finish("no progress within \(Int(timeout)) s while in stage \"\(stage.rawValue)\" (\(TLSLab.snippet(buffer)))")
-        }
-    }
-
-    func stream(_ aStream: Stream, handle eventCode: Stream.Event) {
-        guard !finished else { return }
-        switch eventCode {
-        case .errorOccurred:
-            finish("stream error after \(elapsed) in stage \"\(stage.rawValue)\": \(Self.describe(aStream.streamError))")
-        case .endEncountered:
-            finish("server closed the connection after \(elapsed) in stage \"\(stage.rawValue)\" (\(TLSLab.snippet(buffer)))")
-        case .hasSpaceAvailable:
-            if stage == .secured { inspectTrust() }
-            flush()
-        case .hasBytesAvailable:
-            if aStream === input { readAvailable() }
-        default:
-            break
-        }
-    }
-
-    private func readAvailable() {
-        guard let input else { return }
-        var bytes = [UInt8](repeating: 0, count: 4096)
-        while input.hasBytesAvailable {
-            let count = input.read(&bytes, maxLength: bytes.count)
-            if count <= 0 { break }
-            buffer += String(decoding: bytes[0..<count], as: UTF8.self)
-        }
-        advance()
-    }
-
-    private func advance() {
-        switch stage {
-        case .plain:
-            guard buffer.contains("</stream:features>") else { return }
-            features = TLSLab.summarize(features: buffer)
-            guard buffer.contains("<starttls") else {
-                finish("no STARTTLS offered (\(features))")
-                return
-            }
-            stage = .awaitingProceed
-            buffer = ""
-            enqueue(TLSLab.startTLSRequest)
-        case .awaitingProceed:
-            if buffer.contains("<proceed") {
-                upgrade()
-            } else if buffer.contains("<failure") {
-                finish("server refused STARTTLS (\(TLSLab.snippet(buffer)))")
-            }
-        case .secured:
-            inspectTrust()
-            guard buffer.contains("</stream:features>") else { return }
-            let note = trustNote ?? "peer trust unavailable"
-            finish("TLS established after \(elapsed); \(note); features inside TLS: \(TLSLab.summarize(features: buffer))")
-        }
-    }
-
-    /// The same calls as Martin's `configureTLS`, on streams that are already open.
-    private func upgrade() {
-        guard let input, let output else { return }
-        let settings: NSDictionary = NSDictionary(
-            objects: [StreamSocketSecurityLevel.negotiatedSSL, domain, kCFBooleanFalse as Any],
-            forKeys: [kCFStreamSSLLevel as NSString, kCFStreamSSLPeerName as NSString, kCFStreamSSLValidatesCertificateChain as NSString])
-        let key = CFStreamPropertyKey(rawValue: kCFStreamPropertySSLSettings)
-        let readOK = CFReadStreamSetProperty(input as CFReadStream, key, settings as CFTypeRef)
-        let writeOK = CFWriteStreamSetProperty(output as CFWriteStream, key, settings as CFTypeRef)
-        if !readOK || !writeOK { finish("could not apply the SSL settings (input \(readOK), output \(writeOK))"); return }
-        input.open()
-        output.open()
-        stage = .secured
-        buffer = ""
-        enqueue(TLSLab.streamOpening(domain: domain))
-    }
-
-    /// Checks the certificate the way Martin does (client policy) and the way it should be done (server policy).
-    private func inspectTrust() {
-        guard trustNote == nil,
-              let value = input?.property(forKey: Stream.PropertyKey(rawValue: kCFStreamPropertySSLPeerTrust as String)),
-              CFGetTypeID(value as AnyObject) == SecTrustGetTypeID()
-        else { return }
-        let trust = value as! SecTrust
-        let chain = (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? []
-        guard let leaf = chain.first else { return }
-
-        SecTrustSetPolicies(trust, SecPolicyCreateSSL(false, domain as CFString))
-        let martinAccepts = SecTrustEvaluateWithError(trust, nil)
-        let serverPolicyAccepts = ServerTrust.isTrusted(trust, domain: domain)
-        let subject = SecCertificateCopySubjectSummary(leaf).map { $0 as String } ?? "unknown"
-        trustNote = "certificate \(subject) (\(chain.count) in chain), server policy "
-            + "\(serverPolicyAccepts ? "accepts" : "REJECTS"), Martin's client policy \(martinAccepts ? "accepts" : "REJECTS")"
-    }
-
-    /// Outgoing text waits here until the stream can take it: right after the TLS settings are applied it can't yet.
-    private func enqueue(_ text: String) {
-        pending += Array(text.utf8)
-        flush()
-    }
-
-    private func flush() {
-        guard let output, !pending.isEmpty, output.hasSpaceAvailable else { return }
-        let written = output.write(pending, maxLength: pending.count)
-        if written < 0 {
-            finish("write failed in stage \"\(stage.rawValue)\": \(Self.describe(output.streamError))")
-        } else {
-            pending.removeFirst(written)
-        }
-    }
-
-    private func finish(_ text: String) {
-        guard !finished else { return }
-        finished = true
-        for stream in [input, output] as [Stream?] {
-            stream?.delegate = nil
-            stream?.close()
-            stream?.remove(from: .main, forMode: .default)
-        }
-        completion(text)
-    }
-
-    private static func describe(_ error: Error?) -> String {
-        guard let error else { return "no error information" }
-        let nsError = error as NSError
-        return "\(nsError.domain) \(nsError.code) (\(nsError.localizedDescription))"
     }
 }
