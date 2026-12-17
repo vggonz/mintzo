@@ -1,0 +1,195 @@
+import XCTest
+@testable import MintzaCore
+
+final class ChatStoreTests: XCTestCase {
+    private var store: ChatStore!
+    private var account: Account!
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    override func setUp() async throws {
+        store = ChatStore(database: try MintzaDatabase.inMemory())
+        account = try await store.upsertAccount(jid: "me@example.org")
+    }
+
+    private func incoming(
+        _ stanzaId: String, serverId: String? = nil, body: String = "hello", at offset: TimeInterval = 0,
+        direction: MessageDirection = .incoming, conversation: String = "bob@example.org",
+        kind: ConversationKind = .chat, sender: String = "bob@example.org", unread: Bool = true
+    ) -> IncomingMessage {
+        IncomingMessage(
+            accountId: account.id!, conversationJid: conversation, kind: kind, stanzaId: stanzaId,
+            serverId: serverId, senderJid: sender, direction: direction, body: body,
+            sentAt: t0 + offset, countsAsUnread: unread)
+    }
+
+    func testUpsertAccountIsIdempotent() async throws {
+        let again = try await store.upsertAccount(jid: "me@example.org", displayName: "Me")
+        XCTAssertEqual(again.id, account.id)
+        XCTAssertEqual(again.displayName, "Me")
+    }
+
+    func testIngestInsertsAndTracksUnreadAndLastMessage() async throws {
+        let first = try await store.ingest(incoming("m1", at: 0))
+        let second = try await store.ingest(incoming("m2", body: "second", at: 10))
+        guard case .inserted = first, case .inserted = second else { return XCTFail("expected inserted") }
+
+        var items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].conversation.unreadCount, 2)
+        XCTAssertEqual(items[0].lastBody, "second")
+
+        try await store.markRead(conversationId: items[0].conversation.id!)
+        items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(items[0].conversation.unreadCount, 0)
+    }
+
+    func testOldHistoryDoesNotReplaceLastMessageNorCountUnread() async throws {
+        _ = try await store.ingest(incoming("new", body: "newer", at: 100))
+        _ = try await store.ingest(incoming("old", serverId: "arch-1", body: "older", at: 1, unread: false))
+        let items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(items[0].lastBody, "newer")
+        XCTAssertEqual(items[0].conversation.unreadCount, 1)
+    }
+
+    func testDuplicateByServerId() async throws {
+        _ = try await store.ingest(incoming("a", serverId: "S1"))
+        let again = try await store.ingest(incoming("a2", serverId: "S1"))
+        guard case .duplicate = again else { return XCTFail("expected duplicate: \(again)") }
+        let rows = try await store.messageRows(conversationId: again.message.conversationId, myKey: "me@example.org")
+        XCTAssertEqual(rows.count, 1)
+    }
+
+    func testOutgoingEchoMergesAndCompletesServerId() async throws {
+        let queued = try await store.queueOutgoing(
+            accountId: account.id!, conversationJid: "room@muc.example.org", kind: .groupchat,
+            myJid: "me@example.org", stanzaId: "out-1", body: "hello room", now: t0)
+        XCTAssertEqual(queued.status, .pending)
+
+        let echo = try await store.ingest(incoming(
+            "out-1", serverId: "muc-9", body: "hello room", direction: .outgoing,
+            conversation: "room@muc.example.org", kind: .groupchat, sender: "me@example.org"))
+        guard case .merged(let merged) = echo else { return XCTFail("expected merged: \(echo)") }
+        XCTAssertEqual(merged.serverId, "muc-9")
+        XCTAssertEqual(merged.status, .sent)
+        let rows = try await store.messageRows(conversationId: merged.conversationId, myKey: "me@example.org")
+        XCTAssertEqual(rows.count, 1)
+    }
+
+    func testStatusOnlyMovesForward() async throws {
+        let queued = try await store.queueOutgoing(
+            accountId: account.id!, conversationJid: "bob@example.org", kind: .chat,
+            myJid: "me@example.org", stanzaId: "o1", body: "x", now: t0)
+        let cid = queued.conversationId
+        var moved = try await store.updateStatus(conversationId: cid, stanzaId: "o1", to: .delivered)
+        XCTAssertTrue(moved)
+        moved = try await store.updateStatus(conversationId: cid, stanzaId: "o1", to: .sent)
+        XCTAssertFalse(moved)
+        moved = try await store.updateStatus(conversationId: cid, stanzaId: "o1", to: .failed)
+        XCTAssertFalse(moved)
+        moved = try await store.updateStatus(conversationId: cid, stanzaId: "o1", to: .displayed)
+        XCTAssertTrue(moved)
+    }
+
+    func testPendingOutgoingReturnsOnlyPendingInOrder() async throws {
+        for (id, offset) in [("p2", 20.0), ("p1", 10.0), ("p3", 30.0)] {
+            _ = try await store.queueOutgoing(
+                accountId: account.id!, conversationJid: "bob@example.org", kind: .chat,
+                myJid: "me@example.org", stanzaId: id, body: id, now: t0 + offset)
+        }
+        let cid = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat).id!
+        try await store.updateStatus(conversationId: cid, stanzaId: "p3", to: .sent)
+        let pending = try await store.pendingOutgoing(accountId: account.id!)
+        XCTAssertEqual(pending.map(\.stanzaId), ["p1", "p2"])
+    }
+
+    func testMessagePagingIsChronological() async throws {
+        for i in 0..<10 { _ = try await store.ingest(incoming("m\(i)", at: Double(i))) }
+        let cid = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat).id!
+        let page = try await store.messageRows(conversationId: cid, limit: 4, myKey: "me")
+        XCTAssertEqual(page.map(\.message.stanzaId), ["m6", "m7", "m8", "m9"])
+        let older = try await store.messageRows(conversationId: cid, before: t0 + 6, limit: 4, myKey: "me")
+        XCTAssertEqual(older.map(\.message.stanzaId), ["m2", "m3", "m4", "m5"])
+    }
+
+    func testAttachmentsAreStoredWithMessage() async throws {
+        var message = incoming("f1", body: "https://up.example.org/a.jpg")
+        message.attachments = [AttachmentDraft(url: "https://up.example.org/a.jpg", mimeType: "image/jpeg", byteSize: 1234, width: 640, height: 480)]
+        let result = try await store.ingest(message)
+        let rows = try await store.messageRows(conversationId: result.message.conversationId, myKey: "me")
+        XCTAssertEqual(rows[0].attachments.count, 1)
+        XCTAssertEqual(rows[0].attachments[0].mimeType, "image/jpeg")
+    }
+
+    func testFullTextSearch() async throws {
+        _ = try await store.ingest(incoming("s1", body: "Meet me at the café at ten"))
+        _ = try await store.ingest(incoming("s2", body: "Buy bread"))
+        let hits = try await store.search(accountId: account.id!, text: "cafe")
+        XCTAssertEqual(hits.map(\.stanzaId), ["s1"])
+        let none = try await store.search(accountId: account.id!, text: "   ")
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    // MARK: Reactions
+
+    func testReactionsReplaceSenderSetAndAggregate() async throws {
+        let m = try await store.ingest(incoming("r1", serverId: "S-r1")).message
+        let cid = m.conversationId
+
+        var result = try await store.applyReactions(
+            conversationId: cid, target: .stanzaId("r1"), senderKey: "bob@example.org", emojis: ["👍", "❤️"], at: t0 + 1)
+        XCTAssertEqual(result, .applied(messageId: m.id!))
+        _ = try await store.applyReactions(
+            conversationId: cid, target: .serverId("S-r1"), senderKey: "me@example.org", emojis: ["👍"], at: t0 + 2)
+
+        var rows = try await store.messageRows(conversationId: cid, myKey: "me@example.org")
+        XCTAssertEqual(rows[0].reactions.map(\.emoji), ["👍", "❤️"])
+        XCTAssertEqual(rows[0].reactions.map(\.count), [2, 1])
+        XCTAssertEqual(rows[0].reactions.map(\.reactedByMe), [true, false])
+
+        // Bob changes: now only 😂 (the full set replaces the previous one).
+        result = try await store.applyReactions(
+            conversationId: cid, target: .stanzaId("r1"), senderKey: "bob@example.org", emojis: ["😂"], at: t0 + 3)
+        XCTAssertEqual(result, .applied(messageId: m.id!))
+        rows = try await store.messageRows(conversationId: cid, myKey: "me@example.org")
+        XCTAssertEqual(Set(rows[0].reactions.map(\.emoji)), ["👍", "😂"])
+
+        // Empty set = retract all.
+        _ = try await store.applyReactions(
+            conversationId: cid, target: .stanzaId("r1"), senderKey: "bob@example.org", emojis: [], at: t0 + 4)
+        rows = try await store.messageRows(conversationId: cid, myKey: "me@example.org")
+        XCTAssertEqual(rows[0].reactions.map(\.emoji), ["👍"])
+    }
+
+    func testStaleAndUnknownReactionTargets() async throws {
+        let m = try await store.ingest(incoming("r2")).message
+        let cid = m.conversationId
+        _ = try await store.applyReactions(
+            conversationId: cid, target: .stanzaId("r2"), senderKey: "bob@example.org", emojis: ["👍"], at: t0 + 10)
+        let stale = try await store.applyReactions(
+            conversationId: cid, target: .stanzaId("r2"), senderKey: "bob@example.org", emojis: ["😂"], at: t0 + 5)
+        XCTAssertEqual(stale, .stale)
+        let unknown = try await store.applyReactions(
+            conversationId: cid, target: .stanzaId("nope"), senderKey: "bob@example.org", emojis: ["👍"], at: t0)
+        XCTAssertEqual(unknown, .unknownTarget)
+        let rows = try await store.messageRows(conversationId: cid, myKey: "me")
+        XCTAssertEqual(rows[0].reactions.map(\.emoji), ["👍"])
+    }
+
+    func testDeletingConversationCascades() async throws {
+        let m = try await store.ingest(incoming("c1")).message
+        _ = try await store.applyReactions(
+            conversationId: m.conversationId, target: .stanzaId("c1"), senderKey: "bob", emojis: ["👍"], at: t0)
+        try await store.database.writer.write { db in
+            try db.execute(sql: "DELETE FROM conversation")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM message"), 0)
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM reaction"), 0)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func firstValue<T: Sendable>(_ stream: AsyncThrowingStream<T, Error>) async throws -> T {
+        for try await value in stream { return value }
+        throw XCTSkip("empty stream")
+    }
+}

@@ -1,0 +1,110 @@
+import Foundation
+import GRDB
+
+/// SQLite database access (GRDB). The location is abstracted so it can be moved
+/// to an App Group once a paid Apple developer account is available.
+public final class MintzaDatabase: Sendable {
+    public let writer: any DatabaseWriter
+
+    private init(writer: any DatabaseWriter) throws {
+        self.writer = writer
+        try Self.migrator.migrate(writer)
+    }
+
+    public static func inMemory() throws -> MintzaDatabase {
+        try MintzaDatabase(writer: DatabaseQueue())
+    }
+
+    public static func open(at url: URL) throws -> MintzaDatabase {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(5)
+        return try MintzaDatabase(writer: DatabasePool(path: url.path, configuration: configuration))
+    }
+
+    static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+
+        migrator.registerMigration("v1_initial") { db in
+            try db.create(table: "account") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("jid", .text).notNull().unique()
+                t.column("displayName", .text)
+                t.column("isEnabled", .boolean).notNull().defaults(to: true)
+                t.column("createdAt", .datetime).notNull()
+            }
+
+            try db.create(table: "conversation") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("jid", .text).notNull()
+                t.column("kind", .text).notNull()
+                t.column("title", .text)
+                t.column("subject", .text)
+                t.column("avatarHash", .text)
+                t.column("isPinned", .boolean).notNull().defaults(to: false)
+                t.column("mutedUntil", .datetime)
+                t.column("unreadCount", .integer).notNull().defaults(to: 0)
+                t.column("lastMessageId", .integer)
+                t.column("lastActivityAt", .datetime).notNull()
+                t.column("omemoEnabled", .boolean).notNull().defaults(to: false)
+                t.column("createdAt", .datetime).notNull()
+                t.uniqueKey(["accountId", "jid"])
+            }
+
+            try db.create(table: "message") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("conversationId", .integer).notNull().references("conversation", onDelete: .cascade)
+                t.column("stanzaId", .text).notNull()
+                t.column("serverId", .text)
+                t.column("senderJid", .text).notNull()
+                t.column("senderNick", .text)
+                t.column("direction", .text).notNull()
+                t.column("body", .text).notNull()
+                t.column("sentAt", .datetime).notNull()
+                t.column("status", .text).notNull()
+                t.column("isEncrypted", .boolean).notNull().defaults(to: false)
+                t.column("replyToStanzaId", .text)
+                t.column("editedAt", .datetime)
+                t.column("isRetracted", .boolean).notNull().defaults(to: false)
+            }
+            try db.create(index: "message_on_conversation_sentAt", on: "message", columns: ["conversationId", "sentAt"])
+            try db.create(index: "message_on_conversation_stanzaId", on: "message", columns: ["conversationId", "stanzaId"])
+            try db.execute(sql: """
+                CREATE UNIQUE INDEX message_unique_serverId
+                ON message(conversationId, serverId) WHERE serverId IS NOT NULL
+                """)
+
+            try db.create(table: "attachment") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("messageId", .integer).notNull().indexed().references("message", onDelete: .cascade)
+                t.column("url", .text).notNull()
+                t.column("localPath", .text)
+                t.column("mimeType", .text)
+                t.column("fileName", .text)
+                t.column("byteSize", .integer)
+                t.column("width", .integer)
+                t.column("height", .integer)
+                t.column("durationMs", .integer)
+                t.column("encryptionSecret", .blob)
+            }
+
+            try db.create(table: "reaction") { t in
+                t.column("messageId", .integer).notNull().references("message", onDelete: .cascade)
+                t.column("senderKey", .text).notNull()
+                t.column("emoji", .text).notNull()
+                t.column("reactedAt", .datetime).notNull()
+                t.primaryKey(["messageId", "senderKey", "emoji"])
+            }
+
+            try db.create(virtualTable: "message_ft", using: FTS5()) { t in
+                t.synchronize(withTable: "message")
+                t.tokenizer = .unicode61()
+                t.column("body")
+            }
+        }
+
+        return migrator
+    }
+}

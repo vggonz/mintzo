@@ -1,0 +1,454 @@
+import Foundation
+import GRDB
+
+public struct AttachmentDraft: Sendable, Equatable {
+    public var url: String
+    public var mimeType: String?
+    public var fileName: String?
+    public var byteSize: Int64?
+    public var width: Int?
+    public var height: Int?
+    public var durationMs: Int?
+    public var encryptionSecret: Data?
+
+    public init(
+        url: String, mimeType: String? = nil, fileName: String? = nil, byteSize: Int64? = nil,
+        width: Int? = nil, height: Int? = nil, durationMs: Int? = nil, encryptionSecret: Data? = nil
+    ) {
+        self.url = url
+        self.mimeType = mimeType
+        self.fileName = fileName
+        self.byteSize = byteSize
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.encryptionSecret = encryptionSecret
+    }
+}
+
+/// Received message (live, via carbon or MAM) ready to be persisted.
+public struct IncomingMessage: Sendable {
+    public var accountId: Int64
+    public var conversationJid: String
+    public var kind: ConversationKind
+    public var stanzaId: String
+    public var serverId: String?
+    public var senderJid: String
+    public var senderNick: String?
+    public var direction: MessageDirection
+    public var body: String
+    public var sentAt: Date
+    public var isEncrypted: Bool
+    public var replyToStanzaId: String?
+    /// `false` for old MAM history or own messages.
+    public var countsAsUnread: Bool
+    public var attachments: [AttachmentDraft]
+
+    public init(
+        accountId: Int64, conversationJid: String, kind: ConversationKind, stanzaId: String,
+        serverId: String? = nil, senderJid: String, senderNick: String? = nil,
+        direction: MessageDirection, body: String, sentAt: Date, isEncrypted: Bool = false,
+        replyToStanzaId: String? = nil, countsAsUnread: Bool = true, attachments: [AttachmentDraft] = []
+    ) {
+        self.accountId = accountId
+        self.conversationJid = conversationJid
+        self.kind = kind
+        self.stanzaId = stanzaId
+        self.serverId = serverId
+        self.senderJid = senderJid
+        self.senderNick = senderNick
+        self.direction = direction
+        self.body = body
+        self.sentAt = sentAt
+        self.isEncrypted = isEncrypted
+        self.replyToStanzaId = replyToStanzaId
+        self.countsAsUnread = countsAsUnread
+        self.attachments = attachments
+    }
+}
+
+public enum IngestResult: Sendable, Equatable {
+    /// New message.
+    case inserted(Message)
+    /// Already existed (MUC echo, carbon or MAM copy of our own message); `serverId`/status were filled in.
+    case merged(Message)
+    /// Exact duplicate (same `serverId`).
+    case duplicate(Message)
+
+    public var message: Message {
+        switch self {
+        case .inserted(let m), .merged(let m), .duplicate(let m): return m
+        }
+    }
+}
+
+public enum ReactionApplyResult: Sendable, Equatable {
+    case applied(messageId: Int64)
+    case unknownTarget
+    /// A more recent update from the same sender already existed (out-of-order MAM).
+    case stale
+}
+
+public struct ConversationListItem: Sendable, Equatable, Identifiable, FetchableRecord {
+    public var conversation: Conversation
+    public var lastBody: String?
+    public var lastDirection: MessageDirection?
+    public var lastStatus: MessageStatus?
+
+    public var id: Int64 { conversation.id ?? 0 }
+
+    public init(row: Row) throws {
+        conversation = try Conversation(row: row)
+        lastBody = row["lastBody"]
+        lastDirection = row["lastDirection"]
+        lastStatus = row["lastStatus"]
+    }
+}
+
+public struct MessageRow: Sendable, Equatable, Identifiable {
+    public var message: Message
+    public var attachments: [Attachment]
+    public var reactions: [ReactionSummary]
+
+    public var id: Int64 { message.id ?? 0 }
+}
+
+/// Chat persistence operations. All are atomic (one transaction per call).
+public struct ChatStore: Sendable {
+    public let database: MintzaDatabase
+
+    public init(database: MintzaDatabase) {
+        self.database = database
+    }
+
+    // MARK: Accounts and conversations
+
+    public func upsertAccount(jid: String, displayName: String? = nil) async throws -> Account {
+        try await database.writer.write { db in
+            if var existing = try Account.filter(Column("jid") == jid).fetchOne(db) {
+                if let displayName, existing.displayName != displayName {
+                    existing.displayName = displayName
+                    try existing.update(db)
+                }
+                return existing
+            }
+            var account = Account(jid: jid, displayName: displayName)
+            try account.insert(db)
+            return account
+        }
+    }
+
+    @discardableResult
+    public func conversation(accountId: Int64, jid: String, kind: ConversationKind, title: String? = nil) async throws -> Conversation {
+        try await database.writer.write { db in
+            try Self.upsertConversation(db, accountId: accountId, jid: jid, kind: kind, title: title)
+        }
+    }
+
+    public func markRead(conversationId: Int64) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "UPDATE conversation SET unreadCount = 0 WHERE id = ?", arguments: [conversationId])
+        }
+    }
+
+    public func setPinned(conversationId: Int64, _ pinned: Bool) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "UPDATE conversation SET isPinned = ? WHERE id = ?", arguments: [pinned, conversationId])
+        }
+    }
+
+    public func setMuted(conversationId: Int64, until: Date?) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "UPDATE conversation SET mutedUntil = ? WHERE id = ?", arguments: [until, conversationId])
+        }
+    }
+
+    public func setOMEMOEnabled(conversationId: Int64, _ enabled: Bool) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "UPDATE conversation SET omemoEnabled = ? WHERE id = ?", arguments: [enabled, conversationId])
+        }
+    }
+
+    public func setSubject(conversationId: Int64, _ subject: String?) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "UPDATE conversation SET subject = ? WHERE id = ?", arguments: [subject, conversationId])
+        }
+    }
+
+    // MARK: Messages
+
+    public func ingest(_ incoming: IncomingMessage) async throws -> IngestResult {
+        try await database.writer.write { db in
+            let conversation = try Self.upsertConversation(
+                db, accountId: incoming.accountId, jid: incoming.conversationJid, kind: incoming.kind, title: nil)
+            let conversationId = conversation.id!
+
+            if let serverId = incoming.serverId,
+               let existing = try Message
+                .filter(Column("conversationId") == conversationId && Column("serverId") == serverId)
+                .fetchOne(db) {
+                return .duplicate(existing)
+            }
+
+            if var existing = try Message
+                .filter(Column("conversationId") == conversationId
+                        && Column("stanzaId") == incoming.stanzaId
+                        && Column("senderJid") == incoming.senderJid
+                        && Column("direction") == incoming.direction)
+                .fetchOne(db) {
+                var changed = false
+                if existing.serverId == nil, let serverId = incoming.serverId {
+                    existing.serverId = serverId
+                    changed = true
+                }
+                if existing.direction == .outgoing, existing.status.canTransition(to: .sent) {
+                    existing.status = .sent
+                    changed = true
+                }
+                if changed { try existing.update(db) }
+                return .merged(existing)
+            }
+
+            var message = Message(
+                conversationId: conversationId,
+                stanzaId: incoming.stanzaId,
+                serverId: incoming.serverId,
+                senderJid: incoming.senderJid,
+                senderNick: incoming.senderNick,
+                direction: incoming.direction,
+                body: incoming.body,
+                sentAt: incoming.sentAt,
+                status: incoming.direction == .outgoing ? .sent : .delivered,
+                isEncrypted: incoming.isEncrypted,
+                replyToStanzaId: incoming.replyToStanzaId
+            )
+            try message.insert(db)
+            for draft in incoming.attachments {
+                var attachment = Attachment(
+                    messageId: message.id!, url: draft.url, mimeType: draft.mimeType, fileName: draft.fileName,
+                    byteSize: draft.byteSize, width: draft.width, height: draft.height,
+                    durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
+                try attachment.insert(db)
+            }
+            try Self.touchConversation(
+                db, conversation: conversation, message: message,
+                incrementUnread: incoming.direction == .incoming && incoming.countsAsUnread)
+            return .inserted(message)
+        }
+    }
+
+    public func queueOutgoing(
+        accountId: Int64, conversationJid: String, kind: ConversationKind, myJid: String,
+        stanzaId: String, body: String, replyToStanzaId: String? = nil, isEncrypted: Bool = false,
+        attachments: [AttachmentDraft] = [], now: Date = Date()
+    ) async throws -> Message {
+        try await database.writer.write { db in
+            let conversation = try Self.upsertConversation(
+                db, accountId: accountId, jid: conversationJid, kind: kind, title: nil)
+            var message = Message(
+                conversationId: conversation.id!, stanzaId: stanzaId, senderJid: myJid,
+                direction: .outgoing, body: body, sentAt: now, status: .pending,
+                isEncrypted: isEncrypted, replyToStanzaId: replyToStanzaId)
+            try message.insert(db)
+            for draft in attachments {
+                var attachment = Attachment(
+                    messageId: message.id!, url: draft.url, mimeType: draft.mimeType, fileName: draft.fileName,
+                    byteSize: draft.byteSize, width: draft.width, height: draft.height,
+                    durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
+                try attachment.insert(db)
+            }
+            try Self.touchConversation(db, conversation: conversation, message: message, incrementUnread: false)
+            return message
+        }
+    }
+
+    /// Advances the status of an outgoing message. Returns `false` if the transition is not allowed.
+    @discardableResult
+    public func updateStatus(conversationId: Int64, stanzaId: String, to status: MessageStatus) async throws -> Bool {
+        try await database.writer.write { db in
+            guard var message = try Message
+                .filter(Column("conversationId") == conversationId
+                        && Column("stanzaId") == stanzaId
+                        && Column("direction") == MessageDirection.outgoing)
+                .fetchOne(db),
+                message.status.canTransition(to: status)
+            else { return false }
+            message.status = status
+            try message.update(db)
+            return true
+        }
+    }
+
+    /// Outgoing messages not yet confirmed, in send order, to retry after reconnecting.
+    public func pendingOutgoing(accountId: Int64) async throws -> [Message] {
+        try await database.writer.read { db in
+            try Message.fetchAll(db, sql: """
+                SELECT message.* FROM message
+                JOIN conversation ON conversation.id = message.conversationId
+                WHERE conversation.accountId = ? AND message.direction = 'outgoing' AND message.status = 'pending'
+                ORDER BY message.sentAt, message.id
+                """, arguments: [accountId])
+        }
+    }
+
+    public func messageRows(conversationId: Int64, before: Date? = nil, limit: Int = 50, myKey: String) async throws -> [MessageRow] {
+        try await database.writer.read { db in
+            try Self.fetchMessageRows(db, conversationId: conversationId, before: before, limit: limit, myKey: myKey)
+        }
+    }
+
+    public func search(accountId: Int64, text: String, limit: Int = 50) async throws -> [Message] {
+        guard let pattern = FTS5Pattern(matchingAllPrefixesIn: text) else { return [] }
+        return try await database.writer.read { db in
+            try Message.fetchAll(db, sql: """
+                SELECT message.* FROM message
+                JOIN message_ft ON message_ft.rowid = message.id AND message_ft MATCH ?
+                JOIN conversation ON conversation.id = message.conversationId
+                WHERE conversation.accountId = ? AND message.isRetracted = 0
+                ORDER BY message.sentAt DESC LIMIT ?
+                """, arguments: [pattern, accountId, limit])
+        }
+    }
+
+    // MARK: Reactions (XEP-0444)
+
+    /// Replaces the set of reactions by `senderKey` on the message (XEP-0444 semantics:
+    /// every stanza carries the full current set; empty = retract all).
+    public func applyReactions(
+        conversationId: Int64, target: ReactionTarget, senderKey: String, emojis: [String], at date: Date
+    ) async throws -> ReactionApplyResult {
+        let normalized = ReactionRules.normalize(emojis)
+        return try await database.writer.write { db in
+            let request: QueryInterfaceRequest<Message>
+            switch target {
+            case .stanzaId(let id):
+                request = Message.filter(Column("conversationId") == conversationId && Column("stanzaId") == id)
+            case .serverId(let id):
+                request = Message.filter(Column("conversationId") == conversationId && Column("serverId") == id)
+            }
+            guard let messageId = try request.order(Column("sentAt").desc).fetchOne(db)?.id else {
+                return .unknownTarget
+            }
+
+            let existing = try ReactionRecord
+                .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
+                .fetchAll(db)
+            if let newest = existing.map(\.reactedAt).max(), newest > date {
+                return .stale
+            }
+            try ReactionRecord
+                .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
+                .deleteAll(db)
+            for emoji in normalized {
+                try ReactionRecord(messageId: messageId, senderKey: senderKey, emoji: emoji, reactedAt: date).insert(db)
+            }
+            return .applied(messageId: messageId)
+        }
+    }
+
+    public func reactionSummaries(messageIds: [Int64], myKey: String) async throws -> [Int64: [ReactionSummary]] {
+        try await database.writer.read { db in
+            try Self.fetchReactionSummaries(db, messageIds: messageIds, myKey: myKey)
+        }
+    }
+
+    // MARK: Observation for the UI
+
+    public func conversationListStream(accountId: Int64) -> AsyncThrowingStream<[ConversationListItem], Error> {
+        let observation = ValueObservation.tracking { db in
+            try ConversationListItem.fetchAll(db, sql: """
+                SELECT conversation.*,
+                       message.body AS lastBody,
+                       message.direction AS lastDirection,
+                       message.status AS lastStatus
+                FROM conversation
+                LEFT JOIN message ON message.id = conversation.lastMessageId
+                WHERE conversation.accountId = ?
+                ORDER BY conversation.isPinned DESC, conversation.lastActivityAt DESC
+                """, arguments: [accountId])
+        }
+        return Self.stream(observation, in: database.writer)
+    }
+
+    public func messageRowsStream(conversationId: Int64, limit: Int = 100, myKey: String) -> AsyncThrowingStream<[MessageRow], Error> {
+        let observation = ValueObservation.tracking { db in
+            try Self.fetchMessageRows(db, conversationId: conversationId, before: nil, limit: limit, myKey: myKey)
+        }
+        return Self.stream(observation, in: database.writer)
+    }
+
+    private static func stream<Value: Sendable>(
+        _ observation: ValueObservation<ValueReducers.Fetch<Value>>, in writer: any DatabaseWriter
+    ) -> AsyncThrowingStream<Value, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await value in observation.values(in: writer) {
+                        continuation.yield(value)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: Internals
+
+    private static func upsertConversation(
+        _ db: Database, accountId: Int64, jid: String, kind: ConversationKind, title: String?
+    ) throws -> Conversation {
+        if var existing = try Conversation
+            .filter(Column("accountId") == accountId && Column("jid") == jid)
+            .fetchOne(db) {
+            if let title, !title.isEmpty, existing.title != title {
+                existing.title = title
+                try existing.update(db)
+            }
+            return existing
+        }
+        var conversation = Conversation(accountId: accountId, jid: jid, kind: kind, title: title)
+        try conversation.insert(db)
+        return conversation
+    }
+
+    private static func touchConversation(
+        _ db: Database, conversation: Conversation, message: Message, incrementUnread: Bool
+    ) throws {
+        var conversation = conversation
+        let isNewest = conversation.lastMessageId == nil || message.sentAt >= conversation.lastActivityAt
+        if isNewest {
+            conversation.lastMessageId = message.id
+            conversation.lastActivityAt = message.sentAt
+        }
+        if incrementUnread { conversation.unreadCount += 1 }
+        try conversation.update(db)
+    }
+
+    private static func fetchMessageRows(
+        _ db: Database, conversationId: Int64, before: Date?, limit: Int, myKey: String
+    ) throws -> [MessageRow] {
+        var request = Message.filter(Column("conversationId") == conversationId)
+        if let before { request = request.filter(Column("sentAt") < before) }
+        let messages = try request.order(Column("sentAt").desc, Column("id").desc).limit(limit).fetchAll(db).reversed()
+        let ids = messages.compactMap(\.id)
+
+        let attachments = Dictionary(grouping: try Attachment.filter(ids.contains(Column("messageId"))).fetchAll(db), by: \.messageId)
+        let reactions = try fetchReactionSummaries(db, messageIds: ids, myKey: myKey)
+        return messages.map { message in
+            MessageRow(
+                message: message,
+                attachments: attachments[message.id ?? 0] ?? [],
+                reactions: reactions[message.id ?? 0] ?? [])
+        }
+    }
+
+    private static func fetchReactionSummaries(_ db: Database, messageIds: [Int64], myKey: String) throws -> [Int64: [ReactionSummary]] {
+        guard !messageIds.isEmpty else { return [:] }
+        let records = try ReactionRecord.filter(messageIds.contains(Column("messageId"))).fetchAll(db)
+        return Dictionary(grouping: records, by: \.messageId)
+            .mapValues { ReactionSummary.aggregate($0, myKey: myKey) }
+    }
+}

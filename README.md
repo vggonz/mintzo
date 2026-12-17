@@ -1,0 +1,50 @@
+# Mintza
+
+Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://github.com/monal-im/), built on open XMPP standards.
+
+- **Bundle ID:** `com.denibol.mintza`
+- **UI languages:** English · Spanish
+- **License:** AGPL-3.0 (see `LICENSE`)
+
+## Planned features
+
+| Feature | Standard |
+|---|---|
+| 1:1 chats | RFC 6120/6121, XEP-0085, 0184, 0333, 0280, 0313 |
+| Group chats | XEP-0045, 0402, 0249, 0421 |
+| Message reactions | XEP-0444 |
+| Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim) |
+| File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats |
+| Voice and video calls | Jingle (XEP-0166/0167/0176/0320) + JMI (0353) + TURN via XEP-0215 |
+| Push notifications | XEP-0357 (architecture ready; enabled once a paid developer account is available) |
+
+Details and status: [`docs/XEPS.md`](docs/XEPS.md).
+
+## Layout
+
+```
+project.yml            # XcodeGen → Mintza.xcodeproj (generated, not committed)
+Mintza/                # SwiftUI app
+Packages/
+  MintzaCore/          # Domain + SQLite (GRDB). Pure Swift: tested on Linux
+  MintzaXMPP/          # Martin + MartinOMEMO + custom modules
+  MintzaCalls/         # Jingle ↔ WebRTC, CallKit
+.github/workflows/     # On-demand CI (workflow_dispatch)
+docs/                  # Architecture, XEPs, sideloading, CI budget
+scripts/               # Local utilities
+```
+
+## Developing without a Mac
+
+There is no local Xcode. The workflow is:
+
+1. **MintzaCore** is built and tested on Linux with Docker (free):
+   ```sh
+   ./scripts/test-core.sh
+   ```
+2. Everything else (SwiftUI, Martin, WebRTC) only builds on macOS, so it is built on GitHub Actions (limited macOS minutes; see [`docs/CI-BUDGET.md`](docs/CI-BUDGET.md)).
+3. The resulting unsigned IPA is installed on the iPhone with iLoader + SideStore ([`docs/SIDELOADING.md`](docs/SIDELOADING.md)).
+
+## Limitations of a free Apple account
+
+No Push Notifications (APNs), App Groups, notification extensions or PushKit: incoming notifications and calls only work while the app is active or just moved to the background. The architecture is prepared to enable them once a paid developer account is available.
