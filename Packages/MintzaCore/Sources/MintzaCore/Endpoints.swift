@@ -36,9 +36,11 @@ public struct EndpointCandidate: Sendable, Hashable {
 
 public enum EndpointPlanner {
     public static let defaultPort = 5222
+    public static let defaultDirectTLSPort = 5223
 
     /// Ordered list of addresses to try: STARTTLS records first (priority ascending, weight descending), then
-    /// Direct TLS records, then the bare domain on the default port. Duplicates are dropped.
+    /// Direct TLS records, then the bare domain on the default STARTTLS port and on the default Direct TLS port.
+    /// Duplicates are dropped.
     ///
     /// The XMPP library only tries the first record it is given, so the caller walks this list itself.
     public static func candidates(domain: String, records: [SRVRecordInfo]) -> [EndpointCandidate] {
@@ -48,7 +50,11 @@ public enum EndpointPlanner {
                 .sorted { ($0.priority, -$0.weight) < ($1.priority, -$1.weight) }
                 .map { EndpointCandidate(host: $0.host, port: $0.port, directTLS: directTLS) }
         }
-        let all = ordered(false) + ordered(true) + [EndpointCandidate(host: domain, port: defaultPort, directTLS: false)]
+        let fallback = [
+            EndpointCandidate(host: domain, port: defaultPort, directTLS: false),
+            EndpointCandidate(host: domain, port: defaultDirectTLSPort, directTLS: true),
+        ]
+        let all = ordered(false) + ordered(true) + fallback
         var seen = Set<EndpointCandidate>()
         return all.filter { seen.insert($0).inserted }
     }

@@ -86,7 +86,7 @@ enum NetworkProbe {
         return "\(path.status), \(used.isEmpty ? "no interface" : used.joined(separator: " + ")), \(families.joined(separator: " + "))"
     }
 
-    private static func describe(_ error: NWError) -> String {
+    static func describe(_ error: NWError) -> String {
         switch error {
         case .posix(let code): "\(String(cString: strerror(code.rawValue))) (POSIX \(code.rawValue))"
         case .dns(let code): "DNS error \(code)"

@@ -37,14 +37,16 @@ final class ConnectionTests: XCTestCase {
         let keys = EndpointPlanner.candidates(domain: "example.org", records: records).map(\.key)
         XCTAssertEqual(keys, [
             "starttls://c.example.org:5222", "starttls://a.example.org:5222", "starttls://b.example.org:5222",
-            "tls://tls.example.org:5223", "starttls://example.org:5222",
+            "tls://tls.example.org:5223", "starttls://example.org:5222", "tls://example.org:5223",
         ])
     }
 
     func testEndpointFallbackWithoutSRVAndDeduplication() {
-        XCTAssertEqual(EndpointPlanner.candidates(domain: "example.org", records: []).map(\.key), ["starttls://example.org:5222"])
+        XCTAssertEqual(
+            EndpointPlanner.candidates(domain: "example.org", records: []).map(\.key),
+            ["starttls://example.org:5222", "tls://example.org:5223"])
         let same = SRVRecordInfo(host: "example.org", port: 5222, priority: 0, weight: 0, directTLS: false)
-        XCTAssertEqual(EndpointPlanner.candidates(domain: "example.org", records: [same, same]).count, 1)
+        XCTAssertEqual(EndpointPlanner.candidates(domain: "example.org", records: [same, same]).count, 2)
     }
 
     func testNextEndpointSkipsFailedOnes() {
@@ -54,6 +56,8 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(EndpointPlanner.next(in: list, excluding: [])?.host, "x.example.org")
         let failed: Set<String> = ["tls://x.example.org:5223"]
         XCTAssertEqual(EndpointPlanner.next(in: list, excluding: failed)?.key, "starttls://example.org:5222")
+        XCTAssertEqual(
+            EndpointPlanner.next(in: list, excluding: failed.union(["starttls://example.org:5222"]))?.key, "tls://example.org:5223")
         XCTAssertNil(EndpointPlanner.next(in: list, excluding: Set(list.map(\.key))))
     }
 

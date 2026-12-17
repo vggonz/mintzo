@@ -77,9 +77,15 @@ public final class XMPPAccountSession {
         client.connectionConfiguration.userJid = BareJID(jid)
         client.connectionConfiguration.credentials = .password(password: password, authenticationName: nil, cache: nil)
         let selector = EndpointSelector()
+        let domain = BareJID(jid).domain
         client.connectionConfiguration.modifyConnectorOptions(type: SocketConnector.Options.self) { options in
             options.conntectionTimeout = 10
             options.dnsResolver = selector
+            options.sslCertificateValidation = .customValidator { trust in
+                let trusted = ServerTrust.isTrusted(trust, domain: domain)
+                selector.onEvent?("Server certificate \(trusted ? "accepted" : "rejected")")
+                return trusted
+            }
         }
 
         let modules = client.modulesManager
@@ -396,6 +402,11 @@ public final class XMPPAccountSession {
             return collected.sorted { $0.0 < $1.0 }.map(\.1)
         }
         lines.forEach(record)
+
+        // Every stage that could break between a reachable port and a working session, each through a different API.
+        if let host = hosts.first {
+            for line in await TLSLab.run(host: host, domain: BareJID(jid).domain) { record(line) }
+        }
     }
 
     /// The connection log as plain text, for sharing.
