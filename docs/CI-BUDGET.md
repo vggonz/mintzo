@@ -19,6 +19,7 @@ GitHub bills each job rounded up to whole minutes, times the macOS multiplier (1
 | Date | Workflow | Runner | Duration | Billed (Actions min) | Notes |
 |---|---|---|---|---|---|
 | 2026-12-17 | Build IPA (Release) | xcode-27 (Xcode 27.1, SDK iphoneos27.1) | 1m 52s | ≈20 (2 min × 10) | Cold cache; hello app + Martin, MartinOMEMO, GRDB, WebRTC. IPA 8 MB. |
+| 2026-12-17 | Build IPA (Release) | xcode-27 | 1m 48s | ≈20 (2 min × 10) | UI shell on demo data; zero compiler warnings; IPA 8.3 MB. |
 
 ## Billing view (confirmed)
 
