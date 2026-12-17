@@ -3,9 +3,8 @@ import MintzaCore
 import MintzaXMPP
 import SwiftUI
 
-/// Temporary screen that verifies every dependency links and runs on the device.
-/// It is replaced by the real tab shell in the design-system phase.
-struct BootstrapView: View {
+/// Verifies that every native dependency links and runs on the device. Reachable from Settings → About.
+struct DiagnosticsView: View {
     @State private var checks: [Check] = []
 
     struct Check: Identifiable {
@@ -16,21 +15,20 @@ struct BootstrapView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List(checks) { check in
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundStyle(check.passed ? .green : .red)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(check.title).font(.headline)
-                        Text(check.detail).font(.footnote).foregroundStyle(.secondary)
-                    }
+        List(checks) { check in
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                    .foregroundStyle(check.passed ? .green : .red)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: check.title).font(.headline)
+                    Text(verbatim: check.detail).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Mintza")
-            .overlay {
-                if checks.isEmpty { ProgressView() }
-            }
+        }
+        .navigationTitle("Diagnostics")
+        .navigationBarTitleDisplayMode(.inline)
+        .overlay {
+            if checks.isEmpty { ProgressView() }
         }
         .task { await runChecks() }
     }

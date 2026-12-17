@@ -1,0 +1,16 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "CFBundleDisplayName" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza" } }, "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza" } } } },
+    "NSCameraUsageDescription" : { "localizations" : {
+      "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza uses the camera to take photos and for video calls." } },
+      "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza usa la cámara para hacer fotos y en las videollamadas." } } } },
+    "NSMicrophoneUsageDescription" : { "localizations" : {
+      "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza uses the microphone for voice messages and calls." } },
+      "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza usa el micrófono para los mensajes de voz y las llamadas." } } } },
+    "NSPhotoLibraryAddUsageDescription" : { "localizations" : {
+      "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza saves received photos and videos to your library when you ask it to." } },
+      "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza guarda en tu fototeca las fotos y vídeos recibidos cuando se lo pides." } } } }
+  },
+  "version" : "1.0"
+}

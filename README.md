@@ -6,6 +6,16 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 - **UI languages:** English · Spanish
 - **License:** AGPL-3.0 (see `LICENSE`)
 
+## Status
+
+| Milestone | State |
+|---|---|
+| CI pipeline → unsigned IPA | Done (first build: 1m52s on `xcode-27`) |
+| Domain core + database (Linux tests) | Done |
+| UI shell with demo data, es/en localization | In progress (needs a device check) |
+| XMPP connection, chats, groups, reactions, OMEMO, files, calls | Planned |
+| Push notifications | Prepared; blocked until a paid developer account |
+
 ## Planned features
 
 | Feature | Standard |

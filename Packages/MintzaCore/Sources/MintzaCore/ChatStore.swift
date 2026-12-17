@@ -111,6 +111,12 @@ public struct MessageRow: Sendable, Equatable, Identifiable {
     public var reactions: [ReactionSummary]
 
     public var id: Int64 { message.id ?? 0 }
+
+    public init(message: Message, attachments: [Attachment] = [], reactions: [ReactionSummary] = []) {
+        self.message = message
+        self.attachments = attachments
+        self.reactions = reactions
+    }
 }
 
 /// Chat persistence operations. All are atomic (one transaction per call).
