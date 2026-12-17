@@ -19,3 +19,9 @@ GitHub bills each job rounded up to whole minutes, times the macOS multiplier (1
 | Date | Workflow | Runner | Duration | Billed (Actions min) | Notes |
 |---|---|---|---|---|---|
 | 2026-12-17 | Build IPA (Release) | xcode-27 (Xcode 27.1, SDK iphoneos27.1) | 1m 52s | ≈20 (2 min × 10) | Cold cache; hello app + Martin, MartinOMEMO, GRDB, WebRTC. IPA 8 MB. |
+
+## Billing view (confirmed)
+
+The billing page shows the included usage as a dollar credit: **$12 = 2000 Linux-equivalent minutes**. The first build cost **$0.12** (2 billed macOS minutes × $0.062), which matches the table above. At that rate the credit covers about **100 builds per month**; every extra billed minute costs $0.062, so longer builds reduce that number.
+
+The additional spending budget is **$0**. Its meter showing 100% only means no paid overage is possible: once the $12 credit is used up, jobs are blocked instead of billed.
