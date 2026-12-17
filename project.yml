@@ -1,0 +1,74 @@
+name: Mintza
+
+options:
+  bundleIdPrefix: com.denibol
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: targeted
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  MintzaCore:
+    path: Packages/MintzaCore
+  MintzaXMPP:
+    path: Packages/MintzaXMPP
+  MintzaCalls:
+    path: Packages/MintzaCalls
+  # Dynamic products from transitive dependencies are declared here as well so
+  # Xcode embeds them in the app. Versions must match the local packages.
+  libsignal:
+    url: https://github.com/tigase/libsignal
+    exactVersion: 1.0.0
+  WebRTC:
+    url: https://github.com/stasel/WebRTC
+    exactVersion: 159.0.0
+
+targets:
+  Mintza:
+    type: application
+    platform: iOS
+    sources:
+      - path: Mintza
+        excludes:
+          - Resources/Info.plist
+    dependencies:
+      - package: MintzaCore
+      - package: MintzaXMPP
+      - package: MintzaCalls
+      - package: libsignal
+      - package: WebRTC
+    info:
+      path: Mintza/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Mintza
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, es]
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Mintza uses the camera to take photos and for video calls.
+        NSMicrophoneUsageDescription: Mintza uses the microphone for voice messages and calls.
+        NSPhotoLibraryAddUsageDescription: Mintza saves received photos and videos to your library when you ask it to.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.denibol.mintza
+        PRODUCT_NAME: Mintza
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
