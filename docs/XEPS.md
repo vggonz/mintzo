@@ -4,7 +4,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 
 | Area | XEP / RFC | Source | Status |
 |---|---|---|---|
-| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-256/512, DirectTLS 0368 + STARTTLS | Martin | 🟨 awaiting device test |
+| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-1/-SHA-256, DirectTLS 0368 + STARTTLS | Martin | 🟨 awaiting device test |
 | Stream Management | 0198 | Martin | 🟨 awaiting device test |
 | Client State Indication | 0352 | Martin | 🟨 awaiting device test |
 | Message Carbons | 0280 | Martin | ⬜ |
@@ -28,6 +28,47 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | STUN/TURN | External Service Discovery 0215 | Custom | ⬜ |
 | Push | 0357 | Martin + fpush (server) | ⬜ (activation blocked: paid account) |
 | Optional | Replies 0461 + 0428, corrections 0308, retraction 0424, OMEMO 2 | — | ⬜ |
+
+## Conversations parity
+
+Goal: support everything [Conversations](https://conversations.im/) lists as supported, plus the features its README
+describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we implement it on top of Martin.
+
+| XEP / feature | Description | Source | Phase | Status |
+|---|---|---|---|---|
+| 0030 | Service Discovery | Martin | 3 | 🟨 awaiting device test |
+| 0045 | Multi-User Chat | Martin | 5 | ⬜ |
+| 0048 / 0402 | Bookmarks (legacy `storage:bookmarks` and PEP Native Bookmarks) | Martin (`PEPBookmarksModule`) | 5 | ⬜ |
+| 0084 | User Avatar (vCard4 0292 as fallback) | Martin (`PEPUserAvatarModule`) | 4 | ⬜ |
+| 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
+| 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | ⬜ |
+| 0166 | Jingle | Martin (RTP only) | 9 | ⬜ |
+| 0184 | Message Delivery Receipts | Martin | 4 | ⬜ |
+| 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | ⬜ |
+| 0198 | Stream Management | Martin | 3 | 🟨 awaiting device test |
+| 0234 | Jingle File Transfer | **Custom** (not in Martin) | 9b | ⬜ |
+| 0237 | Roster Versioning | Martin; `GRDBRosterStore` must persist the version | 4 | ⬜ |
+| 0245 | Message Text Formatting (`/me`) | UI rendering only | 4 | ⬜ |
+| 0249 | Direct MUC Invitations | Martin | 5 | ⬜ |
+| 0260 | Jingle SOCKS5 Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |
+| 0261 | Jingle In-Band Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |
+| 0280 | Message Carbons | Martin | 4 | ⬜ |
+| 0313 | Message Archive Management | Martin | 4 | ⬜ |
+| 0333 | Chat Markers | Martin | 4 | ⬜ |
+| 0352 | Client State Indication | Martin | 3 | 🟨 awaiting device test |
+| 0425 | Message Moderation (MUC) | Martin (`Message+MessageModeration`) | 5 | ⬜ |
+| Voice messages | Recorded audio sent as a file | UI + HTTP Upload | 8 | ⬜ |
+| Location sharing | `geo:` URI in the message body | Custom | 8 | ⬜ |
+| Multiple accounts | One session per account, unified chat list | Custom | 11 | ⬜ |
+| Channel search | search.jabber.network | Custom | 12 | ⬜ |
+| Dynamic tags | Roster groups shown as tags | UI | 12 | ⬜ |
+| iOS Contacts integration | Match address-book entries with roster contacts | UI | 12 | ⬜ |
+| SASL channel binding | SCRAM-*-PLUS (0440 / RFC 9266): Martin offers SHA-1/-256 only, so this needs a custom SASL mechanism and a TLS exporter | **Custom** | 12 | ⬜ |
+| 0027 | Current Jabber OpenPGP Usage (legacy, superseded by OMEMO) | **Custom** (needs a PGP library) | 12 | ⬜ |
+| UnifiedPush | Android only | — | — | not applicable |
+
+Reactions (0444), OMEMO legacy (0384 v0.3), HTTP Upload (0363) with OOB (0066), DTLS-SRTP calls (0167/0176/0320 + JMI 0353),
+occupant-id (0421) and the optional items in the table above cover the rest of what Conversations offers.
 
 ## Notes
 

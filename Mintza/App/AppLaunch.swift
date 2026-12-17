@@ -25,6 +25,8 @@ final class AppLaunch {
     private(set) var phase: Phase = .launching
     private(set) var suggestedAddress = ""
     private(set) var isSigningOut = false
+    /// Connection log of the last failed sign-in, so the user can see (and share) why it failed.
+    private(set) var signInDetails: String?
 
     @ObservationIgnored private var store: ChatStore?
     @ObservationIgnored private let grace = BackgroundGrace()
@@ -57,6 +59,7 @@ final class AppLaunch {
     // MARK: Account
 
     func signIn(address: String, password: String) async -> SignInError? {
+        signInDetails = nil
         let jid: JID
         do {
             jid = try LoginAddress.parse(address)
@@ -73,6 +76,7 @@ final class AppLaunch {
             let account = try await store.upsertAccount(jid: jid.bareString)
             let session = makeSession(account: account, password: password, store: store)
             if let failure = await session.signIn() {
+                signInDetails = session.logText
                 await session.stop()
                 if isNew, let id = account.id { try? await store.removeAccount(id: id) }
                 return .connection(failure)

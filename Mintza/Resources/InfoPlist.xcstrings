@@ -5,6 +5,9 @@
     "NSCameraUsageDescription" : { "localizations" : {
       "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza uses the camera to take photos and for video calls." } },
       "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza usa la cámara para hacer fotos y en las videollamadas." } } } },
+    "NSLocalNetworkUsageDescription" : { "localizations" : {
+      "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza connects to your own XMPP server, which can be on your local network." } },
+      "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza se conecta a tu propio servidor XMPP, que puede estar en tu red local." } } } },
     "NSMicrophoneUsageDescription" : { "localizations" : {
       "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza uses the microphone for voice messages and calls." } },
       "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza usa el micrófono para los mensajes de voz y las llamadas." } } } },

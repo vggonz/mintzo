@@ -21,15 +21,17 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 
 | Feature | Standard |
 |---|---|
-| 1:1 chats | RFC 6120/6121, XEP-0085, 0184, 0333, 0280, 0313 |
-| Group chats | XEP-0045, 0402, 0249, 0421 |
+| 1:1 chats | RFC 6120/6121, XEP-0085, 0184, 0333, 0280, 0313, 0237, 0191, 0245 |
+| Group chats | XEP-0045, 0048/0402, 0249, 0421, 0425 |
+| Profiles and avatars | XEP-0084, 0163, 0292 |
 | Message reactions | XEP-0444 |
 | Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim) |
-| File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats |
+| File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats; Jingle File Transfer (XEP-0234/0260/0261) |
 | Voice and video calls | Jingle (XEP-0166/0167/0176/0320) + JMI (0353) + TURN via XEP-0215 |
 | Push notifications | XEP-0357 (architecture ready; enabled once a paid developer account is available) |
 
-Details and status: [`docs/XEPS.md`](docs/XEPS.md).
+The goal is feature parity with [Conversations](https://conversations.im/); see the parity table in
+[`docs/XEPS.md`](docs/XEPS.md).
 
 ## Layout
 

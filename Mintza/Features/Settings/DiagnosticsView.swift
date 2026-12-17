@@ -52,7 +52,7 @@ struct DiagnosticsView: View {
                 }
 
                 Section {
-                    ShareLink(item: Self.exportText(for: session)) {
+                    ShareLink(item: session.logText) {
                         Label("Share connection log", systemImage: "square.and.arrow.up")
                     }
                 }
@@ -64,11 +64,6 @@ struct DiagnosticsView: View {
             if checks.isEmpty { ProgressView() }
         }
         .task { await runChecks() }
-    }
-
-    private static func exportText(for session: XMPPAccountSession) -> String {
-        let lines = session.log.map { "\($0.date.formatted(.iso8601)) \($0.text)" }
-        return (["Mintza connection log for \(session.jid)"] + lines).joined(separator: "\n")
     }
 
     private func runChecks() async {

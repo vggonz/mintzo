@@ -47,6 +47,7 @@ public final class XMPPAccountSession {
     public private(set) var log: [LogEntry] = []
 
     private let client: XMPPClient
+    private let endpoints: EndpointSelector
     private let presenceStore: DefaultPresenceStore
     private let policy: ReconnectPolicy
     private let logger = Logger(subsystem: "com.denibol.mintza", category: "session")
@@ -61,6 +62,8 @@ public final class XMPPAccountSession {
     @ObservationIgnored private var reconnectEnabled = false
     @ObservationIgnored private var isSuspended = false
     @ObservationIgnored private var isAppActive = true
+    @ObservationIgnored private var attemptStarted = Date()
+    @ObservationIgnored private var attemptConnected = false
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzaCore.ChatStore, appInfo: AppInfo,
@@ -73,8 +76,10 @@ public final class XMPPAccountSession {
         let client = XMPPClient()
         client.connectionConfiguration.userJid = BareJID(jid)
         client.connectionConfiguration.credentials = .password(password: password, authenticationName: nil, cache: nil)
+        let selector = EndpointSelector()
         client.connectionConfiguration.modifyConnectorOptions(type: SocketConnector.Options.self) { options in
-            options.conntectionTimeout = 15
+            options.conntectionTimeout = 10
+            options.dnsResolver = selector
         }
 
         let modules = client.modulesManager
@@ -94,8 +99,12 @@ public final class XMPPAccountSession {
         modules.register(PresenceModule(store: presenceStore))
         modules.register(CapabilitiesModule(cache: DefaultCapabilitiesCache(), additionalFeatures: []))
         self.client = client
+        self.endpoints = selector
         self.presenceStore = presenceStore
 
+        selector.onEvent = { [weak self] text in
+            Task { @MainActor [weak self] in self?.record(text) }
+        }
         observeClient()
     }
 
@@ -112,6 +121,7 @@ public final class XMPPAccountSession {
             signInContinuation = continuation
             if !beginConnect() { resolveSignIn(.other("The connection is busy")) }
         }
+        if let failure, failure.isTransportFailure { await runNetworkDiagnostics() }
         reconnectEnabled = failure == nil
         return failure
     }
@@ -197,6 +207,8 @@ public final class XMPPAccountSession {
         guard client.state == .disconnected() else { return false }
         status = .connecting
         record("Connecting to \(BareJID(jid).domain)")
+        attemptStarted = Date()
+        attemptConnected = false
         client.login()
         return true
     }
@@ -216,6 +228,8 @@ public final class XMPPAccountSession {
 
     private func didConnect(resumed: Bool) {
         attempt = 0
+        attemptConnected = true
+        endpoints.markWorking()
         lastFailure = nil
         retryTask?.cancel()
         status = .connected
@@ -227,7 +241,14 @@ public final class XMPPAccountSession {
     private func didDisconnect(reason: XMPPClient.State.DisconnectionReason) {
         livenessTask?.cancel()
         let failure = Self.failure(from: reason)
-        record("Disconnected: \(Self.describe(reason))")
+        let elapsed = String(format: "%.1f", Date().timeIntervalSince(attemptStarted))
+        record("Disconnected: \(Self.describe(reason)) (\(elapsed) s after the attempt started)")
+
+        if wantsConnection, !isSuspended, !attemptConnected, failure.isTransportFailure, endpoints.markCurrentFailed() {
+            tryNextEndpoint()
+            return
+        }
+
         let wasSigningIn = signInContinuation != nil
         resolveSignIn(failure)
 
@@ -241,6 +262,27 @@ public final class XMPPAccountSession {
             return
         }
         scheduleRetry()
+    }
+
+    /// The last address failed before any XMPP session existed: connect again right away to the next one,
+    /// without backoff and without reporting a failure yet.
+    private func tryNextEndpoint() {
+        status = .connecting
+        record("Trying the next server address")
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            // Martin publishes the new state before the client is ready for another login.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, self.wantsConnection, !self.isSuspended else { return }
+            if !self.beginConnect() { self.connectionIsBusy() }
+        }
+    }
+
+    private func connectionIsBusy() {
+        guard signInContinuation != nil else { return scheduleRetry() }
+        let failure = ConnectionFailure.other("The connection is busy")
+        status = .failed(failure)
+        resolveSignIn(failure)
     }
 
     private func scheduleRetry() {
@@ -330,17 +372,36 @@ public final class XMPPAccountSession {
         }
     }
 
-    private final class OnceGate: @unchecked Sendable {
-        private let lock = NSLock()
-        private var claimed = false
+    /// Records what the network offers and whether each candidate address answers, to explain a failed connection.
+    private func runNetworkDiagnostics() async {
+        record("Network: \(NetworkProbe.describe(pathMonitor.currentPath))")
+        let candidates = endpoints.knownCandidates.isEmpty
+            ? EndpointPlanner.candidates(domain: BareJID(jid).domain, records: [])
+            : endpoints.knownCandidates
+        var uniqueHosts: [String] = []
+        for candidate in candidates where !uniqueHosts.contains(candidate.host) { uniqueHosts.append(candidate.host) }
+        let hosts = uniqueHosts
 
-        func claim() -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            if claimed { return false }
-            claimed = true
-            return true
+        let lines = await withTaskGroup(of: (Int, String).self) { group in
+            for (index, host) in hosts.enumerated() {
+                group.addTask { (index, "DNS \(host): \(await NetworkProbe.addresses(of: host))") }
+            }
+            for (index, candidate) in candidates.enumerated() {
+                group.addTask {
+                    (hosts.count + index, "TCP \(candidate.label): \(await NetworkProbe.tcp(host: candidate.host, port: candidate.port))")
+                }
+            }
+            var collected: [(Int, String)] = []
+            for await line in group { collected.append(line) }
+            return collected.sorted { $0.0 < $1.0 }.map(\.1)
         }
+        lines.forEach(record)
+    }
+
+    /// The connection log as plain text, for sharing.
+    public var logText: String {
+        let lines = log.map { "\($0.date.formatted(.iso8601)) \($0.text)" }
+        return (["Mintza connection log for \(jid)"] + lines).joined(separator: "\n")
     }
 
     // MARK: Observation of Martin

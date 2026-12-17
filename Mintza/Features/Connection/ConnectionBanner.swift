@@ -10,7 +10,7 @@ extension ConnectionFailure {
         case .serverNotFound:
             String(localized: "Server not found. Check the address and your internet connection.")
         case .timeout:
-            String(localized: "The server didn't respond in time.")
+            String(localized: "Couldn't reach the server. Check the address and your network.")
         case .certificateRejected:
             String(localized: "The server's certificate isn't trusted.")
         case .connectionLost:

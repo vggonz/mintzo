@@ -27,6 +27,45 @@ final class ConnectionTests: XCTestCase {
         XCTAssertTrue(policy.shouldRetry(after: .streamError("conflict")))
     }
 
+    func testEndpointOrderPrefersStartTLSThenDirectTLSThenDomain() {
+        let records = [
+            SRVRecordInfo(host: "tls.example.org", port: 5223, priority: 0, weight: 5, directTLS: true),
+            SRVRecordInfo(host: "b.example.org", port: 5222, priority: 10, weight: 5, directTLS: false),
+            SRVRecordInfo(host: "a.example.org", port: 5222, priority: 0, weight: 1, directTLS: false),
+            SRVRecordInfo(host: "c.example.org", port: 5222, priority: 0, weight: 9, directTLS: false),
+        ]
+        let keys = EndpointPlanner.candidates(domain: "example.org", records: records).map(\.key)
+        XCTAssertEqual(keys, [
+            "starttls://c.example.org:5222", "starttls://a.example.org:5222", "starttls://b.example.org:5222",
+            "tls://tls.example.org:5223", "starttls://example.org:5222",
+        ])
+    }
+
+    func testEndpointFallbackWithoutSRVAndDeduplication() {
+        XCTAssertEqual(EndpointPlanner.candidates(domain: "example.org", records: []).map(\.key), ["starttls://example.org:5222"])
+        let same = SRVRecordInfo(host: "example.org", port: 5222, priority: 0, weight: 0, directTLS: false)
+        XCTAssertEqual(EndpointPlanner.candidates(domain: "example.org", records: [same, same]).count, 1)
+    }
+
+    func testNextEndpointSkipsFailedOnes() {
+        let list = EndpointPlanner.candidates(
+            domain: "example.org",
+            records: [SRVRecordInfo(host: "x.example.org", port: 5223, priority: 0, weight: 0, directTLS: true)])
+        XCTAssertEqual(EndpointPlanner.next(in: list, excluding: [])?.host, "x.example.org")
+        let failed: Set<String> = ["tls://x.example.org:5223"]
+        XCTAssertEqual(EndpointPlanner.next(in: list, excluding: failed)?.key, "starttls://example.org:5222")
+        XCTAssertNil(EndpointPlanner.next(in: list, excluding: Set(list.map(\.key))))
+    }
+
+    func testOnlyTransportFailuresTryAnotherAddress() {
+        XCTAssertTrue(ConnectionFailure.timeout.isTransportFailure)
+        XCTAssertTrue(ConnectionFailure.serverNotFound.isTransportFailure)
+        XCTAssertTrue(ConnectionFailure.connectionLost.isTransportFailure)
+        XCTAssertFalse(ConnectionFailure.authenticationFailed.isTransportFailure)
+        XCTAssertFalse(ConnectionFailure.certificateRejected.isTransportFailure)
+        XCTAssertFalse(ConnectionFailure.streamError("conflict").isTransportFailure)
+    }
+
     func testStatusFlags() {
         XCTAssertTrue(ConnectionStatus.connected.isConnected)
         XCTAssertTrue(ConnectionStatus.connecting.isWorking)

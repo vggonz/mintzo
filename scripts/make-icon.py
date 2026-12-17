@@ -1,58 +1,81 @@
 #!/usr/bin/env python3
-"""Generates the placeholder app icon (1024x1024 PNG, no alpha).
+"""Generates the app icon (1024x1024 PNG, no alpha): a line-art speech bubble holding an "M".
 
 Usage: scripts/make-icon.py [output.png]
-Requires Pillow (pip install pillow). Replace the result with final artwork when available.
+Requires Pillow (pip install pillow).
 """
+import math
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 SIZE = 1024
-SCALE = 4  # supersampling for smooth edges
+SCALE = 3  # supersampling for smooth edges
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else (
     Path(__file__).resolve().parent.parent / "Mintza/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 )
 
-TOP = (38, 156, 190)
-BOTTOM = (16, 82, 140)
+BACKGROUND_FROM = (96, 64, 255)  # electric violet, top left
+BACKGROUND_TO = (255, 70, 130)  # hot pink, bottom right
+BUBBLE = (255, 255, 255)
+LETTER = (255, 230, 110)
+STROKE = 64
+
+Point = tuple[float, float]
 
 
-def gradient(size: int) -> Image.Image:
-    image = Image.new("RGB", (size, size))
+def gradient() -> Image.Image:
+    image = Image.new("RGB", (SIZE, SIZE))
     pixels = image.load()
-    for y in range(size):
-        t = y / (size - 1)
-        color = tuple(round(TOP[i] + (BOTTOM[i] - TOP[i]) * t) for i in range(3))
-        for x in range(size):
-            pixels[x, y] = color
+    angle = math.radians(60)
+    dx, dy = math.cos(angle), math.sin(angle)
+    for y in range(SIZE):
+        for x in range(SIZE):
+            t = ((x / SIZE - 0.5) * dx + (y / SIZE - 0.5) * dy) / (abs(dx) + abs(dy)) + 0.5
+            t = min(1.0, max(0.0, t))
+            pixels[x, y] = tuple(round(BACKGROUND_FROM[i] + (BACKGROUND_TO[i] - BACKGROUND_FROM[i]) * t) for i in range(3))
     return image
 
 
+def arc(cx: float, cy: float, radius: float, start: float, end: float, steps: int = 40) -> list[Point]:
+    angles = [math.radians(start + (end - start) * i / steps) for i in range(steps + 1)]
+    return [(cx + radius * math.cos(a), cy + radius * math.sin(a)) for a in angles]
+
+
+def bubble_outline(left: float, top: float, right: float, bottom: float, radius: float) -> list[Point]:
+    """A single closed line: rounded body with a pointed tail at the bottom left."""
+    tail_start = (400, bottom)
+    tail_tip = (230, bottom + 180)
+    return (
+        arc(right - radius, top + radius, radius, 270, 360)
+        + arc(right - radius, bottom - radius, radius, 0, 90)
+        + [tail_start, tail_tip]
+        + arc(left + radius, bottom - radius, radius, 135, 180)
+        + arc(left + radius, top + radius, radius, 180, 270)[1:]
+        + [(right - radius, top)]
+    )
+
+
+def stroke(points: list[Point], width: float, color: tuple[int, int, int], image: Image.Image) -> None:
+    """Draws a round-capped, round-joined line, supersampled, onto the image."""
+    size = SIZE * SCALE
+    mask = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(mask)
+    scaled = [(x * SCALE, y * SCALE) for x, y in points]
+    radius = width * SCALE / 2
+    draw.line(scaled, fill=255, width=round(radius * 2), joint="curve")
+    for x, y in scaled:
+        draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=255)
+    mask = mask.resize((SIZE, SIZE), Image.LANCZOS)
+    image.paste(Image.new("RGB", (SIZE, SIZE), color), (0, 0), mask)
+
+
 def main() -> None:
-    big = SIZE * SCALE
-    image = gradient(big)
-    draw = ImageDraw.Draw(image)
+    image = gradient()
+    stroke(bubble_outline(130, 190, 894, 660, 190), STROKE, BUBBLE, image)
+    stroke([(330, 548), (330, 322), (512, 494), (694, 322), (694, 548)], STROKE, LETTER, image)
 
-    def s(value: float) -> int:
-        return round(value * SCALE)
-
-    # Speech bubble: rounded body plus a tail at the bottom left.
-    left, top, right, bottom = 212, 232, 812, 642
-    draw.rounded_rectangle([s(left), s(top), s(right), s(bottom)], radius=s(150), fill="white")
-    draw.polygon([(s(300), s(600)), (s(300), s(790)), (s(470), s(630))], fill="white")
-
-    # Three typing dots in the accent color.
-    dot_radius = 38
-    for cx in (362, 512, 662):
-        cy = (top + bottom) / 2
-        draw.ellipse(
-            [s(cx - dot_radius), s(cy - dot_radius), s(cx + dot_radius), s(cy + dot_radius)],
-            fill=(20, 104, 158),
-        )
-
-    image = image.resize((SIZE, SIZE), Image.LANCZOS)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     image.save(OUT, format="PNG", optimize=True)
     print(f"wrote {OUT} ({SIZE}x{SIZE}, {image.mode})")

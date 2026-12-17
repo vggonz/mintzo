@@ -32,7 +32,8 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - **Reconnection:** exponential backoff; `NWPathMonitor` retries immediately when the network comes back and, when connected, pings the server (6 s timeout) to detect a dead socket after a network change. Stream resumption (XEP-0198) is used whenever the server allows it.
 - **Capabilities:** the "Server features" screen combines disco#info of the server and the account with the stream features (stream management and CSI are advertised there, not in disco).
 - **Lifecycle (no push yet):** when the app goes to the background it sends CSI "inactive", keeps the socket for about 20 s (`BackgroundGrace`, a UIKit background task) and then drops only the TCP connection (`suspend`), which keeps the stream resumable. On return it reconnects and sends CSI "active". Real background delivery needs push (XEP-0357 + APNs), which needs a paid Apple account.
-- **Diagnostics:** the session keeps a short log of connection events (never stanzas or credentials) shown in Settings → About → Diagnostics, with a share button.
+- **Server address selection:** Martin connects only to the first SRV record it is given (Direct TLS `_xmpps-client` records sort first) and never falls back, so one closed port made every login fail at once with a generic "timeout". `EndpointSelector` is a custom `DNSSrvResolver` that serves one address per attempt: STARTTLS (`_xmpp-client`) records first, then Direct TLS, then `domain:5222`. When an attempt fails at the socket/TLS level before any XMPP session exists, the session moves to the next address immediately (no backoff); the address that works is remembered. The ordering and failure classification (`EndpointPlanner`, `ConnectionFailure.isTransportFailure`) live in MintzaCore and are unit-tested on Linux.
+- **Diagnostics:** the session keeps a short log of connection events (never stanzas or credentials) shown in Settings → About → Diagnostics, with a share button. After a failed sign-in the session also records the network path, the DNS answer for each host and a plain TCP probe of each candidate address (`NetworkProbe`); the sign-in screen shows this log under "Connection details" so a failure can be explained without a debugger.
 
 ## App start-up and accounts (Mintza/App)
 
@@ -49,7 +50,7 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - `Features/` — one folder per tab plus `Chat/` (timeline, composer, options menu), `Onboarding/` (sign-in) and `Connection/` (status banner, server features). Settings → About → Diagnostics runs the native dependency self-checks (database, Martin, OMEMO, WebRTC) and shows the connection log.
 - View logic that does not need Apple frameworks lives in MintzaCore so it is unit-tested on Linux: `MessageTimeline` (day separators and bubble clustering), `AvatarStyle` (deterministic initials/color) and `DemoSeeder` (sample data).
 - User-facing strings are localized (English and Spanish) with string catalogs: `Resources/Localizable.xcstrings` and `Resources/InfoPlist.xcstrings`.
-- `scripts/make-icon.py` regenerates the placeholder app icon.
+- `scripts/make-icon.py` regenerates the app icon (line-art speech bubble with an "M").
 
 ## Concurrency
 

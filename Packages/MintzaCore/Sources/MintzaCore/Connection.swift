@@ -17,6 +17,14 @@ public enum ConnectionFailure: Sendable, Equatable {
         case .serverNotFound, .timeout, .connectionLost, .streamError, .other: return false
         }
     }
+
+    /// The socket or TLS layer failed before an XMPP session existed, so another server address may work.
+    public var isTransportFailure: Bool {
+        switch self {
+        case .serverNotFound, .timeout, .connectionLost: return true
+        case .authenticationFailed, .certificateRejected, .streamError, .other: return false
+        }
+    }
 }
 
 /// Connection state as presented to the user.

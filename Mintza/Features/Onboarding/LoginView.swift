@@ -37,6 +37,9 @@ struct LoginView: View {
                             .font(.footnote)
                             .foregroundStyle(.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if case .connection = error, let details = launch.signInDetails {
+                            connectionDetails(details)
+                        }
                     }
                 }
                 Button(action: signIn) {
@@ -86,6 +89,23 @@ struct LoginView: View {
                 .multilineTextAlignment(.center)
         }
         .padding(.top, 40)
+    }
+
+    private func connectionDetails(_ text: String) -> some View {
+        DisclosureGroup("Connection details") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: text)
+                    .font(.caption2.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ShareLink(item: text) {
+                    Label("Share connection log", systemImage: "square.and.arrow.up")
+                        .font(.footnote)
+                }
+            }
+            .padding(.top, 6)
+        }
+        .font(.footnote)
     }
 
     private func signIn() {
