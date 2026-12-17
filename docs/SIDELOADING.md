@@ -4,7 +4,7 @@ Test device: iPhone 12 Pro, iOS 27.3. Account: free Apple ID (Personal Team).
 
 ## Requirements
 
-- iPhone with **Developer Mode** enabled (Settings → Privacy & Security → Developer Mode).
+- iPhone with a passcode set, on the same Wi-Fi network (not mobile data) while installing.
 - [iLoader](https://github.com/nab138/iloader) on your Linux machine (installs SideStore and generates the *pairing file*).
 - **LocalDevVPN** (App Store) on the iPhone, needed so SideStore can refresh from the device itself.
 - Recommended: a **dedicated Apple ID** for sideloading.
@@ -12,10 +12,11 @@ Test device: iPhone 12 Pro, iOS 27.3. Account: free Apple ID (Personal Team).
 ## Steps
 
 1. Run the **Build IPA** workflow on GitHub Actions and download the `Mintza-unsigned.ipa` artifact (deleted after 3 days).
-2. Connect the iPhone over USB, open iLoader, sign in with your Apple ID and install **SideStore**.
-3. On the iPhone: Settings → General → VPN & Device Management → trust your profile.
-4. In SideStore, import the pairing file if asked and add the Mintza `.ipa` (*My Apps → +*).
-5. SideStore renews the profile every 7 days (needs LocalDevVPN active and network access).
+2. Connect the iPhone over USB, tap **Trust** on the phone, open iLoader, sign in with your Apple ID and install **SideStore**.
+3. **Developer Mode:** the switch is hidden until the iPhone has been paired for development or has a developer-signed app, so it only appears after step 2. Then go to Settings → Privacy & Security → (bottom) Developer Mode, turn it on, tap **Restart**, unlock and confirm with **Turn On** + passcode. If it is still missing, unplug and replug the iPhone, or reinstall SideStore with iLoader.
+4. Settings → General → VPN & Device Management → trust your Apple ID profile (on iOS 18+ the button is *Allow & Restart*).
+5. Connect LocalDevVPN, open SideStore, import the pairing file if asked and add the Mintza `.ipa` (*My Apps → +*).
+6. SideStore renews the profile every 7 days (needs LocalDevVPN active and network access).
 
 ## Free account limits
 
