@@ -50,7 +50,7 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - `Features/` — one folder per tab plus `Chat/` (timeline, composer, options menu), `Onboarding/` (sign-in) and `Connection/` (status banner, server features). Settings → About → Diagnostics runs the native dependency self-checks (database, Martin, OMEMO, WebRTC) and shows the connection log.
 - View logic that does not need Apple frameworks lives in MintzaCore so it is unit-tested on Linux: `MessageTimeline` (day separators and bubble clustering), `AvatarStyle` (deterministic initials/color) and `DemoSeeder` (sample data).
 - User-facing strings are localized (English and Spanish) with string catalogs: `Resources/Localizable.xcstrings` and `Resources/InfoPlist.xcstrings`.
-- `scripts/make-icon.py` regenerates the app icon (line-art speech bubble with an "M").
+- `scripts/make-icon.py` regenerates the app icon (an italic "M!" whose dot is a speech bubble; the "!" doubles as the "i" of "Mintza").
 
 ## Concurrency
 
