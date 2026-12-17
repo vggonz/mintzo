@@ -1,0 +1,110 @@
+name: Build IPA
+
+# Manual only: macOS minutes are scarce on a private repository (see docs/CI-BUDGET.md).
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (xcode-27 = Xcode 27 GA, macos-26 = Xcode 26.x)
+        type: choice
+        options: [xcode-27, macos-26]
+        default: xcode-27
+      configuration:
+        description: Build configuration
+        type: choice
+        options: [Release, Debug]
+        default: Release
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  XCODEGEN_VERSION: "2.49.1"
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: .build/SourcePackages
+          key: spm-${{ runner.os }}-${{ inputs.runner }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
+          restore-keys: spm-${{ runner.os }}-${{ inputs.runner }}-
+
+      - name: Resolve packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Mintza.xcodeproj -scheme Mintza \
+            -clonedSourcePackagesDirPath .build/SourcePackages
+
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild archive \
+            -project Mintza.xcodeproj -scheme Mintza \
+            -configuration "${{ inputs.configuration }}" \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Mintza.xcarchive \
+            -clonedSourcePackagesDirPath .build/SourcePackages \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build/xcodebuild.log
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/Mintza.xcarchive/Products/Applications/Mintza.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../Mintza-unsigned.ipa Payload)
+          {
+            echo "### Mintza-unsigned.ipa"
+            echo "Size: $(du -h build/Mintza-unsigned.ipa | cut -f1)"
+            echo '```'
+            ls -1 build/ipa/Payload/Mintza.app/Frameworks 2>/dev/null || echo "(no embedded frameworks)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show compiler errors
+        if: failure()
+        run: |
+          grep -E "error:|warning: unable to" build/xcodebuild.log | sort -u | head -60 || true
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mintza-unsigned-ipa
+          path: build/Mintza-unsigned.ipa
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          retention-days: 3
+          if-no-files-found: ignore

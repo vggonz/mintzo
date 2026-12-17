@@ -1,0 +1,25 @@
+name: Test core (Linux)
+
+# Manual only. The same suite runs locally for free with ./scripts/test-core.sh.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: test-linux
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: swift:6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev pkg-config
+      - name: Run MintzaCore tests
+        working-directory: Packages/MintzaCore
+        run: swift test
