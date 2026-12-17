@@ -1,0 +1,275 @@
+import Foundation
+
+/// Chat state notification (XEP-0085).
+public enum ChatStateKind: String, Sendable, Equatable {
+    case active
+    case composing
+    case paused
+    case inactive
+    case gone
+}
+
+/// Chat marker (XEP-0333).
+public enum ChatMarkerKind: String, Sendable, Equatable {
+    case received
+    case displayed
+    case acknowledged
+}
+
+/// What an XMPP library found in a `<message/>`, without any library types so it can be interpreted and tested anywhere.
+public struct InboundMessage: Sendable, Equatable {
+    public var id: String?
+    /// The `type` attribute: `chat`, `normal`, `groupchat`, `headline` or `error`.
+    public var type: String?
+    public var from: JID?
+    public var to: JID?
+    public var body: String?
+    public var originId: String?
+    /// XEP-0359 `stanza-id` elements: the entity that assigned the id (`by`, bare address) → the id.
+    public var stanzaIds: [String: String]
+    public var delay: Date?
+    /// XEP-0184 `<request/>`.
+    public var receiptRequested: Bool
+    /// XEP-0184 `<received id=…/>`.
+    public var receiptReceivedId: String?
+    public var marker: ChatMarkerKind?
+    public var markerId: String?
+    /// XEP-0333 `<markable/>`.
+    public var isMarkable: Bool
+    public var chatState: ChatStateKind?
+    /// Group chat traffic (invitations, private messages from a room) that is handled with group chats.
+    public var isGroupRelated: Bool
+
+    public init(
+        id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
+        originId: String? = nil, stanzaIds: [String: String] = [:], delay: Date? = nil,
+        receiptRequested: Bool = false, receiptReceivedId: String? = nil, marker: ChatMarkerKind? = nil,
+        markerId: String? = nil, isMarkable: Bool = false, chatState: ChatStateKind? = nil,
+        isGroupRelated: Bool = false
+    ) {
+        self.id = id
+        self.type = type
+        self.from = from
+        self.to = to
+        self.body = body
+        self.originId = originId
+        self.stanzaIds = stanzaIds
+        self.delay = delay
+        self.receiptRequested = receiptRequested
+        self.receiptReceivedId = receiptReceivedId
+        self.marker = marker
+        self.markerId = markerId
+        self.isMarkable = isMarkable
+        self.chatState = chatState
+        self.isGroupRelated = isGroupRelated
+    }
+}
+
+/// How a message reached us. It decides who sent it, whether it is new, and whether to acknowledge it.
+public enum MessageOrigin: Sendable, Equatable {
+    case live
+    /// A copy (XEP-0280) of a message received by another of our devices.
+    case carbonReceived
+    /// A copy (XEP-0280) of a message sent by another of our devices.
+    case carbonSent
+    /// A result of an archive query (XEP-0313). `isCatchUp` is true for messages that arrived while we were
+    /// away; older history requested by the user or at first launch is not new.
+    case archive(id: String, timestamp: Date?, isCatchUp: Bool)
+}
+
+/// Answer owed to the sender of a message.
+public struct Acknowledgement: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable {
+        /// XEP-0184 `<received/>`.
+        case deliveryReceipt
+        /// XEP-0333 `<received/>` marker, for senders that only asked for markers.
+        case chatMarker
+    }
+
+    public var kind: Kind
+    /// Bare address of the sender.
+    public var peer: String
+    public var stanzaId: String
+
+    public init(kind: Kind, peer: String, stanzaId: String) {
+        self.kind = kind
+        self.peer = peer
+        self.stanzaId = stanzaId
+    }
+}
+
+public enum InboundEvent: Sendable, Equatable {
+    case message(IncomingMessage, acknowledgement: Acknowledgement?)
+    /// The peer's client got one of our messages.
+    case delivered(conversationJid: String, stanzaId: String)
+    /// The peer's user saw one of our messages (and every older one).
+    case displayed(conversationJid: String, stanzaId: String)
+    /// The server or the peer's server rejected one of our messages.
+    case failed(conversationJid: String, stanzaId: String)
+    case chatState(peer: String, state: ChatStateKind)
+}
+
+/// Turns what arrived in a `<message/>` into domain events. Pure, so the rules are covered by Linux tests.
+public struct MessageInterpreter: Sendable {
+    public let accountId: Int64
+    public let me: JID
+
+    public init(accountId: Int64, me: JID) {
+        self.accountId = accountId
+        self.me = me.bare
+    }
+
+    public func interpret(_ message: InboundMessage, origin: MessageOrigin, now: Date = Date()) -> [InboundEvent] {
+        if message.isGroupRelated { return [] }
+        switch message.type {
+        case "groupchat", "headline": return []
+        case "error": return interpretError(message, origin: origin)
+        default: return interpretConversation(message, origin: origin, now: now)
+        }
+    }
+
+    private func interpretError(_ message: InboundMessage, origin: MessageOrigin) -> [InboundEvent] {
+        guard origin == .live, let from = message.from?.bare, from != me, let id = message.id else { return [] }
+        return [.failed(conversationJid: from.bareString, stanzaId: id)]
+    }
+
+    private func interpretConversation(_ message: InboundMessage, origin: MessageOrigin, now: Date) -> [InboundEvent] {
+        guard let direction = direction(of: message, origin: origin) else { return [] }
+        let peer: JID?
+        switch direction {
+        case .outgoing: peer = message.to?.bare
+        case .incoming: peer = message.from?.bare
+        }
+        guard let peer else { return [] }
+
+        var events: [InboundEvent] = []
+
+        if direction == .incoming {
+            if let id = message.receiptReceivedId, !id.isEmpty {
+                events.append(.delivered(conversationJid: peer.bareString, stanzaId: id))
+            }
+            if let marker = message.marker, let id = message.markerId, !id.isEmpty {
+                switch marker {
+                case .received: events.append(.delivered(conversationJid: peer.bareString, stanzaId: id))
+                case .displayed, .acknowledged: events.append(.displayed(conversationJid: peer.bareString, stanzaId: id))
+                }
+            }
+        }
+
+        let body = message.body ?? ""
+        let hasBody = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasBody {
+            let stanzaId = message.id ?? message.originId ?? UUID().uuidString
+            let archiveId: String?
+            let archiveTimestamp: Date?
+            let isCatchUp: Bool
+            if case .archive(let id, let timestamp, let catchUp) = origin {
+                archiveId = id
+                archiveTimestamp = timestamp
+                isCatchUp = catchUp
+            } else {
+                archiveId = nil
+                archiveTimestamp = nil
+                isCatchUp = false
+            }
+
+            let isNew: Bool
+            switch origin {
+            case .live, .carbonReceived: isNew = true
+            case .carbonSent: isNew = false
+            case .archive: isNew = isCatchUp
+            }
+
+            let incoming = IncomingMessage(
+                accountId: accountId,
+                conversationJid: peer.bareString,
+                kind: .chat,
+                stanzaId: stanzaId,
+                serverId: archiveId ?? message.stanzaIds[me.bareString],
+                senderJid: direction == .outgoing ? me.bareString : peer.bareString,
+                direction: direction,
+                body: body,
+                sentAt: message.delay ?? archiveTimestamp ?? now,
+                countsAsUnread: direction == .incoming && isNew,
+                isMarkable: message.isMarkable)
+            events.append(.message(incoming, acknowledgement: acknowledgement(for: message, peer: peer, direction: direction, origin: origin)))
+        }
+
+        if direction == .incoming, origin == .live {
+            if let state = message.chatState {
+                events.append(.chatState(peer: peer.bareString, state: state))
+            } else if hasBody {
+                // A message ends the typing indication of its sender.
+                events.append(.chatState(peer: peer.bareString, state: .active))
+            }
+        }
+        return events
+    }
+
+    /// Who sent the message, or `nil` if the combination of origin and addresses is inconsistent (forged carbon).
+    private func direction(of message: InboundMessage, origin: MessageOrigin) -> MessageDirection? {
+        let fromMe = message.from?.bare == me
+        switch origin {
+        case .carbonSent: return fromMe ? .outgoing : nil
+        case .carbonReceived: return fromMe ? nil : .incoming
+        case .live, .archive: return fromMe ? .outgoing : .incoming
+        }
+    }
+
+    private func acknowledgement(
+        for message: InboundMessage, peer: JID, direction: MessageDirection, origin: MessageOrigin
+    ) -> Acknowledgement? {
+        guard direction == .incoming, let id = message.id, !id.isEmpty else { return nil }
+        switch origin {
+        case .live: break
+        // Messages that arrived while we were away were never acknowledged. Whether they really are new
+        // is decided by whoever stores them; a copy of a message another device received is that device's to answer.
+        case .archive(_, _, let isCatchUp) where isCatchUp: break
+        default: return nil
+        }
+        if message.receiptRequested {
+            return Acknowledgement(kind: .deliveryReceipt, peer: peer.bareString, stanzaId: id)
+        }
+        if message.isMarkable {
+            return Acknowledgement(kind: .chatMarker, peer: peer.bareString, stanzaId: id)
+        }
+        return nil
+    }
+}
+
+/// Who is typing right now. Indications that are never cancelled (a contact that lost connection) expire.
+public struct TypingTracker: Sendable, Equatable {
+    public let timeout: TimeInterval
+    private var composingSince: [String: Date] = [:]
+
+    public init(timeout: TimeInterval = 30) {
+        self.timeout = timeout
+    }
+
+    public var typing: Set<String> { Set(composingSince.keys) }
+
+    /// The time at which the oldest indication expires, to schedule the next `expire`.
+    public var nextExpiry: Date? { composingSince.values.min().map { $0.addingTimeInterval(timeout) } }
+
+    /// Returns whether the set of people typing changed.
+    @discardableResult
+    public mutating func apply(_ state: ChatStateKind, peer: String, at date: Date) -> Bool {
+        if state == .composing {
+            let isNew = composingSince[peer] == nil
+            composingSince[peer] = date
+            return isNew
+        }
+        return composingSince.removeValue(forKey: peer) != nil
+    }
+
+    @discardableResult
+    public mutating func expire(at date: Date) -> Bool {
+        let before = composingSince.count
+        composingSince = composingSince.filter { date.timeIntervalSince($0.value) < timeout }
+        return composingSince.count != before
+    }
+
+    public mutating func removeAll() {
+        composingSince.removeAll()
+    }
+}

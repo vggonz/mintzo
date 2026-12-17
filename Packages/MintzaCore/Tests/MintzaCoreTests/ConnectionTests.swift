@@ -89,6 +89,13 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(caps.summary.count, 6)
     }
 
+    func testBookmarksAreDetectedThroughCompatFeatures() {
+        XCTAssertFalse(ServerCapabilities(features: ["urn:xmpp:mam:2"]).supportsBookmarks)
+        XCTAssertTrue(ServerCapabilities(features: ["urn:xmpp:bookmarks:1#compat"]).supportsBookmarks)
+        XCTAssertTrue(ServerCapabilities(features: ["urn:xmpp:bookmarks:1#compat-pep"]).supportsBookmarks)
+        XCTAssertTrue(ServerCapabilities(features: ["urn:xmpp:bookmarks:1"]).supportsBookmarks)
+    }
+
     func testLoginAddressParsing() throws {
         XCTAssertEqual(try LoginAddress.parse("  Martin@Snikket.Example.org ").bareString, "martin@snikket.example.org")
         XCTAssertEqual(try LoginAddress.parse("xmpp:ana@example.org").bareString, "ana@example.org")

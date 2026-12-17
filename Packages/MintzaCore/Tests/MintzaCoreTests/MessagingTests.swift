@@ -1,0 +1,333 @@
+import XCTest
+@testable import MintzaCore
+
+final class MessageInterpreterTests: XCTestCase {
+    private let me = JID("me@example.org/phone")!
+    private let bob = JID("bob@example.org/laptop")!
+    private let now = Date(timeIntervalSince1970: 1_700_000_000)
+    private var interpreter: MessageInterpreter!
+
+    override func setUp() {
+        interpreter = MessageInterpreter(accountId: 1, me: me)
+    }
+
+    private func message(
+        id: String? = "m1", from: JID?, to: JID?, body: String? = "hi", type: String? = "chat"
+    ) -> InboundMessage {
+        InboundMessage(id: id, type: type, from: from, to: to, body: body)
+    }
+
+    private func incomingMessage(_ events: [InboundEvent]) -> (IncomingMessage, Acknowledgement?)? {
+        for case .message(let message, let ack) in events { return (message, ack) }
+        return nil
+    }
+
+    func testLiveIncomingMessage() throws {
+        var stanza = message(from: bob, to: me)
+        stanza.stanzaIds = ["me@example.org": "S1", "other@example.org": "X"]
+        stanza.receiptRequested = true
+        stanza.isMarkable = true
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(incoming.conversationJid, "bob@example.org")
+        XCTAssertEqual(incoming.senderJid, "bob@example.org")
+        XCTAssertEqual(incoming.direction, .incoming)
+        XCTAssertEqual(incoming.serverId, "S1", "only the stanza-id assigned by our own server is trusted")
+        XCTAssertEqual(incoming.sentAt, now)
+        XCTAssertTrue(incoming.countsAsUnread)
+        XCTAssertTrue(incoming.isMarkable)
+        XCTAssertEqual(ack, Acknowledgement(kind: .deliveryReceipt, peer: "bob@example.org", stanzaId: "m1"))
+    }
+
+    func testMarkerAcknowledgementIsUsedWhenNoReceiptWasRequested() throws {
+        var stanza = message(from: bob, to: me)
+        stanza.isMarkable = true
+        let (_, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(ack?.kind, .chatMarker)
+    }
+
+    func testNoAcknowledgementWithoutId() throws {
+        var stanza = message(id: nil, from: bob, to: me)
+        stanza.receiptRequested = true
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertNil(ack)
+        XCTAssertFalse(incoming.stanzaId.isEmpty)
+    }
+
+    func testDelayedMessageKeepsItsOriginalTime() throws {
+        var stanza = message(from: bob, to: me)
+        stanza.delay = now.addingTimeInterval(-3600)
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(incoming.sentAt, now.addingTimeInterval(-3600))
+    }
+
+    func testCarbonSentIsOutgoingToThePeer() throws {
+        var stanza = message(from: me, to: bob)
+        stanza.receiptRequested = true
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .carbonSent, now: now)))
+        XCTAssertEqual(incoming.direction, .outgoing)
+        XCTAssertEqual(incoming.conversationJid, "bob@example.org")
+        XCTAssertEqual(incoming.senderJid, "me@example.org")
+        XCTAssertFalse(incoming.countsAsUnread)
+        XCTAssertNil(ack)
+    }
+
+    func testCarbonReceivedIsNotAcknowledged() throws {
+        var stanza = message(from: bob, to: me)
+        stanza.receiptRequested = true
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .carbonReceived, now: now)))
+        XCTAssertEqual(incoming.direction, .incoming)
+        XCTAssertTrue(incoming.countsAsUnread)
+        XCTAssertNil(ack, "the device that really received it answers")
+    }
+
+    func testInconsistentCarbonsAreDropped() {
+        // A "sent" carbon that was not sent by us, and a "received" one that claims to come from us.
+        XCTAssertTrue(interpreter.interpret(message(from: bob, to: me), origin: .carbonSent, now: now).isEmpty)
+        XCTAssertTrue(interpreter.interpret(message(from: me, to: bob), origin: .carbonReceived, now: now).isEmpty)
+    }
+
+    func testArchiveMessageUsesArchiveIdAndTimestamp() throws {
+        let stamp = now.addingTimeInterval(-86_400)
+        let origin = MessageOrigin.archive(id: "A7", timestamp: stamp, isCatchUp: false)
+        var stanza = message(from: bob, to: nil)
+        stanza.stanzaIds = ["me@example.org": "ignored"]
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: origin, now: now)))
+        XCTAssertEqual(incoming.serverId, "A7")
+        XCTAssertEqual(incoming.sentAt, stamp)
+        XCTAssertEqual(incoming.direction, .incoming, "an archived message without a recipient was sent to us")
+        XCTAssertFalse(incoming.countsAsUnread)
+        XCTAssertNil(ack)
+    }
+
+    func testCatchUpMessagesAreNewAndAcknowledged() throws {
+        let origin = MessageOrigin.archive(id: "A8", timestamp: now, isCatchUp: true)
+        var stanza = message(from: bob, to: me)
+        stanza.receiptRequested = true
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: origin, now: now)))
+        XCTAssertTrue(incoming.countsAsUnread)
+        XCTAssertNotNil(ack)
+    }
+
+    func testArchivedOwnMessageIsOutgoing() throws {
+        let origin = MessageOrigin.archive(id: "A9", timestamp: now, isCatchUp: true)
+        let (incoming, ack) = try XCTUnwrap(
+            incomingMessage(interpreter.interpret(message(from: me, to: bob), origin: origin, now: now)))
+        XCTAssertEqual(incoming.direction, .outgoing)
+        XCTAssertEqual(incoming.conversationJid, "bob@example.org")
+        XCTAssertFalse(incoming.countsAsUnread)
+        XCTAssertNil(ack)
+    }
+
+    func testReceiptAndMarkersUpdateOurMessages() {
+        var receipt = message(id: "r1", from: bob, to: me, body: nil)
+        receipt.receiptReceivedId = "out1"
+        XCTAssertEqual(
+            interpreter.interpret(receipt, origin: .live, now: now),
+            [.delivered(conversationJid: "bob@example.org", stanzaId: "out1")])
+
+        var displayed = message(id: "r2", from: bob, to: me, body: nil)
+        displayed.marker = .displayed
+        displayed.markerId = "out2"
+        XCTAssertEqual(
+            interpreter.interpret(displayed, origin: .live, now: now),
+            [.displayed(conversationJid: "bob@example.org", stanzaId: "out2")])
+
+        var received = message(id: "r3", from: bob, to: me, body: nil)
+        received.marker = .received
+        received.markerId = "out3"
+        XCTAssertEqual(
+            interpreter.interpret(received, origin: .live, now: now),
+            [.delivered(conversationJid: "bob@example.org", stanzaId: "out3")])
+    }
+
+    func testOwnReceiptsFromAnotherDeviceDoNotChangeStatus() {
+        var receipt = message(id: "r1", from: me, to: bob, body: nil)
+        receipt.receiptReceivedId = "in1"
+        XCTAssertTrue(interpreter.interpret(receipt, origin: .carbonSent, now: now).isEmpty)
+    }
+
+    func testChatStates() {
+        var composing = message(id: nil, from: bob, to: me, body: nil)
+        composing.chatState = .composing
+        XCTAssertEqual(
+            interpreter.interpret(composing, origin: .live, now: now),
+            [.chatState(peer: "bob@example.org", state: .composing)])
+        XCTAssertTrue(interpreter.interpret(composing, origin: .carbonReceived, now: now).isEmpty)
+
+        // A message with text implies the sender stopped typing.
+        let events = interpreter.interpret(message(from: bob, to: me), origin: .live, now: now)
+        XCTAssertEqual(events.last, .chatState(peer: "bob@example.org", state: .active))
+    }
+
+    func testErrorBounceFailsTheMessage() {
+        let bounce = message(id: "out9", from: bob, to: me, body: nil, type: "error")
+        XCTAssertEqual(
+            interpreter.interpret(bounce, origin: .live, now: now),
+            [.failed(conversationJid: "bob@example.org", stanzaId: "out9")])
+        XCTAssertTrue(interpreter.interpret(bounce, origin: .carbonReceived, now: now).isEmpty)
+    }
+
+    func testGroupAndHeadlineTrafficIsIgnored() {
+        XCTAssertTrue(interpreter.interpret(message(from: bob, to: me, type: "groupchat"), origin: .live, now: now).isEmpty)
+        XCTAssertTrue(interpreter.interpret(message(from: bob, to: me, type: "headline"), origin: .live, now: now).isEmpty)
+        var invite = message(from: bob, to: me)
+        invite.isGroupRelated = true
+        XCTAssertTrue(interpreter.interpret(invite, origin: .live, now: now).isEmpty)
+    }
+
+    func testBlankBodyIsNotAMessage() {
+        let events = interpreter.interpret(message(from: bob, to: me, body: "  \n"), origin: .live, now: now)
+        XCTAssertNil(incomingMessage(events))
+    }
+
+    func testTypeNormalWithBodyIsAMessage() {
+        XCTAssertNotNil(incomingMessage(interpreter.interpret(message(from: bob, to: me, type: "normal"), origin: .live, now: now)))
+        XCTAssertNotNil(incomingMessage(interpreter.interpret(message(from: bob, to: me, type: nil), origin: .live, now: now)))
+    }
+}
+
+final class TypingTrackerTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    func testComposingThenActiveClears() {
+        var tracker = TypingTracker(timeout: 30)
+        XCTAssertTrue(tracker.apply(.composing, peer: "bob@example.org", at: t0))
+        XCTAssertFalse(tracker.apply(.composing, peer: "bob@example.org", at: t0.addingTimeInterval(5)), "no change")
+        XCTAssertEqual(tracker.typing, ["bob@example.org"])
+        XCTAssertTrue(tracker.apply(.paused, peer: "bob@example.org", at: t0.addingTimeInterval(6)))
+        XCTAssertTrue(tracker.typing.isEmpty)
+        XCTAssertFalse(tracker.apply(.active, peer: "bob@example.org", at: t0.addingTimeInterval(7)))
+    }
+
+    func testStaleIndicationsExpire() {
+        var tracker = TypingTracker(timeout: 30)
+        tracker.apply(.composing, peer: "a@example.org", at: t0)
+        tracker.apply(.composing, peer: "b@example.org", at: t0.addingTimeInterval(20))
+        XCTAssertEqual(tracker.nextExpiry, t0.addingTimeInterval(30))
+        XCTAssertFalse(tracker.expire(at: t0.addingTimeInterval(29)))
+        XCTAssertTrue(tracker.expire(at: t0.addingTimeInterval(31)))
+        XCTAssertEqual(tracker.typing, ["b@example.org"])
+    }
+}
+
+final class ChatStoreMessagingTests: XCTestCase {
+    private var store: ChatStore!
+    private var account: Account!
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    override func setUp() async throws {
+        store = ChatStore(database: try MintzaDatabase.inMemory())
+        account = try await store.upsertAccount(jid: "me@example.org")
+    }
+
+    private func queue(_ stanzaId: String, to jid: String = "bob@example.org", at offset: TimeInterval = 0) async throws {
+        _ = try await store.queueOutgoing(
+            accountId: account.id!, conversationJid: jid, kind: .chat, myJid: "me@example.org",
+            stanzaId: stanzaId, body: "text \(stanzaId)", now: t0 + offset)
+    }
+
+    private func receive(_ stanzaId: String, markable: Bool, at offset: TimeInterval) async throws -> IngestResult {
+        try await store.ingest(IncomingMessage(
+            accountId: account.id!, conversationJid: "bob@example.org", kind: .chat, stanzaId: stanzaId,
+            senderJid: "bob@example.org", direction: .incoming, body: "hi", sentAt: t0 + offset, isMarkable: markable))
+    }
+
+    private func status(_ stanzaId: String) async throws -> MessageStatus? {
+        let conversation = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat)
+        let rows = try await store.messageRows(conversationId: conversation.id!, myKey: "me@example.org")
+        return rows.first { $0.message.stanzaId == stanzaId }?.message.status
+    }
+
+    func testPendingOutgoingItemsCarryTheConversation() async throws {
+        try await queue("a", at: 0)
+        try await queue("b", to: "carol@example.org", at: 1)
+        let items = try await store.pendingOutgoingItems(accountId: account.id!)
+        XCTAssertEqual(items.map(\.message.stanzaId), ["a", "b"])
+        XCTAssertEqual(items.map(\.conversationJid), ["bob@example.org", "carol@example.org"])
+        XCTAssertEqual(items.map(\.kind), [.chat, .chat])
+
+        let conversation = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat)
+        try await store.updateStatus(conversationId: conversation.id!, stanzaId: "a", to: .sent)
+        let remaining = try await store.pendingOutgoingItems(accountId: account.id!)
+        XCTAssertEqual(remaining.map(\.message.stanzaId), ["b"])
+    }
+
+    func testDeliveryStatusOnlyMovesForward() async throws {
+        try await queue("a")
+        let account = account.id!
+        let ok = try await store.applyDeliveryStatus(accountId: account, conversationJid: "bob@example.org", stanzaId: "a", status: .delivered)
+        XCTAssertTrue(ok)
+        let back = try await store.applyDeliveryStatus(accountId: account, conversationJid: "bob@example.org", stanzaId: "a", status: .sent)
+        XCTAssertFalse(back)
+        let unknown = try await store.applyDeliveryStatus(accountId: account, conversationJid: "bob@example.org", stanzaId: "zzz", status: .delivered)
+        XCTAssertFalse(unknown)
+        let status = try await status("a")
+        XCTAssertEqual(status, .delivered)
+    }
+
+    func testDisplayedCoversOlderMessagesOnly() async throws {
+        try await queue("old", at: 0)
+        try await queue("mid", at: 10)
+        try await queue("new", at: 20)
+        let conversation = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat)
+        for id in ["old", "mid", "new"] {
+            try await store.updateStatus(conversationId: conversation.id!, stanzaId: id, to: .sent)
+        }
+        try await store.applyDeliveryStatus(accountId: account.id!, conversationJid: "bob@example.org", stanzaId: "mid", status: .displayed)
+        let statuses = [try await status("old"), try await status("mid"), try await status("new")]
+        XCTAssertEqual(statuses, [.displayed, .displayed, .sent])
+    }
+
+    func testAcknowledgeReadReturnsTheLatestMarkableMessage() async throws {
+        _ = try await receive("m1", markable: true, at: 0)
+        _ = try await receive("m2", markable: true, at: 10)
+        _ = try await receive("m3", markable: false, at: 20)
+        let conversation = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat)
+
+        let marker = try await store.acknowledgeRead(conversationId: conversation.id!)
+        XCTAssertEqual(marker, ReadMarker(conversationJid: "bob@example.org", stanzaId: "m2"))
+        let again = try await store.acknowledgeRead(conversationId: conversation.id!)
+        XCTAssertNil(again, "nothing unread any more")
+
+        let items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(items.first?.conversation.unreadCount, 0)
+    }
+
+    func testAcknowledgeReadWithoutMarkableMessagesOnlyClearsTheCounter() async throws {
+        _ = try await receive("m1", markable: false, at: 0)
+        let conversation = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat)
+        let marker = try await store.acknowledgeRead(conversationId: conversation.id!)
+        XCTAssertNil(marker)
+        let items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(items.first?.conversation.unreadCount, 0)
+    }
+
+    func testArchiveAnchorRoundTrip() async throws {
+        let initial = try await store.archiveAnchor(accountId: account.id!)
+        XCTAssertNil(initial)
+        try await store.setArchiveAnchor(accountId: account.id!, id: "A1")
+        try await store.setArchiveAnchor(accountId: account.id!, id: "A2")
+        let anchor = try await store.archiveAnchor(accountId: account.id!)
+        XCTAssertEqual(anchor, "A2")
+        try await store.clearArchiveAnchor(accountId: account.id!)
+        let cleared = try await store.archiveAnchor(accountId: account.id!)
+        XCTAssertNil(cleared)
+    }
+
+    func testOldestArchiveId() async throws {
+        let none = try await store.oldestArchiveId(accountId: account.id!, conversationJid: "bob@example.org")
+        XCTAssertNil(none)
+        for (id, offset) in [("S2", 20.0), ("S1", 10.0), ("S3", 30.0)] {
+            _ = try await store.ingest(IncomingMessage(
+                accountId: account.id!, conversationJid: "bob@example.org", kind: .chat, stanzaId: "m\(id)", serverId: id,
+                senderJid: "bob@example.org", direction: .incoming, body: "x", sentAt: t0 + offset))
+        }
+        let oldest = try await store.oldestArchiveId(accountId: account.id!, conversationJid: "bob@example.org")
+        XCTAssertEqual(oldest, "S1")
+    }
+
+    private func firstValue<T: Sendable>(_ stream: AsyncThrowingStream<T, Error>) async throws -> T {
+        for try await value in stream { return value }
+        throw XCTSkip("empty stream")
+    }
+}

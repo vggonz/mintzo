@@ -141,6 +141,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
     public var replyToStanzaId: String?
     public var editedAt: Date?
     public var isRetracted: Bool
+    /// The sender asked for chat markers (XEP-0333), so a `displayed` marker is welcome.
+    public var isMarkable: Bool
 
     public init(
         id: Int64? = nil,
@@ -156,7 +158,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         isEncrypted: Bool = false,
         replyToStanzaId: String? = nil,
         editedAt: Date? = nil,
-        isRetracted: Bool = false
+        isRetracted: Bool = false,
+        isMarkable: Bool = false
     ) {
         self.id = id
         self.conversationId = conversationId
@@ -172,6 +175,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         self.replyToStanzaId = replyToStanzaId
         self.editedAt = editedAt
         self.isRetracted = isRetracted
+        self.isMarkable = isMarkable
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

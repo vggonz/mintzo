@@ -86,7 +86,10 @@ public struct ServerCapabilities: Sendable, Equatable {
     public var supportsStreamManagement: Bool { features.contains("urn:xmpp:sm:3") }
     public var supportsPush: Bool { features.contains("urn:xmpp:push:0") }
     public var supportsBlocking: Bool { features.contains("urn:xmpp:blocking") }
-    public var supportsBookmarks: Bool { features.contains("urn:xmpp:bookmarks:1") }
+    /// XEP-0402 servers advertise the `#compat` variants (what Conversations checks) rather than the bare namespace.
+    public var supportsBookmarks: Bool {
+        !features.isDisjoint(with: ["urn:xmpp:bookmarks:1", "urn:xmpp:bookmarks:1#compat", "urn:xmpp:bookmarks:1#compat-pep"])
+    }
 
     /// Rows for the "Server features" screen: stable order, one entry per feature of interest.
     public var summary: [Entry] {

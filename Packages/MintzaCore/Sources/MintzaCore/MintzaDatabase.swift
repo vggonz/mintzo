@@ -118,6 +118,19 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v3_message_sync") { db in
+            // Only markable messages (XEP-0333) can be answered with a `displayed` marker.
+            try db.alter(table: "message") { t in
+                t.add(column: "isMarkable", .boolean).notNull().defaults(to: false)
+            }
+            // Position in the server archive (XEP-0313) up to which history has been downloaded.
+            try db.create(table: "mam_sync") { t in
+                t.column("accountId", .integer).notNull().primaryKey().references("account", onDelete: .cascade)
+                t.column("lastArchiveId", .text).notNull()
+                t.column("updatedAt", .datetime).notNull()
+            }
+        }
+
         return migrator
     }
 }

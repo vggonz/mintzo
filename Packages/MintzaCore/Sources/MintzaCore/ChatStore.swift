@@ -27,7 +27,7 @@ public struct AttachmentDraft: Sendable, Equatable {
 }
 
 /// Received message (live, via carbon or MAM) ready to be persisted.
-public struct IncomingMessage: Sendable {
+public struct IncomingMessage: Sendable, Equatable {
     public var accountId: Int64
     public var conversationJid: String
     public var kind: ConversationKind
@@ -42,13 +42,15 @@ public struct IncomingMessage: Sendable {
     public var replyToStanzaId: String?
     /// `false` for old MAM history or own messages.
     public var countsAsUnread: Bool
+    public var isMarkable: Bool
     public var attachments: [AttachmentDraft]
 
     public init(
         accountId: Int64, conversationJid: String, kind: ConversationKind, stanzaId: String,
         serverId: String? = nil, senderJid: String, senderNick: String? = nil,
         direction: MessageDirection, body: String, sentAt: Date, isEncrypted: Bool = false,
-        replyToStanzaId: String? = nil, countsAsUnread: Bool = true, attachments: [AttachmentDraft] = []
+        replyToStanzaId: String? = nil, countsAsUnread: Bool = true, isMarkable: Bool = false,
+        attachments: [AttachmentDraft] = []
     ) {
         self.accountId = accountId
         self.conversationJid = conversationJid
@@ -63,6 +65,7 @@ public struct IncomingMessage: Sendable {
         self.isEncrypted = isEncrypted
         self.replyToStanzaId = replyToStanzaId
         self.countsAsUnread = countsAsUnread
+        self.isMarkable = isMarkable
         self.attachments = attachments
     }
 }
@@ -226,7 +229,8 @@ public struct ChatStore: Sendable {
                 sentAt: incoming.sentAt,
                 status: incoming.direction == .outgoing ? .sent : .delivered,
                 isEncrypted: incoming.isEncrypted,
-                replyToStanzaId: incoming.replyToStanzaId
+                replyToStanzaId: incoming.replyToStanzaId,
+                isMarkable: incoming.isMarkable
             )
             try message.insert(db)
             for draft in incoming.attachments {
