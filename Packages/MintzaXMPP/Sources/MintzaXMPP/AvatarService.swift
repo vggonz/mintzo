@@ -42,7 +42,7 @@ final class AvatarService {
 
     private let accountId: Int64
     private let ownJid: String
-    private let store: ChatStore
+    private let store: MintzaCore.ChatStore
     private let module: PEPUserAvatarModule
     private let files: AttachmentFiles
     private var observer: AnyCancellable?
@@ -52,7 +52,7 @@ final class AvatarService {
     private var fetching: [String: String] = [:]
     var log: ((String) -> Void)?
 
-    init(accountId: Int64, ownJid: String, store: ChatStore, module: PEPUserAvatarModule, files: AttachmentFiles) {
+    init(accountId: Int64, ownJid: String, store: MintzaCore.ChatStore, module: PEPUserAvatarModule, files: AttachmentFiles) {
         self.accountId = accountId
         self.ownJid = ownJid
         self.store = store

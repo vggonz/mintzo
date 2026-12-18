@@ -14,7 +14,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Stable IDs | 0359 | Martin | 🟨 awaiting device test (origin-id sent, stanza-id read) |
 | Chat states | 0085 | Martin | 🟨 awaiting device test |
 | Receipts / markers | 0184 / 0333 | Martin | 🟨 awaiting device test |
-| Avatars | 0084 / 0292 | Martin | ⬜ |
+| Avatars | 0084 / 0292 | Martin | 🟨 0084 compiled; awaiting device test (vCard fallbacks not planned) |
 | MUC | 0045 | Martin + `RoomService` | 🟨 compiled; awaiting device test |
 | Bookmarks | 0402 | Martin + `MintzaBookmarksModule` | 🟨 compiled; awaiting device test |
 | Direct invitations | 0249 | Martin | 🟨 compiled; awaiting device test |
@@ -40,7 +40,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0030 | Service Discovery | Martin | 3 | 🟨 awaiting device test |
 | 0045 | Multi-User Chat | Martin | 5 | ⬜ |
 | 0048 / 0402 | Bookmarks (legacy `storage:bookmarks` and PEP Native Bookmarks) | Martin (`PEPBookmarksModule`) | 5 | ⬜ |
-| 0084 | User Avatar (vCard4 0292 as fallback) | Martin (`PEPUserAvatarModule`) | 4 | ⬜ |
+| 0084 | User Avatar (vCard4 0292 as fallback) | Martin (`PEPUserAvatarModule`) + `AvatarService` | 4 | 🟨 compiled; awaiting device test |
 | 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
 | 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | ⬜ |
 | 0166 | Jingle | Martin (RTP only) | 9 | 🟨 compiled; awaiting device test |

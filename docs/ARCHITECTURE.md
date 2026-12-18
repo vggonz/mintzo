@@ -80,6 +80,14 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - **Lifecycle:** `UIBackgroundModes: [audio]` keeps the app alive during a call. While a call is active `AppLaunch` doesn't start the background grace period or switch Client State Indication to inactive; when the call ends in the background the usual grace period starts.
 - **Known gaps:** incoming calls only ring while the app is running (no PushKit/APNs on a free Apple account); an incoming call accepted before the microphone permission was ever granted fails (the permission is asked when the call arrives in the foreground); no video upgrade in a voice call (`content-add`); no call forking to several contacts' devices in the direct-IQ case; calls with several people are not supported.
 
+## Profile pictures (MintzaCore + MintzaXMPP + app)
+
+- **Protocol:** XEP-0084 over PEP. `AvatarService` (main actor) registers Martin's `PEPUserAvatarModule`, so changes of our contacts' pictures (and of our own, from other devices) arrive as PEP notifications; on every connect it also asks the metadata node of our own account and of each contact we receive presence from, in case a change happened while offline.
+- **Safety:** only our own account and roster contacts are accepted; the first non-external png/jpeg/gif/webp item of 1 byte to 1 MB is downloaded and its SHA-1 must equal the item id before it is written to disk. An empty metadata list (or `item-not-found`) removes the picture.
+- **Storage:** the `avatar` table (migration `v8_avatar`, primary key `accountId + jid`) holds the current hash per JID; the bytes live in `Avatars/<hash>` through the same `AttachmentFiles` helper the attachments use, and a file is deleted once no row refers to it.
+- **UI:** `AvatarStore` (`@Observable`, injected as an environment object outermost so sheets inherit it) decodes thumbnails off the main thread and `AvatarView` shows them, falling back to the deterministic initials. `ProfileView` (Settings) picks a photo with `PhotosPicker`, centre-crops it to a square PNG that fits the 100 kB publish limit (`AvatarImageEncoder`, sides 256 → 96) and publishes it, or retracts it.
+- **Not covered:** vCard-based avatars (XEP-0054/0153) and avatars of MUC occupants.
+
 ## App start-up and accounts (Mintza/App)
 
 `AppLaunch` decides what the user sees: `launching` → `needsLogin` (sign-in form) → `ready(AppModel)` (live account or demo). On launch it opens `Application Support/Mintza/mintza.sqlite` and, if an account has a password in the Keychain, connects automatically.
