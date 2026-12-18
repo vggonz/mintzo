@@ -60,6 +60,8 @@ public struct InboundMessage: Sendable, Equatable {
     public var retraction: InboundRetraction?
     /// XEP-0424 `<retracted/>`: an archive kept this message's place after it was retracted, without its content.
     public var isTombstone: Bool
+    /// XEP-0461 `<reply/>`: this message answers an earlier one.
+    public var reply: InboundReply?
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
@@ -69,7 +71,7 @@ public struct InboundMessage: Sendable, Equatable {
         isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false,
         subject: String? = nil, invitation: InboundInvitation? = nil, occupantId: String? = nil,
         reactions: InboundReactions? = nil, oobUrl: String? = nil, replaceId: String? = nil,
-        retraction: InboundRetraction? = nil, isTombstone: Bool = false
+        retraction: InboundRetraction? = nil, isTombstone: Bool = false, reply: InboundReply? = nil
     ) {
         self.id = id
         self.type = type
@@ -96,6 +98,25 @@ public struct InboundMessage: Sendable, Equatable {
         self.replaceId = replaceId
         self.retraction = retraction
         self.isTombstone = isTombstone
+        self.reply = reply
+    }
+}
+
+/// The message a reply answers (XEP-0461), and where its compatibility quote (XEP-0428) sits in the text.
+public struct InboundReply: Sendable, Equatable {
+    /// The `id` of the message in a one-to-one chat; the `stanza-id` assigned by the room in a group.
+    public var id: String
+    /// The `<fallback/>` range, in Unicode code points, when the sender included a quote.
+    public var fallbackStart: Int?
+    public var fallbackEnd: Int?
+    /// The quote once it has been taken out of the text.
+    public var quote: String?
+
+    public init(id: String, fallbackStart: Int? = nil, fallbackEnd: Int? = nil, quote: String? = nil) {
+        self.id = id
+        self.fallbackStart = fallbackStart
+        self.fallbackEnd = fallbackEnd
+        self.quote = quote
     }
 }
 
@@ -206,6 +227,8 @@ public struct MessageInterpreter: Sendable {
     public func interpret(
         _ message: InboundMessage, origin: MessageOrigin, now: Date = Date(), roomNicknames: [String: String] = [:]
     ) -> [InboundEvent] {
+        var message = message
+        message.splitReplyFallback()
         if let invitation = message.invitation { return interpretInvitation(invitation, origin: origin, now: now) }
         if message.type == "groupchat" {
             return interpretGroupMessage(message, origin: origin, now: now, roomNicknames: roomNicknames)
@@ -303,12 +326,14 @@ public struct MessageInterpreter: Sendable {
             body: unreadable || isTombstone ? "" : file?.remainingBody ?? body,
             sentAt: message.delay ?? archiveTimestamp ?? now,
             isEncrypted: unreadable || message.isDecrypted,
+            replyToStanzaId: unreadable || isTombstone ? nil : message.reply?.id,
             countsAsUnread: !isMine && isNew && !isTombstone,
             isMarkable: false,
             decryptionFailed: unreadable,
             attachments: file.map { [$0.draft] } ?? [],
             replaces: unreadable ? nil : message.replaceId,
-            isRetracted: isTombstone), acknowledgement: nil))
+            isRetracted: isTombstone,
+            replyQuote: unreadable || isTombstone ? nil : message.reply?.quote), acknowledgement: nil))
         return events
     }
 
@@ -406,13 +431,15 @@ public struct MessageInterpreter: Sendable {
                 body: unreadable || isTombstone ? "" : file?.remainingBody ?? body,
                 sentAt: message.delay ?? archiveTimestamp ?? now,
                 isEncrypted: unreadable || message.isDecrypted,
+                replyToStanzaId: unreadable || isTombstone ? nil : message.reply?.id,
                 countsAsUnread: direction == .incoming && isNew && !isTombstone,
                 // Nothing was read, so nothing may be reported as read.
                 isMarkable: message.isMarkable && !unreadable && !isTombstone,
                 decryptionFailed: unreadable,
                 attachments: file.map { [$0.draft] } ?? [],
                 replaces: unreadable ? nil : message.replaceId,
-                isRetracted: isTombstone)
+                isRetracted: isTombstone,
+                replyQuote: unreadable || isTombstone ? nil : message.reply?.quote)
             // Nor is it acknowledged as received: the sender would believe the message got through.
             let ack = unreadable || isTombstone
                 ? nil : acknowledgement(for: message, peer: peer, direction: direction, origin: origin)

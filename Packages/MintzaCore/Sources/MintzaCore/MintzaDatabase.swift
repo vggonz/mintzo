@@ -262,6 +262,14 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v11_reply") { db in
+            // The author of the message answered (only for what we send) and the compatibility quote (XEP-0461, XEP-0428).
+            try db.alter(table: "message") { t in
+                t.add(column: "replyToJid", .text)
+                t.add(column: "replyQuote", .text)
+            }
+        }
+
         return migrator
     }
 }

@@ -30,7 +30,7 @@ struct ChatView: View {
                         case .daySeparator(let day):
                             DaySeparatorView(day: day)
                         case .message(let item):
-                            bubble(for: item)
+                            bubble(for: item, proxy: proxy)
                         }
                     }
                 }
@@ -71,7 +71,9 @@ struct ChatView: View {
                     onSendRecording: { viewModel.finishRecording() },
                     onCancelRecording: { viewModel.cancelRecording() },
                     isEditing: viewModel.isEditing,
-                    onCancelEdit: { viewModel.cancelEdit() })
+                    onCancelEdit: { viewModel.cancelEdit() },
+                    reply: viewModel.composerReply,
+                    onCancelReply: { viewModel.cancelReply() })
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -145,7 +147,7 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func bubble(for item: TimelineMessage) -> some View {
+    private func bubble(for item: TimelineMessage, proxy: ScrollViewProxy) -> some View {
         let row = item.row
         let conversation = viewModel.conversation
         let canEdit = row.id == viewModel.editableMessageId && viewModel.canCompose
@@ -153,12 +155,14 @@ struct ChatView: View {
             row.canRetract ? .own : viewModel.model.canModerate(row, in: conversation) ? .moderation : nil
         let onEdit: (() -> Void)? = canEdit ? { viewModel.beginEdit(row) } : nil
         let onDelete: (() -> Void)? = deleteKind.map { kind in { deletion = PendingDeletion(row: row, kind: kind) } }
+        let onReply: (() -> Void)? = viewModel.canReply(to: row) ? { viewModel.beginReply(row) } : nil
         MessageBubbleView(
             item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
             peerName: conversation.displayTitle,
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
-            onEdit: onEdit, onDelete: onDelete
+            onEdit: onEdit, onDelete: onDelete, onReply: onReply,
+            onShowReplied: { id in withAnimation { proxy.scrollTo("msg-\(id)", anchor: .center) } }
         ) { emoji in
             viewModel.react(emoji, to: row)
         }

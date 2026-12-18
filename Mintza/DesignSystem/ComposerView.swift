@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// What the banner above the field shows about the message being answered.
+struct ComposerReply: Equatable {
+    var author: String
+    var text: String
+}
+
 struct ComposerView: View {
     @Binding var text: String
     var isEnabled = true
@@ -13,6 +19,9 @@ struct ComposerView: View {
     /// The text of a message already sent is being changed: the field shows a banner and Send saves the change.
     var isEditing = false
     var onCancelEdit: () -> Void = {}
+    /// The message the next text will answer: the field shows a banner naming it.
+    var reply: ComposerReply?
+    var onCancelReply: () -> Void = {}
 
     private var canSend: Bool { isEnabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var showsMicrophone: Bool {
@@ -26,6 +35,7 @@ struct ComposerView: View {
             } else {
                 VStack(spacing: 6) {
                     if isEditing { editBanner }
+                    if let reply, !isEditing { replyBanner(reply) }
                     fieldBar
                 }
             }
@@ -48,6 +58,23 @@ struct ComposerView: View {
             .accessibilityLabel(Text("Cancel editing"))
         }
         .font(.footnote.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+    }
+
+    private func replyBanner(_ reply: ComposerReply) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrowshape.turn.up.left")
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: reply.author).font(.footnote.weight(.semibold))
+                Text(verbatim: reply.text).font(.footnote).lineLimit(1)
+            }
+            Spacer()
+            Button(action: onCancelReply) {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .accessibilityLabel(Text("Cancel reply"))
+        }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
     }

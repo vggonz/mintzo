@@ -25,12 +25,13 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
     private static let retractionNamespace = "urn:xmpp:message-retract:1"
     private static let moderationNamespace = "urn:xmpp:message-moderate:1"
     private static let fallbackNamespace = "urn:xmpp:fallback:0"
+    private static let replyNamespace = "urn:xmpp:reply:0"
 
     let criteria = Criteria.name("message")
     // Chat states are advertised by ChatStateNotificationsModule.
     let features = [
         "urn:xmpp:receipts", "urn:xmpp:chat-markers:0", "urn:xmpp:reactions:0", "urn:xmpp:message-correct:0",
-        "urn:xmpp:message-retract:1",
+        "urn:xmpp:message-retract:1", "urn:xmpp:reply:0",
     ]
 
     /// Called on Martin's queue for each message; it must only hand the work over.
@@ -178,7 +179,22 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             replaceId: message.element.findChild(name: "replace", xmlns: correctionNamespace)?.getAttribute("id")
                 .flatMap { $0.isEmpty ? nil : $0 },
             retraction: retraction(in: message),
-            isTombstone: message.element.findChild(name: "retracted", xmlns: retractionNamespace) != nil)
+            isTombstone: message.element.findChild(name: "retracted", xmlns: retractionNamespace) != nil,
+            reply: reply(in: message))
+    }
+
+    /// XEP-0461: the message this one answers, and where the quote for clients without support sits (XEP-0428).
+    private static func reply(in message: Martin.Message) -> InboundReply? {
+        guard let element = message.element.findChild(name: "reply", xmlns: replyNamespace),
+            let id = element.getAttribute("id"), !id.isEmpty
+        else { return nil }
+        let fallback = message.element.findChild(where: {
+            $0.name == "fallback" && $0.xmlns == fallbackNamespace && $0.getAttribute("for") == replyNamespace
+        })
+        let range = fallback?.findChild(name: "body")
+        return InboundReply(
+            id: id, fallbackStart: range?.getAttribute("start").flatMap { Int($0) },
+            fallbackEnd: range?.getAttribute("end").flatMap { Int($0) })
     }
 
     /// XEP-0424 (and XEP-0425 for a room taking a message down): a request to take a message back.
@@ -257,6 +273,23 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
                 let oob = Element(name: "x", xmlns: Self.outOfBandNamespace)
                 oob.addChild(Element(name: "url", cdata: file.url))
                 message.addChild(oob)
+            }
+        }
+        // A reply names the message it answers. The quote in front of the text is for clients that do not know replies.
+        if let replyId = item.message.replyToStanzaId, item.attachments.isEmpty {
+            let reply = Element(name: "reply", xmlns: Self.replyNamespace)
+            if let author = item.message.replyToJid { reply.setAttribute("to", value: author) }
+            reply.setAttribute("id", value: replyId)
+            message.addChild(reply)
+            if let quote = item.message.replyQuote, !quote.isEmpty {
+                message.body = quote + item.message.body
+                let range = Element(name: "body")
+                range.setAttribute("start", value: "0")
+                range.setAttribute("end", value: String(ReplyFallback.length(of: quote)))
+                let fallback = Element(name: "fallback", xmlns: Self.fallbackNamespace)
+                fallback.setAttribute("for", value: Self.replyNamespace)
+                fallback.addChild(range)
+                message.addChild(fallback)
             }
         }
         // In a room receipts and markers would make every occupant answer; the room's reflection confirms delivery.

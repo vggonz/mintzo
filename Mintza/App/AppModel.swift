@@ -301,21 +301,49 @@ final class AppModel {
 
     // MARK: Messaging
 
-    func send(_ text: String, to conversation: Conversation) async {
+    func send(_ text: String, to conversation: Conversation, replyingTo reply: MessageRow? = nil) async {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, let conversationId = conversation.id else { return }
         let stanzaId = UUID().uuidString
         let encrypted = await shouldEncrypt(conversation)
+        let answered = reply.flatMap { replyDetails(for: $0, in: conversation) }
         await perform {
             _ = try await store.queueOutgoing(
                 accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
-                stanzaId: stanzaId, body: body, isEncrypted: encrypted)
+                stanzaId: stanzaId, body: body, replyToStanzaId: answered?.id, replyToJid: answered?.author,
+                replyQuote: answered?.quote, isEncrypted: encrypted)
         }
         if let session {
             session.sendQueuedMessages()
         } else {
             await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
         }
+    }
+
+    /// How a message is named in a quote of it: by nickname in a group, by name in a chat.
+    func authorName(of row: MessageRow, in conversation: Conversation) -> String {
+        if row.message.direction == .outgoing {
+            if conversation.kind == .groupchat { return roomInfo(for: conversation.jid)?.nickname ?? myJid }
+            return account.displayName ?? myJid
+        }
+        if conversation.kind == .groupchat { return row.message.senderNick ?? row.message.senderJid }
+        return displayName(for: conversation.jid)
+    }
+
+    /// What a reply to the message needs (XEP-0461): the id the other side knows it by, its author as the reply
+    /// names them, and the quote for clients that do not know replies (XEP-0428).
+    private func replyDetails(for row: MessageRow, in conversation: Conversation) -> (id: String, author: String?, quote: String)? {
+        let isGroup = conversation.kind == .groupchat
+        guard let id = row.replyId(inGroup: isGroup) else { return nil }
+        let author: String?
+        if isGroup {
+            let nick = row.message.direction == .outgoing ? roomInfo(for: conversation.jid)?.nickname : row.message.senderNick
+            author = nick.map { "\(conversation.jid)/\($0)" }
+        } else {
+            author = row.message.direction == .outgoing ? myJid : conversation.jid
+        }
+        let quote = ReplyFallback.quote(author: authorName(of: row, in: conversation), text: row.quotableText)
+        return (id, author, quote)
     }
 
     /// Queues a file (already inside the attachments directory) for upload and sending.

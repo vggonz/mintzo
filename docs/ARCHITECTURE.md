@@ -106,6 +106,14 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - **Files:** attachments freed by a retraction are deleted with the message. `AttachmentFiles.removeUnreferenced` sweeps what no attachment refers to (files freed by tombstones read from the archive, a removed account); it runs at launch and on sign-out and never touches files younger than an hour.
 - **Known gaps:** a correction that OMEMO can never satisfy stays queued and the local text differs from the peer's; only the last message can be edited and only text (no files); the reason of a moderation is not asked.
 
+## Replies (MintzaCore + MintzaXMPP + app)
+
+- **Wire format (XEP-0461 v0.2.1):** `<reply to='JID' id='ID' xmlns='urn:xmpp:reply:0'/>` plus, for clients without support, a quote in front of the body (`> Anna wrote:\n> text\n`) described by `<fallback for='urn:xmpp:reply:0' xmlns='urn:xmpp:fallback:0'><body start end/></fallback>` (XEP-0428; positions are Unicode code points). The id is the referenced message's `stanza-id` in a group (the room's `serverId`, so the Reply action is unavailable until a message has one) and its message id in a 1:1 chat. `to` is the author's full address (`room/nick` in a group, our own bare JID for our own messages in a chat).
+- **Storing:** the local body is only what the user typed; the quote is prefixed on the wire by `MintzaMessageModule.send`. Migration `v11_reply` adds `replyToJid` and `replyQuote` to `message`.
+- **Receiving:** `InboundMessage.splitReplyFallback()` (`Replies.swift`) removes the fallback range from the body, but only when the range covers a `>`-prefixed quote at the very start, so a forged range cannot hide text. The removed quote is kept as `replyQuote`. `ChatStore.fetchReplyContexts` resolves the id inside the same conversation (a room prefers `serverId`, a chat `stanzaId`, so a sender cannot point into another conversation); when the target is not in the history the stored quote is shown instead.
+- **OMEMO:** the `<reply>` and `<fallback>` elements stay in the clear next to the encrypted payload (the quote text itself is inside it), like reactions.
+- **UI:** *Reply* in the context menu, a banner above the composer, and a quote block in the bubble that scrolls to the original when tapped. Replies apply to text messages: a file sent while a reply is pending is sent on its own, and editing a reply later sends a plain correction.
+
 ## App start-up and accounts (Mintza/App)
 
 `AppLaunch` decides what the user sees: `launching` → `needsLogin` (sign-in form) → `ready(AppModel)` (live account or demo). On launch it opens `Application Support/Mintza/mintza.sqlite` and, if an account has a password in the Keychain, connects automatically.

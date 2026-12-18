@@ -143,6 +143,12 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
     public var status: MessageStatus
     public var isEncrypted: Bool
     public var replyToStanzaId: String?
+    /// The author of the message answered, as the reply names them (XEP-0461 `to`); only set on messages we send.
+    public var replyToJid: String?
+    /// The quote of the message answered, as it goes in front of the text for clients that do not know replies
+    /// (XEP-0428). On a message we send, it is added to the body on the way out; on a received one, it was taken
+    /// out of the body and is kept for when the message answered is not in the history.
+    public var replyQuote: String?
     public var editedAt: Date?
     public var isRetracted: Bool
     /// The sender asked for chat markers (XEP-0333), so a `displayed` marker is welcome.
@@ -166,6 +172,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         status: MessageStatus,
         isEncrypted: Bool = false,
         replyToStanzaId: String? = nil,
+        replyToJid: String? = nil,
+        replyQuote: String? = nil,
         editedAt: Date? = nil,
         isRetracted: Bool = false,
         isMarkable: Bool = false,
@@ -184,6 +192,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         self.status = status
         self.isEncrypted = isEncrypted
         self.replyToStanzaId = replyToStanzaId
+        self.replyToJid = replyToJid
+        self.replyQuote = replyQuote
         self.editedAt = editedAt
         self.isRetracted = isRetracted
         self.isMarkable = isMarkable

@@ -311,6 +311,10 @@
     "It disappears here at once. Contacts whose app supports it will no longer see it." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Desaparece aquí al instante. Los contactos cuya app lo admita dejarán de verlo." } } } },
     "As a moderator you remove it for everyone in the group." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Como moderador, lo eliminas para todos los miembros del grupo." } } } },
     "This message can't be edited." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Este mensaje no se puede editar." } } } },
+    "Reply" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Responder" } } } },
+    "Cancel reply" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Cancelar respuesta" } } } },
+    "Attachment" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Adjunto" } } } },
+    "Message not available" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje no disponible" } } } },
     "You: %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Tú: %@" } } } }
   },
   "version" : "1.0"

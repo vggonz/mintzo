@@ -54,6 +54,9 @@ public struct IncomingMessage: Sendable, Equatable {
     public var replaces: String?
     /// A tombstone (XEP-0424): the message existed and was taken back; there is nothing to show.
     public var isRetracted: Bool
+    /// The quote of the message answered that the sender put in front of the text (XEP-0428), kept for when that
+    /// message is not in the history.
+    public var replyQuote: String?
 
     public init(
         accountId: Int64, conversationJid: String, kind: ConversationKind, stanzaId: String,
@@ -61,7 +64,7 @@ public struct IncomingMessage: Sendable, Equatable {
         direction: MessageDirection, body: String, sentAt: Date, isEncrypted: Bool = false,
         replyToStanzaId: String? = nil, countsAsUnread: Bool = true, isMarkable: Bool = false,
         decryptionFailed: Bool = false, attachments: [AttachmentDraft] = [], replaces: String? = nil,
-        isRetracted: Bool = false
+        isRetracted: Bool = false, replyQuote: String? = nil
     ) {
         self.accountId = accountId
         self.conversationJid = conversationJid
@@ -81,6 +84,7 @@ public struct IncomingMessage: Sendable, Equatable {
         self.attachments = attachments
         self.replaces = replaces
         self.isRetracted = isRetracted
+        self.replyQuote = replyQuote
     }
 }
 
@@ -138,13 +142,32 @@ public struct MessageRow: Sendable, Equatable, Identifiable {
     public var message: Message
     public var attachments: [Attachment]
     public var reactions: [ReactionSummary]
+    /// The message this one answers (XEP-0461), when it is a reply.
+    public var replyTo: ReplyContext?
 
     public var id: Int64 { message.id ?? 0 }
 
-    public init(message: Message, attachments: [Attachment] = [], reactions: [ReactionSummary] = []) {
+    public init(
+        message: Message, attachments: [Attachment] = [], reactions: [ReactionSummary] = [], replyTo: ReplyContext? = nil
+    ) {
         self.message = message
         self.attachments = attachments
         self.reactions = reactions
+        self.replyTo = replyTo
+    }
+
+    /// The id a reply names this message by (XEP-0461): in a group the one the room gave it, so a message the room has
+    /// not archived cannot be answered; elsewhere the id it was sent with. `nil` for a message nobody can answer yet.
+    public func replyId(inGroup: Bool) -> String? {
+        if message.isRetracted || message.decryptionFailed { return nil }
+        if message.direction == .outgoing, message.status == .pending || message.status == .failed { return nil }
+        return inGroup ? message.serverId : message.stanzaId
+    }
+
+    /// What a quote of this message shows: its text, or the name of the file it shares.
+    public var quotableText: String {
+        if !message.body.isEmpty { return message.body }
+        return attachments.first.map { $0.fileName ?? $0.url } ?? ""
     }
 }
 
@@ -288,6 +311,7 @@ public struct ChatStore: Sendable {
                 status: incoming.direction == .outgoing ? .sent : .delivered,
                 isEncrypted: incoming.isEncrypted,
                 replyToStanzaId: incoming.replyToStanzaId,
+                replyQuote: incoming.replyQuote,
                 isRetracted: incoming.isRetracted,
                 isMarkable: incoming.isMarkable,
                 decryptionFailed: incoming.decryptionFailed
@@ -313,7 +337,8 @@ public struct ChatStore: Sendable {
 
     public func queueOutgoing(
         accountId: Int64, conversationJid: String, kind: ConversationKind, myJid: String,
-        stanzaId: String, body: String, replyToStanzaId: String? = nil, isEncrypted: Bool = false,
+        stanzaId: String, body: String, replyToStanzaId: String? = nil, replyToJid: String? = nil,
+        replyQuote: String? = nil, isEncrypted: Bool = false,
         attachments: [AttachmentDraft] = [], now: Date = Date()
     ) async throws -> Message {
         try await database.writer.write { db in
@@ -322,7 +347,8 @@ public struct ChatStore: Sendable {
             var message = Message(
                 conversationId: conversation.id!, stanzaId: stanzaId, senderJid: myJid,
                 direction: .outgoing, body: body, sentAt: now, status: .pending,
-                isEncrypted: isEncrypted, replyToStanzaId: replyToStanzaId)
+                isEncrypted: isEncrypted, replyToStanzaId: replyToStanzaId, replyToJid: replyToJid,
+                replyQuote: replyQuote)
             try message.insert(db)
             for draft in attachments {
                 var attachment = Attachment(
@@ -588,12 +614,53 @@ public struct ChatStore: Sendable {
 
         let attachments = Dictionary(grouping: try Attachment.filter(ids.contains(Column("messageId"))).fetchAll(db), by: \.messageId)
         let reactions = try fetchReactionSummaries(db, messageIds: ids, myKey: myKey)
+        let replies = try fetchReplyContexts(db, conversationId: conversationId, messages: Array(messages))
         return messages.map { message in
             MessageRow(
                 message: message,
                 attachments: attachments[message.id ?? 0] ?? [],
-                reactions: reactions[message.id ?? 0] ?? [])
+                reactions: reactions[message.id ?? 0] ?? [],
+                replyTo: replies[message.id ?? 0])
         }
+    }
+
+    /// Finds, for the messages that answer another, the message answered. A room names messages by the id it gave them
+    /// and a one-to-one chat by the id they were sent with, so that is the id tried first.
+    private static func fetchReplyContexts(
+        _ db: Database, conversationId: Int64, messages: [Message]
+    ) throws -> [Int64: ReplyContext] {
+        let wanted = Set(messages.compactMap(\.replyToStanzaId))
+        guard !wanted.isEmpty else { return [:] }
+        let isGroup = try Conversation.fetchOne(db, key: conversationId)?.kind == .groupchat
+        let candidates = try Message
+            .filter(Column("conversationId") == conversationId)
+            .filter(wanted.contains(Column("stanzaId")) || wanted.contains(Column("serverId")))
+            .fetchAll(db)
+        var byStanzaId: [String: Message] = [:]
+        var byServerId: [String: Message] = [:]
+        for candidate in candidates {
+            byStanzaId[candidate.stanzaId] = candidate
+            if let serverId = candidate.serverId { byServerId[serverId] = candidate }
+        }
+        let files = Set(
+            try Attachment.filter(candidates.compactMap(\.id).contains(Column("messageId"))).fetchAll(db).map(\.messageId))
+
+        var contexts: [Int64: ReplyContext] = [:]
+        for message in messages {
+            guard let id = message.id, let wantedId = message.replyToStanzaId else { continue }
+            let target = isGroup ? byServerId[wantedId] ?? byStanzaId[wantedId] : byStanzaId[wantedId] ?? byServerId[wantedId]
+            if let target {
+                contexts[id] = ReplyContext(
+                    targetMessageId: target.id, isFromMe: target.direction == .outgoing,
+                    author: target.senderNick ?? target.senderJid,
+                    text: target.isRetracted || target.decryptionFailed ? "" : target.body,
+                    isRetracted: target.isRetracted, hasAttachment: files.contains(target.id ?? 0))
+            } else {
+                let quote = message.replyQuote.map(ReplyFallback.parse(quote:))
+                contexts[id] = ReplyContext(author: quote?.author, text: quote?.text ?? "")
+            }
+        }
+        return contexts
     }
 
     private static func fetchReactionSummaries(_ db: Database, messageIds: [Int64], myKey: String) throws -> [Int64: [ReactionSummary]] {

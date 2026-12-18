@@ -22,6 +22,8 @@ final class ChatViewModel {
     let recorder = VoiceRecorder()
     /// The message whose text is being changed in the composer, if any.
     private(set) var editing: MessageRow?
+    /// The message the next text answers, if any.
+    private(set) var replyingTo: MessageRow?
     /// The only message that offers Edit: the last one we sent.
     private(set) var editableMessageId: Int64?
 
@@ -133,6 +135,14 @@ final class ChatViewModel {
                 entries = MessageTimeline.build(rows: rows, isGroup: isGroup)
                 editableMessageId = MessageRow.editableMessageId(in: rows)
                 if let editing, !rows.contains(where: { $0.id == editing.id && $0.canEdit }) { cancelEdit() }
+                if let replyingTo {
+                    // Follow the stored row (its server id may have arrived) and drop a reply to a message that can't be answered any more.
+                    if let current = rows.first(where: { $0.id == replyingTo.id }), current.replyId(inGroup: isGroup) != nil {
+                        self.replyingTo = current
+                    } else {
+                        self.replyingTo = nil
+                    }
+                }
                 if let last = rows.last, last.message.direction == .incoming, last.id != lastMarkedReadMessageId,
                     model.isAppActive
                 {
@@ -167,7 +177,32 @@ final class ChatViewModel {
         }
         draft = ""
         let conversation = conversation
-        Task { await model.send(text, to: conversation) }
+        let answered = replyingTo
+        replyingTo = nil
+        Task { await model.send(text, to: conversation, replyingTo: answered) }
+    }
+
+    // MARK: Replying
+
+    /// Whether the message can be answered with a reply the other side can resolve.
+    func canReply(to row: MessageRow) -> Bool {
+        canCompose && !isEditing && row.replyId(inGroup: isGroup) != nil
+    }
+
+    func beginReply(_ row: MessageRow) {
+        guard canReply(to: row) else { return }
+        replyingTo = row
+    }
+
+    func cancelReply() { replyingTo = nil }
+
+    /// What the composer banner shows about the message being answered.
+    var composerReply: ComposerReply? {
+        guard let row = replyingTo else { return nil }
+        let text = row.quotableText
+        return ComposerReply(
+            author: model.authorName(of: row, in: conversation),
+            text: text.isEmpty ? String(localized: "Message") : text)
     }
 
     // MARK: Editing and deleting
@@ -178,6 +213,7 @@ final class ChatViewModel {
     func beginEdit(_ row: MessageRow) {
         guard row.canEdit else { return }
         stopComposing()
+        replyingTo = nil
         if editing == nil { stashedDraft = draft }
         editing = row
         draft = row.message.body

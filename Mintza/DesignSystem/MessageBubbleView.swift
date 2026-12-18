@@ -14,6 +14,10 @@ struct MessageBubbleView: View {
     /// Present when the message can be edited or deleted (taken back, or taken down by a moderator).
     var onEdit: (() -> Void)?
     var onDelete: (() -> Void)?
+    /// Present when the message can be answered.
+    var onReply: (() -> Void)?
+    /// Called with the id of the message a reply answers when its quote is tapped.
+    var onShowReplied: ((Int64) -> Void)?
     let onReact: (String) -> Void
 
     private var row: MessageRow { item.row }
@@ -64,6 +68,10 @@ struct MessageBubbleView: View {
 
     private var bubble: some View {
         VStack(alignment: .trailing, spacing: 4) {
+            if let context = row.replyTo, !message.isRetracted {
+                ReplyQuoteView(context: context, isOutgoing: isOutgoing, onTap: onShowReplied)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ForEach(row.attachments) { attachment in
                 AttachmentPreviewView(
                     attachment: attachment, coordinator: attachments,
@@ -101,6 +109,11 @@ struct MessageBubbleView: View {
                     }
                 }
                 .controlGroupStyle(.palette)
+            }
+            if let onReply {
+                Button(action: onReply) {
+                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                }
             }
             if !message.body.isEmpty {
                 Button {
