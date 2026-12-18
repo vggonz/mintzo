@@ -211,7 +211,7 @@ do `groups.<domain>`.
    ```
 
    `--cert-name` pins the existing certificate, which certbot then expands (the script already passes `--expand`). After
-   `docker compose up -d snikket_certs` check that `snikket_data/letsencrypt/live/<domain>/cert.pem` lists the four names
+   `docker compose up -d --force-recreate snikket_certs` check that `snikket_data/letsencrypt/live/<domain>/cert.pem` lists the four names
    (`openssl x509 -noout -ext subjectAltName`). Prosody needs nothing else: it finds the certificate for the component by
    name, as for `groups.`, and Snikket's own daily job (`/etc/cron.daily/refresh-certs` in the server container, the one
    that already handles every renewal) reloads it. In the lab a forced renewal reached the component after that job with
@@ -245,7 +245,8 @@ do `groups.<domain>`.
    **If the certificate does not get the fourth name.** Work through these in order:
 
    1. The option reaches the container only when it is *recreated*: `docker compose restart snikket_certs` keeps the old
-      environment. Run `docker compose up -d snikket_certs` and check
+      environment (this is what went wrong on the real server). Run
+      `docker compose up -d --force-recreate snikket_certs` and check
       `docker exec snikket-certs env | grep SNIKKET_CERTBOT_OPTIONS`. A forced run that prints only
       `Certificate not yet due for renewal` means certbot never saw the extra name (with it, certbot says `Renewing an
       existing certificate for push.<domain> and 3 more domains`): the variable is missing from the container, or was
