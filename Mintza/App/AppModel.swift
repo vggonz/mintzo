@@ -275,15 +275,45 @@ final class AppModel {
             emojis.append(emoji)
         }
         let target: ReactionTarget
-        if conversation.kind == .groupchat, let serverId = row.message.serverId {
+        if conversation.kind == .groupchat {
+            guard let serverId = row.message.serverId else { return }
             target = .serverId(serverId)
         } else {
             target = .stanzaId(row.message.stanzaId)
+        }
+        if let session {
+            // Sent first, so the screen never shows a reaction the other side did not get.
+            let targetId: String
+            switch target {
+            case .serverId(let id), .stanzaId(let id): targetId = id
+            }
+            do {
+                try await session.sendReactions(emojis, toMessage: targetId, in: conversation.jid, kind: conversation.kind)
+            } catch is CancellationError {
+                return
+            } catch let error as ReactionError {
+                errorMessage = switch error {
+                case .offline: String(localized: "You're offline.")
+                case .notInGroup: String(localized: "You're not in this group right now.")
+                }
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
         }
         await perform {
             _ = try await store.applyReactions(
                 conversationId: conversationId, target: target, senderKey: myJid, emojis: emojis, at: Date())
         }
+    }
+
+    /// Whether the other side can know the message: queued or failed messages and unarchived room messages cannot be reacted to.
+    func canReact(to row: MessageRow, in conversation: Conversation) -> Bool {
+        if isDemo { return true }
+        if conversation.kind == .groupchat, row.message.serverId == nil { return false }
+        if row.message.direction == .outgoing { return row.message.status != .pending && row.message.status != .failed }
+        return true
     }
 
     // MARK: Internals

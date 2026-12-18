@@ -175,6 +175,19 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(rows[0].reactions.map(\.emoji), ["👍"])
     }
 
+    func testReactionsFromTheNetworkNameTheConversationByAddress() async throws {
+        let m = try await store.ingest(incoming("r3")).message
+        let applied = try await store.applyReactions(
+            accountId: account.id!, conversationJid: "bob@example.org", target: .stanzaId("r3"),
+            senderKey: "bob@example.org", emojis: ["👍"], at: t0 + 1)
+        XCTAssertEqual(applied, .applied(messageId: m.id!))
+        // Another conversation cannot react to this message, even by knowing its id.
+        let otherConversation = try await store.applyReactions(
+            accountId: account.id!, conversationJid: "carol@example.org", target: .stanzaId("r3"),
+            senderKey: "carol@example.org", emojis: ["👍"], at: t0 + 1)
+        XCTAssertEqual(otherConversation, .unknownTarget)
+    }
+
     func testDeletingConversationCascades() async throws {
         let m = try await store.ingest(incoming("c1")).message
         _ = try await store.applyReactions(

@@ -391,33 +391,52 @@ public struct ChatStore: Sendable {
     public func applyReactions(
         conversationId: Int64, target: ReactionTarget, senderKey: String, emojis: [String], at date: Date
     ) async throws -> ReactionApplyResult {
-        let normalized = ReactionRules.normalize(emojis)
-        return try await database.writer.write { db in
-            let request: QueryInterfaceRequest<Message>
-            switch target {
-            case .stanzaId(let id):
-                request = Message.filter(Column("conversationId") == conversationId && Column("stanzaId") == id)
-            case .serverId(let id):
-                request = Message.filter(Column("conversationId") == conversationId && Column("serverId") == id)
-            }
-            guard let messageId = try request.order(Column("sentAt").desc).fetchOne(db)?.id else {
-                return .unknownTarget
-            }
-
-            let existing = try ReactionRecord
-                .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
-                .fetchAll(db)
-            if let newest = existing.map(\.reactedAt).max(), newest > date {
-                return .stale
-            }
-            try ReactionRecord
-                .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
-                .deleteAll(db)
-            for emoji in normalized {
-                try ReactionRecord(messageId: messageId, senderKey: senderKey, emoji: emoji, reactedAt: date).insert(db)
-            }
-            return .applied(messageId: messageId)
+        try await database.writer.write { db in
+            try Self.applyReactions(db, conversationId: conversationId, target: target, senderKey: senderKey, emojis: emojis, at: date)
         }
+    }
+
+    /// The same for a reaction that arrived from the network, which names the conversation by address.
+    public func applyReactions(
+        accountId: Int64, conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at date: Date
+    ) async throws -> ReactionApplyResult {
+        try await database.writer.write { db in
+            guard let conversationId = try Int64.fetchOne(
+                db, sql: "SELECT id FROM conversation WHERE accountId = ? AND jid = ?", arguments: [accountId, conversationJid])
+            else { return .unknownTarget }
+            return try Self.applyReactions(
+                db, conversationId: conversationId, target: target, senderKey: senderKey, emojis: emojis, at: date)
+        }
+    }
+
+    private static func applyReactions(
+        _ db: Database, conversationId: Int64, target: ReactionTarget, senderKey: String, emojis: [String], at date: Date
+    ) throws -> ReactionApplyResult {
+        let normalized = ReactionRules.normalize(emojis)
+        let request: QueryInterfaceRequest<Message>
+        switch target {
+        case .stanzaId(let id):
+            request = Message.filter(Column("conversationId") == conversationId && Column("stanzaId") == id)
+        case .serverId(let id):
+            request = Message.filter(Column("conversationId") == conversationId && Column("serverId") == id)
+        }
+        guard let messageId = try request.order(Column("sentAt").desc).fetchOne(db)?.id else {
+            return .unknownTarget
+        }
+
+        let existing = try ReactionRecord
+            .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
+            .fetchAll(db)
+        if let newest = existing.map(\.reactedAt).max(), newest > date {
+            return .stale
+        }
+        try ReactionRecord
+            .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
+            .deleteAll(db)
+        for emoji in normalized {
+            try ReactionRecord(messageId: messageId, senderKey: senderKey, emoji: emoji, reactedAt: date).insert(db)
+        }
+        return .applied(messageId: messageId)
     }
 
     public func reactionSummaries(messageIds: [Int64], myKey: String) async throws -> [Int64: [ReactionSummary]] {

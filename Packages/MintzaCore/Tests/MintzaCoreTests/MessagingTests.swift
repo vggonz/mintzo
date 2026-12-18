@@ -313,6 +313,78 @@ final class MessageInterpreterTests: XCTestCase {
         let events = interpreter.interpret(stanza, origin: .live, now: now)
         XCTAssertTrue(events.contains(.chatState(peer: "bob@example.org", state: .active)))
     }
+
+    // MARK: Reactions
+
+    private func reaction(_ stanza: InboundMessage, target: String = "m1", emojis: [String] = ["👍"]) -> InboundMessage {
+        var stanza = stanza
+        stanza.id = "r1"
+        stanza.body = nil
+        stanza.reactions = InboundReactions(targetId: target, emojis: emojis)
+        return stanza
+    }
+
+    func testReactionFromContactIsNotAMessage() {
+        let events = interpreter.interpret(reaction(message(from: bob, to: me)), origin: .live, now: now)
+        XCTAssertEqual(events, [.reactions(
+            conversationJid: "bob@example.org", target: .stanzaId("m1"), senderKey: "bob@example.org",
+            emojis: ["👍"], at: now)])
+    }
+
+    func testReactionWithFallbackBodyIsStillOnlyAReaction() {
+        var stanza = reaction(message(from: bob, to: me))
+        stanza.body = "👍"
+        let events = interpreter.interpret(stanza, origin: .live, now: now)
+        XCTAssertNil(incomingMessage(events))
+        XCTAssertEqual(events.count, 1)
+    }
+
+    func testReactionFromOurOtherDeviceCountsAsOurs() {
+        let events = interpreter.interpret(
+            reaction(message(from: me, to: bob), emojis: []), origin: .carbonSent, now: now)
+        XCTAssertEqual(events, [.reactions(
+            conversationJid: "bob@example.org", target: .stanzaId("m1"), senderKey: "me@example.org", emojis: [], at: now)])
+    }
+
+    func testForgedCarbonReactionIsIgnored() {
+        XCTAssertTrue(interpreter.interpret(reaction(message(from: bob, to: bob)), origin: .carbonSent, now: now).isEmpty)
+    }
+
+    func testReactionFromArchiveUsesTheArchiveTime() {
+        let archived = Date(timeIntervalSince1970: 1_600_000_000)
+        let events = interpreter.interpret(
+            reaction(message(from: bob, to: me)), origin: .archive(id: "A1", timestamp: archived, isCatchUp: true), now: now)
+        XCTAssertEqual(events, [.reactions(
+            conversationJid: "bob@example.org", target: .stanzaId("m1"), senderKey: "bob@example.org",
+            emojis: ["👍"], at: archived)])
+    }
+
+    func testGroupReactionIsAddressedByRoomIdAndOccupant() {
+        var stanza = reaction(groupMessage("alice"), target: "S9")
+        stanza.occupantId = "occ-1"
+        let events = interpreter.interpret(stanza, origin: .live, now: now, roomNicknames: [room.bareString: "me"])
+        XCTAssertEqual(events, [.reactions(
+            conversationJid: "team@rooms.example.org", target: .serverId("S9"), senderKey: "occupant:occ-1",
+            emojis: ["👍"], at: now)])
+
+        let withoutOccupantId = reaction(groupMessage("alice"), target: "S9")
+        XCTAssertEqual(
+            interpreter.interpret(withoutOccupantId, origin: .live, now: now, roomNicknames: [room.bareString: "me"]),
+            [.reactions(
+                conversationJid: "team@rooms.example.org", target: .serverId("S9"),
+                senderKey: "team@rooms.example.org/alice", emojis: ["👍"], at: now)])
+    }
+
+    func testOwnGroupReactionIsNotAppliedFromTheLiveReflection() {
+        let stanza = reaction(groupMessage("me"), target: "S9")
+        let nicknames = [room.bareString: "me"]
+        XCTAssertTrue(interpreter.interpret(stanza, origin: .live, now: now, roomNicknames: nicknames).isEmpty)
+        let events = interpreter.interpret(
+            stanza, origin: .archive(id: "A1", timestamp: now, isCatchUp: true), now: now, roomNicknames: nicknames)
+        XCTAssertEqual(events, [.reactions(
+            conversationJid: "team@rooms.example.org", target: .serverId("S9"), senderKey: "me@example.org",
+            emojis: ["👍"], at: now)])
+    }
 }
 
 final class TypingTrackerTests: XCTestCase {

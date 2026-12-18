@@ -250,6 +250,9 @@ final class ChatTransport {
                 try await store.setRoomSubject(accountId: accountId, jid: room, subject)
             case .invitation(let invitation):
                 try await store.saveInvitation(invitation)
+            case .reactions(let jid, let target, let sender, let emojis, let date):
+                _ = try await store.applyReactions(
+                    accountId: accountId, conversationJid: jid, target: target, senderKey: sender, emojis: emojis, at: date)
             case .delivered(let jid, let id):
                 try await store.applyDeliveryStatus(accountId: accountId, conversationJid: jid, stanzaId: id, status: .delivered)
             case .displayed(let jid, let id):
@@ -322,6 +325,16 @@ final class ChatTransport {
             guard let self, await self.contactCanSeeUs(peer) else { return }
             try? await self.messageModule.sendChatState(state, to: peer)
         }
+    }
+
+    // MARK: Reactions
+
+    /// Tells the other side what we reacted with. Nothing is queued: without a connection, or in a group we are not in,
+    /// this throws and the caller keeps the reaction to itself.
+    func sendReactions(_ emojis: [String], toMessage targetId: String, in conversation: String, kind: ConversationKind) async throws {
+        guard isConnected else { throw ReactionError.offline }
+        if kind == .groupchat, !joinedRooms.contains(conversation) { throw ReactionError.notInGroup }
+        try await messageModule.sendReactions(emojis, toMessage: targetId, in: conversation, kind: kind)
     }
 
     // MARK: Outbox

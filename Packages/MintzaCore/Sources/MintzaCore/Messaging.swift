@@ -50,6 +50,8 @@ public struct InboundMessage: Sendable, Equatable {
     public var invitation: InboundInvitation?
     /// XEP-0421 `occupant-id`: a stable pseudonym of the sender in a room, assigned by the room.
     public var occupantId: String?
+    /// XEP-0444 `<reactions/>`: the sender's full set of reactions to one message.
+    public var reactions: InboundReactions?
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
@@ -57,7 +59,8 @@ public struct InboundMessage: Sendable, Equatable {
         receiptRequested: Bool = false, receiptReceivedId: String? = nil, marker: ChatMarkerKind? = nil,
         markerId: String? = nil, isMarkable: Bool = false, chatState: ChatStateKind? = nil,
         isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false,
-        subject: String? = nil, invitation: InboundInvitation? = nil, occupantId: String? = nil
+        subject: String? = nil, invitation: InboundInvitation? = nil, occupantId: String? = nil,
+        reactions: InboundReactions? = nil
     ) {
         self.id = id
         self.type = type
@@ -79,6 +82,19 @@ public struct InboundMessage: Sendable, Equatable {
         self.subject = subject
         self.invitation = invitation
         self.occupantId = occupantId
+        self.reactions = reactions
+    }
+}
+
+/// The reactions of one person to one message (XEP-0444). An empty set takes them all back.
+public struct InboundReactions: Sendable, Equatable {
+    /// The `id` of the message in a one-to-one chat; the `stanza-id` assigned by the room in a group.
+    public var targetId: String
+    public var emojis: [String]
+
+    public init(targetId: String, emojis: [String]) {
+        self.targetId = targetId
+        self.emojis = emojis
     }
 }
 
@@ -143,6 +159,8 @@ public enum InboundEvent: Sendable, Equatable {
     /// A room announced its subject (`nil`: it was cleared).
     case roomSubject(roomJid: String, subject: String?)
     case invitation(RoomInvitation)
+    /// Someone set the reactions they have on a message; `senderKey` tells who (see `ChatStore.applyReactions`).
+    case reactions(conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at: Date)
 }
 
 /// Turns what arrived in a `<message/>` into domain events. Pure, so the rules are covered by Linux tests.
@@ -201,11 +219,21 @@ public struct MessageInterpreter: Sendable {
         // Messages without a nickname come from the room itself (notices about its configuration), not from a person.
         guard let nick = from.resource else { return [] }
 
+        let isMine = roomNicknames[room] == nick
+        if let reactions = message.reactions {
+            // The room reflects our own reactions live; what the user chose was already stored, and applying the
+            // reflection could undo a later choice. Our reactions from the archive come from other devices.
+            if isMine, origin == .live { return [] }
+            let sender = isMine ? me.bareString : (message.occupantId.map { "occupant:\($0)" } ?? from.description)
+            return [.reactions(
+                conversationJid: room, target: .serverId(reactions.targetId), senderKey: sender,
+                emojis: reactions.emojis, at: timestamp(of: message, origin: origin, now: now))]
+        }
+
         let unreadable = message.encryption != nil
         let body = message.body ?? ""
         guard unreadable || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
 
-        let isMine = roomNicknames[room] == nick
         let archiveId: String?
         let archiveTimestamp: Date?
         let isNew: Bool
@@ -237,6 +265,13 @@ public struct MessageInterpreter: Sendable {
         return events
     }
 
+    /// When the message was written: the time its sender or an archive gave, else now.
+    private func timestamp(of message: InboundMessage, origin: MessageOrigin, now: Date) -> Date {
+        if let delay = message.delay { return delay }
+        if case .archive(_, let timestamp, _) = origin, let timestamp { return timestamp }
+        return now
+    }
+
     private func interpretError(_ message: InboundMessage, origin: MessageOrigin) -> [InboundEvent] {
         guard origin == .live, let from = message.from?.bare, from != me, let id = message.id else { return [] }
         return [.failed(conversationJid: from.bareString, stanzaId: id)]
@@ -250,6 +285,13 @@ public struct MessageInterpreter: Sendable {
         case .incoming: peer = message.from?.bare
         }
         guard let peer else { return [] }
+
+        if let reactions = message.reactions {
+            return [.reactions(
+                conversationJid: peer.bareString, target: .stanzaId(reactions.targetId),
+                senderKey: direction == .outgoing ? me.bareString : peer.bareString, emojis: reactions.emojis,
+                at: timestamp(of: message, origin: origin, now: now))]
+        }
 
         var events: [InboundEvent] = []
 

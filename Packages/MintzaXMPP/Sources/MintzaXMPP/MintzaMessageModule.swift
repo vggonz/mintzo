@@ -19,10 +19,11 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
     private static let archiveNamespaces = ["urn:xmpp:mam:1", "urn:xmpp:mam:2"]
     private static let directInvitationNamespace = "jabber:x:conference"
     private static let mucUserNamespace = "http://jabber.org/protocol/muc#user"
+    private static let reactionsNamespace = "urn:xmpp:reactions:0"
 
     let criteria = Criteria.name("message")
     // Chat states are advertised by ChatStateNotificationsModule.
-    let features = ["urn:xmpp:receipts", "urn:xmpp:chat-markers:0"]
+    let features = ["urn:xmpp:receipts", "urn:xmpp:chat-markers:0", "urn:xmpp:reactions:0"]
 
     /// Called on Martin's queue for each message; it must only hand the work over.
     private let onInbound: @Sendable (InboundMessage, MessageOrigin) -> Void
@@ -134,7 +135,17 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             encryption: encryptionProtocol(of: message),
             subject: subject,
             invitation: invitation(in: message),
-            occupantId: message.element.findChild(name: "occupant-id", xmlns: "urn:xmpp:occupant-id:0")?.getAttribute("id"))
+            occupantId: message.element.findChild(name: "occupant-id", xmlns: "urn:xmpp:occupant-id:0")?.getAttribute("id"),
+            reactions: reactions(in: message))
+    }
+
+    /// XEP-0444: the full set of emojis one person has on one message.
+    private static func reactions(in message: Martin.Message) -> InboundReactions? {
+        guard let element = message.element.findChild(name: "reactions", xmlns: reactionsNamespace),
+            let target = element.getAttribute("id"), !target.isEmpty
+        else { return nil }
+        let emojis = element.children.filter { $0.name == "reaction" }.compactMap { $0.value?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return InboundReactions(targetId: target, emojis: emojis)
     }
 
     /// A direct invitation (XEP-0249) comes from the person inviting; a mediated one (XEP-0045 §7.8.2) from the room.
@@ -200,6 +211,21 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         } else {
             try await write(stanza: message)
         }
+    }
+
+    /// Sends the full set of reactions we have on a message (XEP-0444). The target is the message's `id` in a
+    /// one-to-one chat and the `stanza-id` given by the room in a group. An empty set takes the reactions back.
+    func sendReactions(_ emojis: [String], toMessage targetId: String, in conversation: String, kind: ConversationKind) async throws {
+        let message = Martin.Message()
+        message.to = Martin.JID(conversation)
+        message.type = kind == .groupchat ? .groupchat : .chat
+        message.id = UUID().uuidString
+        let reactions = Element(name: "reactions", xmlns: Self.reactionsNamespace)
+        reactions.setAttribute("id", value: targetId)
+        for emoji in emojis { reactions.addChild(Element(name: "reaction", cdata: emoji)) }
+        message.addChild(reactions)
+        message.hints = [.store]
+        try await write(stanza: message)
     }
 
     func sendReceipt(to peer: String, forMessage id: String) async throws {

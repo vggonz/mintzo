@@ -400,7 +400,7 @@ public final class RoomService {
         guard isConnected else { throw RoomError.offline }
         let service = try await findService()
         let room = "\(Self.randomLocalPart())@\(service.jid)"
-        try await join(room: room, nickname: defaultNickname, password: nil, creating: true)
+        _ = try await join(room: room, nickname: defaultNickname, password: nil, creating: true)
         do {
             try await configure(room, name: name)
         } catch {

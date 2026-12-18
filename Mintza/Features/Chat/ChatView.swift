@@ -27,7 +27,8 @@ struct ChatView: View {
                             DaySeparatorView(day: day)
                         case .message(let item):
                             MessageBubbleView(
-                                item: item, isGroup: viewModel.isGroup, allowsReactions: viewModel.model.isDemo,
+                                item: item, isGroup: viewModel.isGroup,
+                                allowsReactions: viewModel.model.canReact(to: item.row, in: viewModel.conversation),
                                 onRetry: { unencrypted in viewModel.retry(item.row, unencrypted: unencrypted) }
                             ) { emoji in
                                 viewModel.react(emoji, to: item.row)

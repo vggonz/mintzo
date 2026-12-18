@@ -12,6 +12,13 @@ public enum ContactError: LocalizedError {
     }
 }
 
+/// Why a reaction could not be sent.
+public enum ReactionError: Error, Sendable {
+    case offline
+    /// The reaction is for a message in a group we are not in right now.
+    case notInGroup
+}
+
 // Messaging and contact management for the UI.
 extension XMPPAccountSession {
     // MARK: Messaging
@@ -47,6 +54,12 @@ extension XMPPAccountSession {
     /// Fetches a page of older messages from the server archive. Returns whether there may be more.
     public func loadEarlierMessages(with jid: String) async -> Bool {
         await transport.loadEarlier(with: jid)
+    }
+
+    /// Sends the full set of reactions we have on a message (XEP-0444); an empty set takes them back.
+    /// `targetId` is the message's id in a chat and the id the room gave it (`stanza-id`) in a group.
+    public func sendReactions(_ emojis: [String], toMessage targetId: String, in conversation: String, kind: ConversationKind) async throws {
+        try await transport.sendReactions(emojis, toMessage: targetId, in: conversation, kind: kind)
     }
 
     // MARK: Contacts

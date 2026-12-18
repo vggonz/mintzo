@@ -15,11 +15,11 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Chat states | 0085 | Martin | 🟨 awaiting device test |
 | Receipts / markers | 0184 / 0333 | Martin | 🟨 awaiting device test |
 | Avatars | 0084 / 0292 | Martin | ⬜ |
-| MUC | 0045 | Martin | ⬜ |
-| Bookmarks | 0402 | Martin | ⬜ |
-| Direct invitations | 0249 | Martin | ⬜ |
-| occupant-id | 0421 | Custom | ⬜ |
-| **Reactions** | **0444** (+ hints 0334) | **Custom** | ⬜ |
+| MUC | 0045 | Martin + `RoomService` | 🟨 compiled; awaiting device test |
+| Bookmarks | 0402 | Martin + `MintzaBookmarksModule` | 🟨 compiled; awaiting device test |
+| Direct invitations | 0249 | Martin | 🟨 compiled; awaiting device test |
+| occupant-id | 0421 | Custom | 🟨 compiled; awaiting device test |
+| **Reactions** | **0444** (+ hints 0334) | **Custom** (`MintzaMessageModule`) | 🟨 written; awaiting device test |
 | **OMEMO** (1:1) | **0384 v0.3 (legacy)** | MartinOMEMO + custom stores | 🟨 written; awaiting device test |
 | OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores | ⬜ (with MUC) |
 | **HTTP Upload** | **0363** + OOB 0066 | Martin | ⬜ |
