@@ -81,6 +81,8 @@ struct MessageBubbleView: View {
                 Text("This message was deleted").italic()
             } else if message.decryptionFailed {
                 Text("Encrypted message that couldn't be decrypted").italic()
+            } else if let place = GeoURI.parse(body: message.body) {
+                LocationPreviewView(place: place)
             } else if let action = MessageText.action(in: message.body) {
                 Text(verbatim: "* \(actionAuthor) \(action)")
                     .italic()

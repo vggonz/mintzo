@@ -71,6 +71,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: Mintza uses the camera to take photos and for video calls.
         NSLocalNetworkUsageDescription: Mintza connects to your own XMPP server, which can be on your local network.
+        NSLocationWhenInUseUsageDescription: Mintza uses your location only when you choose to share it in a chat.
         NSMicrophoneUsageDescription: Mintza uses the microphone for voice messages and calls.
         NSPhotoLibraryAddUsageDescription: Mintza saves received photos and videos to your library when you ask it to.
     settings:

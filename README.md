@@ -28,7 +28,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | Group chats | XEP-0045, 0048/0402, 0249, 0421, 0425 |
 | Profiles and avatars | XEP-0084, 0163, 0292 |
 | Message reactions | XEP-0444 |
-| Search and links | Full-text search across chats (local), tappable web links |
+| Search and links | Full-text search across chats (local), tappable web links, drafts, location sharing (`geo:` URI) |
 | Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim), on by default in new conversations whenever the contact supports it; groups are encrypted when they are members-only and non-anonymous |
 | File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats; Jingle File Transfer (XEP-0234/0260/0261) |
 | Voice and video calls | Jingle (XEP-0166/0167/0176/0320) + JMI (0353) + TURN via XEP-0215 |

@@ -65,7 +65,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0424 | Message Retraction (v1, `urn:xmpp:message-retract:1`) + fallback 0428 | Custom (`MintzaMessageModule`, `ChatStore+MessageActions`) | 4 | 🟨 written; awaiting device test (own messages; tombstones from the archive and moderation notices are applied) |
 | 0461 | Message Replies (`urn:xmpp:reply:0`) + fallback 0428 | Custom (`MintzaMessageModule`, `Replies.swift`, `ChatStore.fetchReplyContexts`) | 4 | 🟨 written; awaiting device test (text messages; the reference to the message stays in the clear in OMEMO chats) |
 | Voice messages | Recorded audio sent as a file | UI + HTTP Upload | 8 | 🟨 written; awaiting device test |
-| Location sharing | `geo:` URI in the message body | Custom | 8 | ⬜ |
+| Location sharing | `geo:` URI in the message body (RFC 5870) | Custom (`GeoURI`, `LocationProvider`) | 8 | 🟨 written; awaiting device test |
 | Multiple accounts | One session per account, unified chat list | Custom | 11 | ⬜ |
 | Channel search | search.jabber.network | Custom | 12 | ⬜ |
 | Dynamic tags | Roster groups shown as tags | UI | 12 | ⬜ |

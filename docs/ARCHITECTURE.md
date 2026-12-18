@@ -121,6 +121,14 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - **Notification previews:** Settings → Notifications → *Show message previews* (on by default); when off a local notification only says "New message".
 - **Drafts:** text typed and not sent is stored in `conversation.draft` (migration `v12_draft`) shortly after the user pauses and when the chat is left, so it survives navigation and restarts. The chat list shows it as "Draft: …". While a message is being edited the composer holds that message's text, so the draft kept is the one typed before the edit.
 
+## Location sharing (MintzaCore + app)
+
+- **Wire format:** the whole body is a `geo:` URI (RFC 5870), as sent by Conversations, Dino and Gajim: `geo:40.416775,-3.703790;u=12.0`. `GeoURI` (MintzaCore) parses only a body that is nothing but one valid WGS-84 position and formats the one we send; in OMEMO chats the URI travels encrypted like any other text.
+- **Sending:** *Attach → Location* takes one fix with `CLLocationUpdate.liveUpdates()` (permission *When In Use*, asked the first time; accuracy 100 m or better, 20 s limit) and shows it on a map in a confirmation sheet; nothing is sent until the user taps *Send location*.
+- **Showing:** a message whose body is a position renders as a non-interactive map with a pin (`LocationPreviewView`); tapping it opens Apple Maps. The chat list and notifications say "📍 Location".
+
+- **Drafts:** text typed and not sent is stored in `conversation.draft` (migration `v12_draft`) shortly after the user pauses and when the chat is left, so it survives navigation and restarts. The chat list shows it as "Draft: …". While a message is being edited the composer holds that message's text, so the draft kept is the one typed before the edit.
+
 ## App start-up and accounts (Mintza/App)
 
 `AppLaunch` decides what the user sees: `launching` → `needsLogin` (sign-in form) → `ready(AppModel)` (live account or demo). On launch it opens `Application Support/Mintza/mintza.sqlite` and, if an account has a password in the Keychain, connects automatically.

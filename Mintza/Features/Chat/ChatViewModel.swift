@@ -20,6 +20,9 @@ final class ChatViewModel {
     /// How many of the newest messages are shown; raised when the user asks for older ones.
     private(set) var visibleLimit = ChatViewModel.pageSize
     var draft = ""
+    /// A position found and waiting for the user to confirm sharing it.
+    var pendingLocation: GeoURI?
+    private(set) var isLocating = false
     let recorder = VoiceRecorder()
     /// The message whose text is being changed in the composer, if any.
     private(set) var editing: MessageRow?
@@ -277,9 +280,35 @@ final class ChatViewModel {
 
     // MARK: Files and voice messages
 
+    /// Finds where the user is, then lets them confirm before anything is sent.
+    func shareLocation() {
+        guard !isLocating else { return }
+        isLocating = true
+        Task {
+            defer { isLocating = false }
+            do {
+                pendingLocation = try await LocationProvider.current()
+            } catch is CancellationError {
+                return
+            } catch LocationError.denied {
+                model.errorMessage = String(localized: "Location access is off. Turn it on for Mintza in Settings.")
+            } catch {
+                model.errorMessage = String(localized: "Your location couldn't be determined.")
+            }
+        }
+    }
+
+    func sendPendingLocation() {
+        guard let place = pendingLocation else { return }
+        pendingLocation = nil
+        let conversation = conversation
+        Task { await model.send(place.uri, to: conversation) }
+    }
+
     func attach(_ choice: AttachmentChoice) {
         switch choice {
         case .voice: startRecording()
+        case .location: shareLocation()
         case .library(let item): share { try await $0.libraryItem(item) }
         case .capture(let capture): share { try await $0.captured(capture) }
         case .document(let url): share { try await $0.document(at: url) }

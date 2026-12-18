@@ -33,4 +33,12 @@ final class MessageTextTests: XCTestCase {
         let links = MessageText.links(in: "go to WWW.Example.com/x")
         XCTAssertEqual(links.map(\.url.absoluteString), ["https://WWW.Example.com/x"])
     }
+
+    func testHostileLongWordsAreRejectedQuickly() {
+        let started = Date()
+        XCTAssertTrue(MessageText.links(in: String(repeating: ")", count: 200_000)).isEmpty)
+        XCTAssertTrue(MessageText.links(in: "https://example.org/" + String(repeating: "a", count: 5_000)).isEmpty)
+        XCTAssertEqual(addresses("https://example.org/a" + String(repeating: ")", count: 500)), ["https://example.org/a"])
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    }
 }

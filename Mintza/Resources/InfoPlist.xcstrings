@@ -8,6 +8,9 @@
     "NSLocalNetworkUsageDescription" : { "localizations" : {
       "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza connects to your own XMPP server, which can be on your local network." } },
       "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza se conecta a tu propio servidor XMPP, que puede estar en tu red local." } } } },
+    "NSLocationWhenInUseUsageDescription" : { "localizations" : {
+      "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza uses your location only when you choose to share it in a chat." } },
+      "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza usa tu ubicación solo cuando eliges compartirla en un chat." } } } },
     "NSMicrophoneUsageDescription" : { "localizations" : {
       "en" : { "stringUnit" : { "state" : "translated", "value" : "Mintza uses the microphone for voice messages and calls." } },
       "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza usa el micrófono para los mensajes de voz y las llamadas." } } } },

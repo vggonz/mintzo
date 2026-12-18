@@ -166,7 +166,7 @@ final class AppModel {
             ?? notice.conversationJid
         let text = notice.isUnreadable
             ? String(localized: "Encrypted message")
-            : notice.body.isEmpty ? Self.attachmentSummary(notice.attachmentKind) : notice.body
+            : notice.body.isEmpty ? Self.attachmentSummary(notice.attachmentKind) : Self.previewText(forBody: notice.body)
         let preview = notice.senderNick.map { "\($0): \(text)" } ?? text
         let body = Preferences.showsNotificationPreviews ? preview : String(localized: "New message")
         notifications?.post(title: title, body: body, jid: notice.conversationJid)
@@ -397,6 +397,11 @@ final class AppModel {
         case .file: String(localized: "📎 File")
         case nil: ""
         }
+    }
+
+    /// A message body as it reads in the chat list and in notifications: a shared position says "Location".
+    nonisolated static func previewText(forBody body: String) -> String {
+        GeoURI.parse(body: body) == nil ? body : String(localized: "📍 Location")
     }
 
     /// Queues a failed message again. `unencrypted` is the user's explicit choice to send it without OMEMO.

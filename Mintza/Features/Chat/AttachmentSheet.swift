@@ -9,9 +9,10 @@ enum AttachmentChoice {
     case capture(CameraCapture)
     case document(URL)
     case voice
+    case location
 }
 
-/// Where a file can come from: the photo library, the camera, the Files app, or a new voice message.
+/// Where a file can come from: the photo library, the camera, the Files app, a new voice message, or the user's position.
 struct AttachmentSheet: View {
     let onChoose: (AttachmentChoice) -> Void
 
@@ -25,7 +26,7 @@ struct AttachmentSheet: View {
     var body: some View {
         VStack(spacing: 20) {
             Text("Attach").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 16) {
                 PhotosPicker(selection: $libraryItem, matching: .any(of: [.images, .videos])) {
                     tile(title: "Photos", symbol: "photo.on.rectangle")
                 }
@@ -40,6 +41,11 @@ struct AttachmentSheet: View {
                     choose(.voice)
                 } label: {
                     tile(title: "Voice message", symbol: "mic")
+                }
+                Button {
+                    choose(.location)
+                } label: {
+                    tile(title: "Location", symbol: "location")
                 }
             }
             .buttonStyle(.plain)

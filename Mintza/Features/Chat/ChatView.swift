@@ -118,6 +118,30 @@ struct ChatView: View {
             case .moderation: Text("As a moderator you remove it for everyone in the group.")
             }
         }
+        .overlay(alignment: .top) {
+            if viewModel.isLocating {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Finding your location…")
+                        .font(.subheadline)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, 8)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { viewModel.pendingLocation != nil },
+            set: { if !$0 { viewModel.pendingLocation = nil } })
+        ) {
+            if let place = viewModel.pendingLocation {
+                LocationShareSheet(
+                    place: place,
+                    onSend: { viewModel.sendPendingLocation() },
+                    onCancel: { viewModel.pendingLocation = nil })
+            }
+        }
         .sheet(isPresented: $showsAttachments) {
             AttachmentSheet { viewModel.attach($0) }
                 .presentationDetents([.height(240)])
