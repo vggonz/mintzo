@@ -65,7 +65,7 @@ that already runs a Snikket, and both are covered below ("Public push service"):
 |---|---|---|
 | Extra machine, port or SRV record | None: the s2s port 5269 Snikket already serves handles it | Another s2s port plus an SRV record on a host whose 5269 is taken, or a second IP |
 | Moving parts | One config file, one certificate, fpush | A second Prosody, fpush, a certificate |
-| Servers that can use it | Those with a valid s2s certificate: Snikket sets `s2s_secure_auth = true` for every host | Also servers that only offer dialback (`s2s_secure_auth = false`) |
+| Servers that can use it | Those with a valid s2s certificate: Snikket sets `s2s_secure_auth = true` for every host (see below) | Also servers that only offer dialback (`s2s_secure_auth = false`) |
 | Coupling | Push stops while the Snikket is down or being upgraded | Independent of the Snikket |
 | Verified in a lab | Remote server with strict TLS → component in Snikket → stub app server, certificate renewal with reload | Remote server → component-only Prosody → fpush, certificate renewal with reload |
 
@@ -73,13 +73,21 @@ If the host already runs a Snikket, A is the simplest. B is the choice when the 
 move elsewhere later: the push domain is stored in every user's server, so it should be one that stays. The user's own
 Snikket account then uses the same public push domain, like everyone else.
 
+**What "dialback" means here.** When another server connects over s2s it has to prove it owns its domain. Normally it
+presents a TLS certificate valid for that domain. A server without one (self-signed certificate, a certificate for
+another name, no TLS) can fall back to *Server Dialback* (XEP-0220): the receiving server asks the server that DNS
+returns for that domain whether the connection is really its own. Snikket refuses the fallback, so such servers cannot
+federate with a Snikket at all; in practice they are home labs or neglected servers, since any server with a Let's
+Encrypt certificate is fine. Layout B allows dialback and A does not, which is the only difference in who can use the
+service.
+
 The component inside the Snikket Prosody is also what the dry run below uses to check the server side without any extra
 DNS, certificate or port (it then only serves accounts of that same server):
 
 **Component inside the Snikket Prosody (verified in a lab).** Snikket includes
 `/snikket/prosody/*.cfg.lua` at the end of its config (`SNIKKET_TWEAK_EXTRA_CONFIG`). A file there declares the
 external component, which needs no global option ([`push.cfg.lua`](../scripts/push-check/push.cfg.lua) for the dry run,
-[`deploy/fpush/push.cfg.lua`](../deploy/fpush/push.cfg.lua) with its own certificate for the public service):
+[`deploy/fpush/push.cfg.lua`](../deploy/fpush/push.cfg.lua) for the public service, the same content):
 
 ```lua
 Component ("push."..ENV_SNIKKET_DOMAIN)
@@ -173,9 +181,10 @@ Decided once, whatever the layout:
 - **Domain.** `push.<snikket domain>` in layout A; pick one to keep for good in layout B. Every user's server stores it
   in the push registration. The app re-sends `<enable/>` on each connection, so a later change recovers by itself, but
   only for users who update the app.
-- **Certificate.** One for the push name alone, issued with certbot by whatever authenticator already works for the
-  other names (DNS-01 does not depend on the web proxy), so a failure never touches the Snikket's own certificates. Its
-  deploy hook copies the renewed files where Prosody reads them and makes Prosody reload them.
+- **Certificate.** In layout A the best fit is to add `push.<domain>` as one more name of the certificate Snikket's own
+  certificate manager already issues and renews (step 2 below); the alternative is a separate certbot certificate for
+  that name alone with a deploy hook, which keeps its renewals apart from Snikket's. Layout B has its own certificate
+  and hook.
 - **APNs credential** (Linux is enough). In the Apple developer portal register the App ID `com.denibol.mintzo` with Push
   Notifications, then create an *Apple Push Notification service SSL (Sandbox & Production)* certificate for it using a
   CSR made with `openssl req -new -newkey rsa:2048 -nodes -keyout apns.key -out apns.csr`. Convert the downloaded file
@@ -190,7 +199,51 @@ No extra machine, port or SRV record: other servers reach `push.<domain>` on the
 do `groups.<domain>`.
 
 1. **DNS.** An `A`/`AAAA` record for `push.<domain>` with the same address as the Snikket's. Port 5269 is already open.
-2. **Certificate**, before touching Prosody (its config points at the files):
+2. **Certificate**, before touching Prosody. Two ways; the first needs the least:
+
+   **2a. As a fourth name of Snikket's own certificate (recommended, verified in a lab).** Snikket's certificate manager
+   (`snikket_certs`) runs `certbot certonly --webroot` daily for `<domain>`, `share.<domain>` and `groups.<domain>` and
+   appends whatever is in `SNIKKET_CERTBOT_OPTIONS`; it is read from the container's environment, so `snikket.conf` is
+   the place (unquoted, spaces are fine):
+
+   ```
+   SNIKKET_CERTBOT_OPTIONS=--cert-name <domain> --domain push.<domain>
+   ```
+
+   `--cert-name` pins the existing certificate, which certbot then expands (the script already passes `--expand`). After
+   `docker compose up -d snikket_certs` check that `snikket_data/letsencrypt/live/<domain>/cert.pem` lists the four names
+   (`openssl x509 -noout -ext subjectAltName`). Prosody needs nothing else: it finds the certificate for the component by
+   name, as for `groups.`, and Snikket's own daily job (`/etc/cron.daily/refresh-certs` in the server container, the one
+   that already handles every renewal) reloads it. In the lab a forced renewal reached the component after that job with
+   no restart.
+
+   Two things to know:
+
+   - **The challenge for `push.<domain>` must be answered by whatever sits in front on port 80.** Snikket's own web
+     proxy only serves `/.well-known/acme-challenge` for its three names and answers `404` for any other host, so it is
+     not enough to forward the new name to it. Serve the directory `snikket_certs` writes to (`./acme_challenges` next to
+     the compose file, mounted as `/var/www/.well-known/acme-challenge`) for that name, for example with nginx:
+
+     ```nginx
+     server {
+         listen 80;
+         listen [::]:80;
+         server_name push.chat.example.org;
+         location /.well-known/acme-challenge/ { alias /srv/snikket/acme_challenges/; }
+         location / { return 404; }
+     }
+     ```
+
+     The nginx user needs read access to that directory. Nothing else is served on that name: the s2s traffic goes
+     straight to 5269.
+   - **The names share one certificate, so they share its renewal.** If `push.<domain>` ever fails the challenge (record
+     removed, nginx block lost), certbot refuses the whole renewal. The existing certificate stays untouched and Snikket
+     leaves a `has-errors` marker in `snikket_data/letsencrypt`, but chat, groups and share would run out of certificate
+     when it expires (certbot renews 30 days ahead). Remove the option again if the push service is dropped. The option
+     is read from the image's script, not from a documented interface, so re-check it after big Snikket updates.
+
+   **2b. As a separate certificate** with your own certbot, when the push name should not be coupled to Snikket's
+   certificate (the authenticator that already works for you, for example the nginx webroot):
 
    ```sh
    SNIKKET_DIR=/srv/snikket certbot certonly <your usual authenticator> -d push.<domain> \
@@ -202,12 +255,14 @@ do `groups.<domain>`.
    container) and runs `prosodyctl --root reload` in the `snikket` container, with a restart as fallback. Give the hook
    `SNIKKET_DIR` through the environment certbot runs in, for example
    `--deploy-hook "env SNIKKET_DIR=/srv/snikket /path/to/certbot-deploy-hook.sh"`; the hook given at issuance is stored in
-   the renewal configuration, so it only runs for this certificate. Snikket's own certificate manager is not involved.
+   the renewal configuration, so it only runs for this certificate. This variant uses
+   [`push-own-cert.cfg.lua`](../deploy/fpush/push-own-cert.cfg.lua) in the next step.
 3. **Prosody.** In `<snikket_data>/prosody/` create `push-component-secret` (`openssl rand -hex 24 >
-   push-component-secret`) and copy [`deploy/fpush/push.cfg.lua`](../deploy/fpush/push.cfg.lua) there, then
-   `docker compose restart snikket_server`. The log must show `push.<domain>:tls Certificates loaded` and
-   `Activated service 'component' on [127.0.0.1]:5347`. The `No certificate for host push.… found` line printed by the
-   entrypoint is harmless: it comes from the import of Snikket's own certificates, which does not look at this one.
+   push-component-secret`) and copy [`deploy/fpush/push.cfg.lua`](../deploy/fpush/push.cfg.lua) there (for 2b, copy
+   `push-own-cert.cfg.lua` under the name `push.cfg.lua`), then `docker compose restart snikket_server`. The log must show
+   `push.<domain>:tls Certificates loaded` and `Activated service 'component' on [127.0.0.1]:5347`. With 2b the
+   `No certificate for host push.… found` line printed by the entrypoint is harmless: it comes from the import of
+   Snikket's own certificates, which does not look at that one.
 4. **fpush.** Copy [`deploy/fpush/`](../deploy/fpush) next to the Snikket compose file as `./fpush`; the compose fragment
    ([`docker-compose.fpush.yml`](../deploy/fpush/docker-compose.fpush.yml)) adds the service with `network_mode: host`,
    like the Snikket containers. Put `settings.json` (from
@@ -257,7 +312,26 @@ of the dry run and `client.py` as the device:
   the new certificate for that name (a different fingerprint on the s2s port) without a restart, and a push sent after
   the reload was delivered.
 - Snikket's entrypoint gives the Prosody process the uid of the `snikket_data` owner, and the files under
-  `snikket_data/prosody` follow it on container start, which is why the hook installs them with that owner.
+  `snikket_data/prosody` follow it on container start, which is why the hook (2b) installs them with that owner.
+
+Certificate as a fourth name (2a), with Pebble (a local ACME server) issuing for the real `snikket-cert-manager:dev` and
+`snikket-server:dev` images:
+
+- The stock run issued `<domain>`, `share.` and `groups.`. Re-running the daily script with
+  `SNIKKET_CERTBOT_OPTIONS=--cert-name <domain> --domain push.<domain>` expanded the same certificate to four names (same
+  `live/<domain>` directory); without `--cert-name` certbot also found the existing lineage by
+  itself, so the option is only for being explicit. A third run said `Certificate not yet due for renewal`, so it does not
+  reissue on every daily run.
+- Snikket's server container imported the four names, loaded the certificate for `push.<domain>` with no TLS setting in
+  the component, and served it on the s2s port for that name (checked with `openssl s_client -starttls xmpp-server
+  -xmpphost push.<domain>`).
+- A forced renewal followed by the stock `/etc/cron.daily/refresh-certs` made Prosody log `Certificates reloaded` for
+  all four hosts and serve the new certificate with no restart.
+- A name that failed its challenge (unreachable) made the whole issuance fail: the existing certificate was left
+  untouched and `snikket_data/letsencrypt/has-errors` appeared.
+- The Snikket web proxy template only has `server_name` blocks for the three names and a default server that returns
+  `404`, so it cannot answer the challenge for `push.<domain>` itself.
+- Docker Compose 5.8 reads `SNIKKET_CERTBOT_OPTIONS=--cert-name … --domain …` from an `env_file` with the spaces intact.
 
 **Layout B.** Two Prosody 13.0 servers (a user's server `remote.lab` and the push stack `push.example.lab`),
 self-signed certificates, fpush's demo module and `client.py` as the device:
@@ -276,8 +350,12 @@ Lab-only pitfalls: Prosody's resolver (libunbound) treats `.test` as non-existen
 labs use `.lab` names and forward DNS to Docker's resolver; Python 3.13+ validates certificates strictly, so a private CA
 needs `keyUsage`, `subjectKeyIdentifier` and `authorityKeyIdentifier` (Let's Encrypt certificates have them).
 
-Not verified: real DNS and Let's Encrypt (the labs used a private CA), APNs delivery, the app waking up, arm64 hosts, and a
-server with an invalid certificate against layout A (refused by Snikket's configuration, not tried).
+Not verified: real DNS and Let's Encrypt (the labs used a private CA and Pebble), the reverse proxy in front of Snikket
+(the nginx block above was checked to serve the challenge directory and to return `404` for everything else, but it is a
+template: the setup in front of a real Snikket was not seen), APNs delivery, the app waking up, arm64 hosts, and a server with
+an invalid certificate against layout A (refused by Snikket's configuration, not tried). The full publish-through-s2s run
+of layout A used the own-certificate variant (2b); with 2a only the certificate part differs, and it was checked up to
+Prosody serving it for the component's name.
 
 ### Running it
 

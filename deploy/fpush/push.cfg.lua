@@ -7,12 +7,9 @@
 -- The component lives at push.<SNIKKET_DOMAIN>. fpush connects to it on 127.0.0.1:5347, and remote
 -- servers reach it on the s2s port Snikket already serves.
 --
--- The certificate for push.<SNIKKET_DOMAIN> is kept apart from Snikket's own certificates and is
--- installed by certbot-deploy-hook.sh. It has to exist before Prosody starts.
+-- No TLS settings here: the certificate comes from Snikket's own one, which has to list
+-- push.<SNIKKET_DOMAIN> as an extra name (SNIKKET_CERTBOT_OPTIONS, see docs/PUSH.md). Prosody finds it
+-- by name, as it does for groups. and share. If the certificate is kept apart, use push-own-cert.cfg.lua.
 
 Component ("push."..ENV_SNIKKET_DOMAIN)
 	component_secret = FileLine("/snikket/prosody/push-component-secret")
-	ssl = {
-		key = "/snikket/prosody/push-cert/privkey.pem";
-		certificate = "/snikket/prosody/push-cert/fullchain.pem";
-	}

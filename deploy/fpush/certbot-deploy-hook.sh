@@ -1,8 +1,10 @@
 #!/bin/sh
-# certbot deploy hook for the push component hosted inside a Snikket server.
+# certbot deploy hook for the push component hosted inside a Snikket server, for a push.<snikket domain>
+# certificate that is kept apart from Snikket's own one (not needed when that name is an extra name of
+# Snikket's certificate: its certificate manager and daily refresh already do the work).
 #
 # Copies the certificate for push.<snikket domain> to <snikket dir>/snikket_data/prosody/push-cert/
-# (where push.cfg.lua expects it, with the owner Snikket's Prosody runs as) and makes Prosody load it.
+# (where push-own-cert.cfg.lua expects it, with the owner Snikket's Prosody runs as) and makes Prosody load it.
 #
 #   SNIKKET_DIR=/srv/snikket certbot certonly <your usual authenticator> -d push.chat.example.org \
 #       --deploy-hook /path/to/deploy/fpush/certbot-deploy-hook.sh
