@@ -79,9 +79,11 @@ Snikket's Prosody already owns the s2s port (5269) and runs with host networking
    `_xmpp-server._tcp` SRV record (`0 5 5270 host.example.org.`) and a router/firewall rule for that port. Its certificate
    can be issued with a DNS-01 challenge, so it does not depend on Snikket's web server. A second machine or IP works too.
 
-Snikket also lists `isolate_except_domains = { "push.snikket.net", "push-ios.snikket.net" }` so that *restricted*
-accounts can reach push servers; a restricted account would probably need our domain added there. Regular accounts
-should not be affected.
+Snikket's *Limited* role (`prosody:restricted` in its config; meant for guest or child accounts) cannot talk to other
+servers, and its docs warn that such accounts may have trouble with non-Snikket apps that use push, because the
+restriction also blocks the app's own push service. Snikket works around this for its own apps with
+`isolate_except_domains = { "push.snikket.net", "push-ios.snikket.net" }`; a Limited account would need our push domain
+added to that list (how to do it from the extra config files is not verified). Normal and admin accounts are not affected.
 
 If the server in use does not advertise `urn:xmpp:push:0`, there is no push for that account whatever the app does.
 
