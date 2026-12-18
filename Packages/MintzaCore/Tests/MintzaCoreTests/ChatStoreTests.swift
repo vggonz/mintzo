@@ -179,6 +179,21 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(depthOfUnknown, 0)
     }
 
+    func testDraftsAreKeptPerConversationAndBlankTextClearsThem() async throws {
+        let bob = try await store.ingest(incoming("dr1", at: 0)).message.conversationId
+        let carol = try await store.ingest(incoming("dr2", at: 1, conversation: "carol@example.org", sender: "carol@example.org"))
+            .message.conversationId
+
+        try await store.setDraft(conversationId: bob, "half a thought")
+        var items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(items.first { $0.conversation.id == bob }?.conversation.draft, "half a thought")
+        XCTAssertNil(items.first { $0.conversation.id == carol }?.conversation.draft)
+
+        try await store.setDraft(conversationId: bob, " \n ")
+        items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertNil(items.first { $0.conversation.id == bob }?.conversation.draft)
+    }
+
     // MARK: Reactions
 
     func testReactionsReplaceSenderSetAndAggregate() async throws {

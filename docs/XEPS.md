@@ -30,6 +30,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Push | 0357 | Martin + fpush (server) | ⬜ (activation blocked: paid account; see `docs/PUSH.md`) |
 | Message actions | Corrections 0308, retraction 0424 (v1) + fallback 0428, moderation 0425 | Custom (`MintzaMessageModule`, `RoomService.moderate`) | 🟨 written; awaiting device test |
 | Replies | 0461 + fallback 0428 | Custom (`MintzaMessageModule`, `Replies.swift`) | 🟨 written; awaiting device test |
+| Search and links | Local FTS5 index; no XEP | `ChatStore.search`, `MessageText.links` | 🟨 written; awaiting device test |
 | Optional | OMEMO 2 | — | ⬜ |
 
 ## Conversations parity

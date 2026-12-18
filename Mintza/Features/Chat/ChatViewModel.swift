@@ -8,6 +8,7 @@ import SwiftUI
 final class ChatViewModel {
     private static let pageSize = 100
     private static let typingPause: Duration = .seconds(5)
+    private static let draftSaveDelay: Duration = .milliseconds(600)
 
     let model: AppModel
     /// The conversation as it was when the chat was opened; `conversation` follows later changes.
@@ -35,10 +36,12 @@ final class ChatViewModel {
     @ObservationIgnored private var archiveHasMore = true
     @ObservationIgnored private var isComposing = false
     @ObservationIgnored private var typingTimer: Task<Void, Never>?
+    @ObservationIgnored private var draftSaver: Task<Void, Never>?
 
     init(model: AppModel, conversation: Conversation) {
         self.model = model
         self.opened = conversation
+        draft = conversation.draft ?? ""
     }
 
     /// Settings changed elsewhere (a contact's first encrypted message, the options menu) arrive through the list.
@@ -252,6 +255,24 @@ final class ChatViewModel {
     func disappeared() {
         stopComposing()
         recorder.cancel()
+        draftSaver?.cancel()
+        Task { await saveDraft() }
+    }
+
+    /// Typed text is kept shortly after the user pauses, so leaving the chat or closing the app doesn't lose it.
+    private func scheduleDraftSave() {
+        draftSaver?.cancel()
+        draftSaver = Task { [weak self] in
+            try? await Task.sleep(for: Self.draftSaveDelay)
+            guard !Task.isCancelled else { return }
+            await self?.saveDraft()
+        }
+    }
+
+    /// While a message is being edited the composer holds its text, so the draft is what was typed before.
+    private func saveDraft() async {
+        guard !model.isDemo, let id = conversation.id else { return }
+        await model.saveDraft(isEditing ? stashedDraft : draft, conversationId: id)
     }
 
     // MARK: Files and voice messages
@@ -316,6 +337,7 @@ final class ChatViewModel {
     /// Announces "typing" to the contact while the draft changes, and "paused" a few seconds after the last edit.
     func draftChanged() {
         guard !model.isDemo, editing == nil else { return }
+        scheduleDraftSave()
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             stopComposing()
             return

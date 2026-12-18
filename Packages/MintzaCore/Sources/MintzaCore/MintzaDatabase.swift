@@ -270,6 +270,13 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v12_draft") { db in
+            // Text typed in a conversation and not sent yet.
+            try db.alter(table: "conversation") { t in
+                t.add(column: "draft", .text)
+            }
+        }
+
         return migrator
     }
 }

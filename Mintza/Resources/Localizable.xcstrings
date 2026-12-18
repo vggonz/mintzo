@@ -201,6 +201,7 @@
     "Messages" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensajes" } } } },
     "Search contacts" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Buscar contactos" } } } },
     "Show message previews" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar vista previa de los mensajes" } } } },
+    "Draft:" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Borrador:" } } } },
     "New message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje nuevo" } } } },
     "Open-source licenses" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Licencias de código abierto" } } } },
     "Mintza is free software. The full licence texts are in each project's repository." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintza es software libre. Los textos completos de las licencias están en el repositorio de cada proyecto." } } } },

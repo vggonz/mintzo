@@ -119,6 +119,7 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - **Message search:** the chat list's search field also looks in message bodies through the FTS5 index (`ChatStore.search`, all words, the last one as a prefix; retracted messages are excluded). A hit opens its conversation scrolled to the message: `ChatStore.messageDepth` says how many of the newest messages must be loaded to reach it, `ChatViewModel.reveal(messageId:)` raises the visible window to that and the view scrolls once the row is on screen. Tapping the quote of a reply uses the same path.
 - **Links:** `MessageText.links(in:)` finds words starting with `http://`, `https://` or `www.` (trailing punctuation and unbalanced closing parentheses are left out). Only web schemes are linked. The bubble renders them as an `AttributedString` with links, so a tap opens the system browser.
 - **Notification previews:** Settings → Notifications → *Show message previews* (on by default); when off a local notification only says "New message".
+- **Drafts:** text typed and not sent is stored in `conversation.draft` (migration `v12_draft`) shortly after the user pauses and when the chat is left, so it survives navigation and restarts. The chat list shows it as "Draft: …". While a message is being edited the composer holds that message's text, so the draft kept is the one typed before the edit.
 
 ## App start-up and accounts (Mintza/App)
 

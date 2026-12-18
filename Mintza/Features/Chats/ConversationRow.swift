@@ -53,6 +53,14 @@ struct ConversationRow: View {
                 .italic()
                 .font(.subheadline)
                 .foregroundStyle(Color.accentColor)
+        } else if let draft = conversation.draft {
+            HStack(spacing: 4) {
+                Text("Draft:").foregroundStyle(.red)
+                Text(verbatim: draft.replacingOccurrences(of: "\n", with: " "))
+                    .lineLimit(2)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         } else {
             HStack(spacing: 4) {
                 if item.lastDirection == .outgoing, let status = item.lastStatus {

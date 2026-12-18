@@ -215,6 +215,11 @@ final class AppModel {
         await perform { try await store.setMuted(conversationId: conversationId, until: until) }
     }
 
+    /// Saved in the background as the user types, so a failure is not worth an alert.
+    func saveDraft(_ text: String, conversationId: Int64) async {
+        try? await store.setDraft(conversationId: conversationId, text)
+    }
+
     func setEncryption(_ enabled: Bool, conversationId: Int64) async {
         await perform { try await store.setOMEMOEnabled(conversationId: conversationId, enabled) }
     }

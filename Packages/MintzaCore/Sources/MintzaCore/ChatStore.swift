@@ -221,6 +221,16 @@ public struct ChatStore: Sendable {
         }
     }
 
+    /// Keeps what the user typed so it survives leaving the chat or closing the app. Blank text clears the draft.
+    public func setDraft(conversationId: Int64, _ text: String) async throws {
+        let draft = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        try await database.writer.write { db in
+            try db.execute(
+                sql: "UPDATE conversation SET draft = ? WHERE id = ? AND draft IS NOT ?",
+                arguments: [draft, conversationId, draft])
+        }
+    }
+
     /// `pinned` records that the user chose the setting, so it is no longer changed automatically.
     public func setOMEMOEnabled(conversationId: Int64, _ enabled: Bool, pinned: Bool = true) async throws {
         try await database.writer.write { db in

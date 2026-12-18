@@ -78,6 +78,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
     /// The user chose the encryption setting, so it is never changed automatically.
     public var omemoPinned: Bool
     public var createdAt: Date
+    /// Text typed in the conversation and not sent yet.
+    public var draft: String?
 
     public init(
         id: Int64? = nil,
@@ -94,7 +96,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         lastActivityAt: Date = Date(),
         omemoEnabled: Bool = false,
         omemoPinned: Bool = false,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        draft: String? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -111,6 +114,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         self.omemoEnabled = omemoEnabled
         self.omemoPinned = omemoPinned
         self.createdAt = createdAt
+        self.draft = draft
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {
