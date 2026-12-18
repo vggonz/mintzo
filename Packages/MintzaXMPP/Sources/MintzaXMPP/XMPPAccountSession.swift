@@ -123,7 +123,7 @@ public final class XMPPAccountSession {
         modules.register(MessageArchiveManagementModule())
         // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
         modules.register(PubSubModule())
-        modules.register(MucModule(roomManager: DefaultRoomManager(store: DefaultRoomStore())))
+        modules.register(MucModule(roomManager: RoomManagerBase(store: MintzaRoomStore())))
         modules.register(MintzaBookmarksModule())
         let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store)
         if let omemo { modules.register(omemo.module) }

@@ -2,10 +2,11 @@ import SwiftUI
 
 struct ComposerView: View {
     @Binding var text: String
+    var isEnabled = true
     let onAttach: () -> Void
     let onSend: () -> Void
 
-    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { isEnabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -34,5 +35,7 @@ struct ComposerView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(.bar)
+        .opacity(isEnabled ? 1 : 0.5)
+        .allowsHitTesting(isEnabled)
     }
 }

@@ -36,6 +36,13 @@ final class ChatViewModel {
         model.conversations.first { $0.conversation.id == opened.id }?.conversation ?? opened
     }
     var isGroup: Bool { conversation.kind == .groupchat }
+    /// Live state of the group; `nil` for one-to-one chats and in demo mode.
+    var roomInfo: RoomInfo? { isGroup ? model.roomInfo(for: conversation.jid) : nil }
+    /// Messages cannot be sent to a group the server turned us away from.
+    var canCompose: Bool {
+        if case .failed = roomInfo?.phase { return false }
+        return true
+    }
     var isPeerTyping: Bool { model.typingJids.contains(conversation.jid) }
     /// Older messages are either still stored on the device or can be fetched from the server archive.
     var canLoadEarlier: Bool { loadedRows >= visibleLimit || (archiveHasMore && model.canLoadEarlier) }
@@ -151,5 +158,18 @@ final class ChatViewModel {
     func retry(_ row: MessageRow, unencrypted: Bool = false) {
         let conversation = conversation
         Task { await model.retry(row.message, in: conversation, unencrypted: unencrypted) }
+    }
+
+    /// Tries again to enter a group whose join failed.
+    func rejoin() {
+        guard let rooms = model.rooms else { return }
+        let jid = conversation.jid
+        Task {
+            do {
+                try await rooms.rejoin(room: jid)
+            } catch {
+                model.errorMessage = groupErrorText(error)
+            }
+        }
     }
 }

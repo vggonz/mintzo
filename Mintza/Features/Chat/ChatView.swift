@@ -1,11 +1,14 @@
 import MintzaCore
+import MintzaXMPP
 import SwiftUI
 
 struct ChatView: View {
     @State private var viewModel: ChatViewModel
     @State private var showsAttachments = false
     @State private var showsEncryptionDetails = false
+    @State private var showsGroupInfo = false
     @State private var prependAnchor: (first: String, last: String?)?
+    @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, conversation: Conversation) {
         _viewModel = State(initialValue: ChatViewModel(model: model, conversation: conversation))
@@ -53,8 +56,12 @@ struct ChatView: View {
                 if let notice = viewModel.encryptionNotice {
                     EncryptionNoticeView(text: notice)
                 }
+                if let info = viewModel.roomInfo {
+                    GroupStatusView(phase: info.phase, onRetry: { viewModel.rejoin() }, onDetails: { showsGroupInfo = true })
+                }
                 ComposerView(
                     text: $viewModel.draft,
+                    isEnabled: viewModel.canCompose,
                     onAttach: { showsAttachments = true },
                     onSend: { viewModel.send() })
             }
@@ -77,6 +84,16 @@ struct ChatView: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showsEncryptionDetails = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $showsGroupInfo) {
+            NavigationStack {
+                GroupInfoView(model: viewModel.model, conversation: viewModel.conversation) { dismiss() }
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showsGroupInfo = false }
                         }
                     }
             }
@@ -110,13 +127,21 @@ struct ChatView: View {
     }
 
     private var titleView: some View {
-        VStack(spacing: 0) {
-            Text(verbatim: viewModel.conversation.displayTitle)
-                .font(.headline)
-            Text(verbatim: subtitle)
-                .font(.caption)
-                .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)
+        Button {
+            if viewModel.isGroup { showsGroupInfo = true }
+        } label: {
+            VStack(spacing: 0) {
+                Text(verbatim: viewModel.conversation.displayTitle)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text(verbatim: subtitle)
+                    .font(.caption)
+                    .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)
+                    .lineLimit(1)
+            }
         }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.isGroup)
     }
 
     private var subtitle: String {
@@ -124,13 +149,25 @@ struct ChatView: View {
         if viewModel.isPeerTyping { return String(localized: "typing…") }
         if conversation.omemoEnabled && viewModel.model.supportsEncryption { return String(localized: "Encrypted (OMEMO)") }
         if conversation.kind == .groupchat {
-            return conversation.subject ?? String(localized: "Group chat")
+            switch viewModel.roomInfo?.phase {
+            case .joining: return String(localized: "Joining…")
+            case .failed: return String(localized: "Not in the group")
+            default: break
+            }
+            if let subject = conversation.subject, !subject.isEmpty { return subject }
+            if let count = viewModel.roomInfo?.occupants.count, count > 0 {
+                return String(localized: "\(count) in the group")
+            }
+            return String(localized: "Group chat")
         }
         return conversation.jid
     }
 
     private var optionsMenu: some View {
         Menu {
+            if viewModel.isGroup {
+                Button { showsGroupInfo = true } label: { Label("Group info", systemImage: "info.circle") }
+            }
             if viewModel.conversation.isPinned {
                 Button { viewModel.togglePinned() } label: { Label("Unpin", systemImage: "pin.slash") }
             } else {
@@ -172,6 +209,50 @@ private struct DaySeparatorView: View {
             .background(.thinMaterial, in: Capsule())
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
+    }
+}
+
+/// A line above the composer about the state of a group the user is trying to be in.
+private struct GroupStatusView: View {
+    let phase: RoomPhase
+    let onRetry: () -> Void
+    let onDetails: () -> Void
+
+    var body: some View {
+        switch phase {
+        case .joining:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Joining the group…")
+                Spacer()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.bar)
+        case .failed(let failure):
+            VStack(alignment: .leading, spacing: 6) {
+                Label {
+                    Text(verbatim: failure.localizedText)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                HStack(spacing: 8) {
+                    Button("Try again", action: onRetry)
+                    Button("Details", action: onDetails)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.bar)
+        case .idle, .joined:
+            EmptyView()
+        }
     }
 }
 

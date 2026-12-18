@@ -14,6 +14,8 @@ final class AppModel {
 
     private(set) var conversations: [ConversationListItem] = []
     private(set) var contacts: [Contact] = []
+    /// Pending invitations to groups.
+    private(set) var invitations: [RoomInvitation] = []
     var errorMessage: String?
     /// Set when a notification is tapped; the chat list consumes it and opens the conversation.
     var pendingChatJid: String?
@@ -32,6 +34,9 @@ final class AppModel {
     }
 
     var isDemo: Bool { session == nil }
+    /// Group chats of the live session; `nil` in demo mode.
+    var rooms: RoomService? { session?.rooms }
+    func roomInfo(for jid: String) -> RoomInfo? { rooms?.info(for: jid) }
     var supportsEncryption: Bool { isDemo || session?.supportsOMEMO == true }
     var typingJids: Set<String> { session?.typingJids ?? [] }
     var canLoadEarlier: Bool {
@@ -63,6 +68,7 @@ final class AppModel {
                 $0.updateBadge()
             },
             observe(store.contactsStream(accountId: accountId)) { $0.contacts = $1 },
+            observe(store.invitationsStream(accountId: accountId)) { $0.invitations = $1 },
         ]
         guard let session, let notifications else { return }
         session.onIncomingMessage = { [weak self] in self?.handleIncoming($0) }
@@ -117,7 +123,8 @@ final class AppModel {
         let title = item?.conversation.displayTitle
             ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
             ?? notice.conversationJid
-        let body = notice.isUnreadable ? String(localized: "Encrypted message") : notice.body
+        let text = notice.isUnreadable ? String(localized: "Encrypted message") : notice.body
+        let body = notice.senderNick.map { "\($0): \(text)" } ?? text
         notifications?.post(title: title, body: body, jid: notice.conversationJid)
     }
 
