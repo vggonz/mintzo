@@ -385,6 +385,86 @@ final class MessageInterpreterTests: XCTestCase {
             conversationJid: "team@rooms.example.org", target: .serverId("S9"), senderKey: "me@example.org",
             emojis: ["👍"], at: now)])
     }
+
+    // MARK: Files
+
+    private let secretHex = String(repeating: "ab", count: 44)
+
+    func testAnOutOfBandLinkMakesAnAttachmentAndEmptiesTheBody() throws {
+        var stanza = message(from: bob, to: me, body: "https://up.example.org/abc/photo%201.jpg")
+        stanza.oobUrl = "https://up.example.org/abc/photo%201.jpg"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(incoming.body, "")
+        XCTAssertEqual(incoming.attachments.count, 1)
+        XCTAssertEqual(incoming.attachments[0].url, "https://up.example.org/abc/photo%201.jpg")
+        XCTAssertEqual(incoming.attachments[0].fileName, "photo 1.jpg")
+        XCTAssertEqual(incoming.attachments[0].mimeType, "image/jpeg")
+        XCTAssertNil(incoming.attachments[0].encryptionSecret)
+    }
+
+    func testACaptionNextToTheLinkIsKept() throws {
+        var stanza = message(from: bob, to: me, body: "look at this")
+        stanza.oobUrl = "https://up.example.org/abc/doc.pdf"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(incoming.body, "look at this")
+        XCTAssertEqual(incoming.attachments.first?.mimeType, "application/pdf")
+    }
+
+    func testOnlyHTTPSLinksAreFiles() throws {
+        var stanza = message(from: bob, to: me, body: "http://up.example.org/a.jpg")
+        stanza.oobUrl = "http://up.example.org/a.jpg"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertTrue(incoming.attachments.isEmpty)
+        XCTAssertEqual(incoming.body, "http://up.example.org/a.jpg")
+    }
+
+    func testAnEncryptedFileLinkCarriesItsKey() throws {
+        var stanza = message(from: bob, to: me, body: "aesgcm://up.example.org/abc/voice.m4a#\(secretHex)")
+        stanza.isDecrypted = true
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(incoming.body, "")
+        XCTAssertTrue(incoming.isEncrypted)
+        let file = try XCTUnwrap(incoming.attachments.first)
+        XCTAssertEqual(file.url, "https://up.example.org/abc/voice.m4a")
+        XCTAssertEqual(file.encryptionSecret, Data(repeating: 0xab, count: 44))
+        XCTAssertEqual(file.mimeType, "audio/mp4")
+    }
+
+    func testTheClearLinkOfAnEncryptedMessageIsNotTrusted() throws {
+        var stanza = message(from: bob, to: me, body: "hello")
+        stanza.isDecrypted = true
+        stanza.oobUrl = "https://evil.example.net/tracker.png"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertTrue(incoming.attachments.isEmpty)
+        XCTAssertEqual(incoming.body, "hello")
+    }
+
+    func testMalformedEncryptedLinksStayText() {
+        XCTAssertNil(AttachmentLinks.aesgcmLink("aesgcm://up.example.org/a.jpg#abcd"))
+        XCTAssertNil(AttachmentLinks.aesgcmLink("aesgcm://up.example.org/a.jpg"))
+        XCTAssertNil(AttachmentLinks.aesgcmLink("aesgcm://up.example.org/a.jpg#" + String(repeating: "zz", count: 44)))
+        XCTAssertNotNil(AttachmentLinks.aesgcmLink("aesgcm://up.example.org/a.jpg#" + String(repeating: "00", count: 48)))
+    }
+
+    func testShareLinkRoundTrips() throws {
+        let secret = Data((0..<44).map { UInt8($0) })
+        let link = AttachmentLinks.shareLink(url: "https://up.example.org/abc/a.png", secret: secret)
+        XCTAssertTrue(link.hasPrefix("aesgcm://up.example.org/abc/a.png#000102"))
+        let parsed = try XCTUnwrap(AttachmentLinks.aesgcmLink(link))
+        XCTAssertEqual(parsed.url, "https://up.example.org/abc/a.png")
+        XCTAssertEqual(parsed.secret, secret)
+        XCTAssertEqual(AttachmentLinks.shareLink(url: "https://up.example.org/a.png", secret: nil), "https://up.example.org/a.png")
+    }
+
+    func testAGroupFileIsAnAttachmentToo() throws {
+        var stanza = groupMessage("alice")
+        stanza.body = "https://up.example.org/abc/clip.mp4"
+        stanza.oobUrl = "https://up.example.org/abc/clip.mp4"
+        let events = interpreter.interpret(stanza, origin: .live, now: now, roomNicknames: [room.bareString: "me"])
+        let (incoming, _) = try XCTUnwrap(incomingMessage(events))
+        XCTAssertEqual(incoming.body, "")
+        XCTAssertEqual(AttachmentKind(mimeType: incoming.attachments.first?.mimeType), .video)
+    }
 }
 
 final class TypingTrackerTests: XCTestCase {

@@ -105,6 +105,23 @@ extension ChatStore {
         }
     }
 
+    // MARK: Attachments
+
+    /// Records where an uploaded file can be fetched and, for a file sent encrypted, the key to open it.
+    public func setAttachmentUploaded(id: Int64, url: String, secret: Data?) async throws {
+        try await database.writer.write { db in
+            try db.execute(
+                sql: "UPDATE attachment SET url = ?, encryptionSecret = ? WHERE id = ?", arguments: [url, secret, id])
+        }
+    }
+
+    /// Records that the file is on this device, named relative to the attachments directory.
+    public func setAttachmentLocalPath(id: Int64, localPath: String?) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "UPDATE attachment SET localPath = ? WHERE id = ?", arguments: [localPath, id])
+        }
+    }
+
     // MARK: Archive synchronisation (XEP-0313)
 
     public func archiveAnchor(accountId: Int64) async throws -> String? {

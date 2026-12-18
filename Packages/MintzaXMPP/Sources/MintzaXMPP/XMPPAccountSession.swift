@@ -78,7 +78,7 @@ public final class XMPPAccountSession {
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzaCore.ChatStore, appInfo: AppInfo,
-        policy: ReconnectPolicy = ReconnectPolicy()
+        attachments: AttachmentFiles, policy: ReconnectPolicy = ReconnectPolicy()
     ) {
         self.accountId = accountId
         self.jid = jid
@@ -123,12 +123,15 @@ public final class XMPPAccountSession {
         modules.register(MessageArchiveManagementModule())
         // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
         modules.register(PubSubModule())
-        modules.register(MucModule(roomManager: RoomManagerBase(store: MintzaRoomStore())))
+        modules.register(MintzaMucModule(roomManager: RoomManagerBase(store: MintzaRoomStore())))
         modules.register(MintzaBookmarksModule())
+        modules.register(HttpFileUploadModule())
         let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store)
         if let omemo { modules.register(omemo.module) }
         let me = MintzaCore.JID(jid) ?? MintzaCore.JID(local: nil, domain: domain)!
-        let transport = ChatTransport(accountId: accountId, me: me, store: store, client: client, omemo: omemo)
+        let transport = ChatTransport(
+            accountId: accountId, me: me, store: store, client: client, omemo: omemo,
+            transfer: FileTransfer(client: client, files: attachments))
         modules.register(transport.messageModule)
         self.client = client
         self.store = store

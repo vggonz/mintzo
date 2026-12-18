@@ -62,6 +62,12 @@ extension XMPPAccountSession {
         try await transport.sendReactions(emojis, toMessage: targetId, in: conversation, kind: kind)
     }
 
+    /// Fetches a file a contact shared and keeps it on this device, decrypted. The attachment then has a `localPath`.
+    /// `maxBytes` caps the size accepted (100 MB at most). Throws `FileDownloadError`.
+    public func downloadAttachment(_ attachment: Attachment, maxBytes: Int64? = nil) async throws {
+        try await transport.downloadAttachment(attachment, maxBytes: maxBytes ?? FileTransfer.maxBytes)
+    }
+
     // MARK: Contacts
 
     /// Adds the address to the roster and asks to see its presence (RFC 6121).

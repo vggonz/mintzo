@@ -20,6 +20,7 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
     private static let directInvitationNamespace = "jabber:x:conference"
     private static let mucUserNamespace = "http://jabber.org/protocol/muc#user"
     private static let reactionsNamespace = "urn:xmpp:reactions:0"
+    private static let outOfBandNamespace = "jabber:x:oob"
 
     let criteria = Criteria.name("message")
     // Chat states are advertised by ChatStateNotificationsModule.
@@ -136,7 +137,8 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             subject: subject,
             invitation: invitation(in: message),
             occupantId: message.element.findChild(name: "occupant-id", xmlns: "urn:xmpp:occupant-id:0")?.getAttribute("id"),
-            reactions: reactions(in: message))
+            reactions: reactions(in: message),
+            oobUrl: message.element.findChild(name: "x", xmlns: outOfBandNamespace)?.findChild(name: "url")?.value)
     }
 
     /// XEP-0444: the full set of emojis one person has on one message.
@@ -195,6 +197,16 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         message.id = item.message.stanzaId
         message.originId = item.message.stanzaId
         message.body = item.message.body
+        // A file goes as a link in the body. Without encryption an out-of-band element (XEP-0066) says so too; with
+        // it, that element would sit in the clear next to the encrypted payload, so it is left out.
+        if let file = item.attachments.first(where: { $0.isUploaded }) {
+            message.body = file.shareLink
+            if file.encryptionSecret == nil {
+                let oob = Element(name: "x", xmlns: Self.outOfBandNamespace)
+                oob.addChild(Element(name: "url", cdata: file.url))
+                message.addChild(oob)
+            }
+        }
         if item.kind == .groupchat {
             // Receipts and markers would make every occupant answer; the room's reflection confirms delivery.
             message.type = .groupchat

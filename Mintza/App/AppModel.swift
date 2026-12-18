@@ -25,11 +25,17 @@ final class AppModel {
 
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
     @ObservationIgnored private let notifications: LocalNotifications?
+    /// Files shared in conversations: where they are on this device and the downloads in progress.
+    let attachments: AttachmentCoordinator
 
-    init(store: ChatStore, account: Account, session: XMPPAccountSession?, notifications: LocalNotifications? = nil) {
+    init(
+        store: ChatStore, account: Account, session: XMPPAccountSession?, attachments: AttachmentCoordinator,
+        notifications: LocalNotifications? = nil
+    ) {
         self.store = store
         self.account = account
         self.session = session
+        self.attachments = attachments
         self.notifications = notifications
     }
 
@@ -56,7 +62,10 @@ final class AppModel {
     static func makeDemo() async throws -> AppModel {
         let store = ChatStore(database: try MintzaDatabase.inMemory())
         let account = try await DemoSeeder.seed(into: store)
-        return AppModel(store: store, account: account, session: nil)
+        let files = AttachmentFiles(directory: FileManager.default.temporaryDirectory.appending(path: "MintzaDemo"))
+        return AppModel(
+            store: store, account: account, session: nil,
+            attachments: AttachmentCoordinator(files: files, ownDomain: "", fetch: nil))
     }
 
     /// Starts the long-lived observation of the conversation list and the roster.
@@ -123,7 +132,9 @@ final class AppModel {
         let title = item?.conversation.displayTitle
             ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
             ?? notice.conversationJid
-        let text = notice.isUnreadable ? String(localized: "Encrypted message") : notice.body
+        let text = notice.isUnreadable
+            ? String(localized: "Encrypted message")
+            : notice.body.isEmpty ? Self.attachmentSummary(notice.attachmentKind) : notice.body
         let body = notice.senderNick.map { "\($0): \(text)" } ?? text
         notifications?.post(title: title, body: body, jid: notice.conversationJid)
     }
@@ -229,11 +240,7 @@ final class AppModel {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, let conversationId = conversation.id else { return }
         let stanzaId = UUID().uuidString
-        var encrypted = supportsEncryption && conversation.omemoEnabled
-        if !encrypted, !conversation.omemoPinned, let status = await resolveEncryption(for: conversation) {
-            // Unknown (offline, slow server) counts as encrypted: a message must not go out in the clear by accident.
-            encrypted = Preferences.usesOMEMOByDefault && status != .unavailable
-        }
+        let encrypted = await shouldEncrypt(conversation)
         await perform {
             _ = try await store.queueOutgoing(
                 accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
@@ -243,6 +250,48 @@ final class AppModel {
             session.sendQueuedMessages()
         } else {
             await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
+        }
+    }
+
+    /// Queues a file (already inside the attachments directory) for upload and sending.
+    func send(_ file: PickedFile, to conversation: Conversation) async {
+        guard let conversationId = conversation.id else {
+            attachments.files.remove(file.localPath)
+            return
+        }
+        let stanzaId = UUID().uuidString
+        let encrypted = await shouldEncrypt(conversation)
+        let draft = AttachmentDraft(
+            url: "", localPath: file.localPath, mimeType: file.mimeType, fileName: file.fileName,
+            byteSize: file.byteSize, width: file.width, height: file.height, durationMs: file.durationMs)
+        await perform {
+            _ = try await store.queueOutgoing(
+                accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
+                stanzaId: stanzaId, body: "", isEncrypted: encrypted, attachments: [draft])
+        }
+        if let session {
+            session.sendQueuedMessages()
+        } else {
+            await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
+        }
+    }
+
+    /// Unknown (offline, slow server) counts as encrypted: a message must not go out in the clear by accident.
+    private func shouldEncrypt(_ conversation: Conversation) async -> Bool {
+        var encrypted = supportsEncryption && conversation.omemoEnabled
+        if !encrypted, !conversation.omemoPinned, let status = await resolveEncryption(for: conversation) {
+            encrypted = Preferences.usesOMEMOByDefault && status != .unavailable
+        }
+        return encrypted
+    }
+
+    nonisolated static func attachmentSummary(_ kind: AttachmentKind?) -> String {
+        switch kind {
+        case .image: String(localized: "📷 Photo")
+        case .video: String(localized: "🎥 Video")
+        case .audio: String(localized: "🎤 Audio")
+        case .file: String(localized: "📎 File")
+        case nil: ""
         }
     }
 

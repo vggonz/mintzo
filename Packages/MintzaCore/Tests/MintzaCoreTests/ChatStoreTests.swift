@@ -120,6 +120,33 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(rows[0].attachments[0].mimeType, "image/jpeg")
     }
 
+    func testQueuedFileIsUploadedLaterAndShownInTheList() async throws {
+        let draft = AttachmentDraft(url: "", localPath: "A1.jpg", mimeType: "image/jpeg", fileName: "A1.jpg", byteSize: 10)
+        let message = try await store.queueOutgoing(
+            accountId: account.id!, conversationJid: "bob@example.org", kind: .chat, myJid: "me@example.org",
+            stanzaId: "up1", body: "", attachments: [draft], now: t0)
+        var pending = try await store.pendingOutgoingItems(accountId: account.id!)
+        XCTAssertEqual(pending.count, 1)
+        let queued = try XCTUnwrap(pending[0].attachments.first)
+        XCTAssertFalse(queued.isUploaded)
+        XCTAssertEqual(queued.localPath, "A1.jpg")
+
+        let secret = Data(repeating: 7, count: 44)
+        try await store.setAttachmentUploaded(id: queued.id!, url: "https://up.example.org/x/A1.jpg", secret: secret)
+        pending = try await store.pendingOutgoingItems(accountId: account.id!)
+        let uploaded = try XCTUnwrap(pending[0].attachments.first)
+        XCTAssertTrue(uploaded.isUploaded)
+        XCTAssertEqual(uploaded.encryptionSecret, secret)
+        XCTAssertTrue(uploaded.shareLink.hasPrefix("aesgcm://up.example.org/x/A1.jpg#"))
+
+        try await store.setAttachmentLocalPath(id: queued.id!, localPath: nil)
+        let rows = try await store.messageRows(conversationId: message.conversationId, myKey: "me")
+        XCTAssertNil(rows[0].attachments[0].localPath)
+
+        let list = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(list.first?.lastAttachmentKind, .image)
+    }
+
     func testFullTextSearch() async throws {
         _ = try await store.ingest(incoming("s1", body: "Meet me at the café at ten"))
         _ = try await store.ingest(incoming("s2", body: "Buy bread"))

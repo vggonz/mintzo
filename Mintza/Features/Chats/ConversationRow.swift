@@ -39,6 +39,13 @@ struct ConversationRow: View {
         .padding(.vertical, 4)
     }
 
+    private var previewText: String {
+        let body = item.lastBody ?? ""
+        let parts = [item.lastAttachmentKind.map { AppModel.attachmentSummary($0) }, body.isEmpty ? nil : body]
+        let text = parts.compactMap { $0 }.joined(separator: " ")
+        return item.lastDirection == .outgoing ? String(localized: "You: \(text)") : text
+    }
+
     @ViewBuilder
     private var preview: some View {
         if isTyping {
@@ -55,8 +62,8 @@ struct ConversationRow: View {
                 if item.lastDecryptionFailed {
                     Text("Encrypted message").italic()
                         .lineLimit(2)
-                } else if let lastBody = item.lastBody {
-                    Text(verbatim: item.lastDirection == .outgoing ? String(localized: "You: \(lastBody)") : lastBody)
+                } else if item.lastAttachmentKind != nil || item.lastBody?.isEmpty == false {
+                    Text(verbatim: previewText)
                         .lineLimit(2)
                 } else {
                     Text("No messages yet").italic()

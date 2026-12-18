@@ -2,7 +2,10 @@ import Foundation
 import GRDB
 
 public struct AttachmentDraft: Sendable, Equatable {
+    /// Where the file can be fetched; empty for a file that is still to be uploaded.
     public var url: String
+    /// A file already on this device, named relative to the attachments directory.
+    public var localPath: String?
     public var mimeType: String?
     public var fileName: String?
     public var byteSize: Int64?
@@ -12,10 +15,11 @@ public struct AttachmentDraft: Sendable, Equatable {
     public var encryptionSecret: Data?
 
     public init(
-        url: String, mimeType: String? = nil, fileName: String? = nil, byteSize: Int64? = nil,
+        url: String, localPath: String? = nil, mimeType: String? = nil, fileName: String? = nil, byteSize: Int64? = nil,
         width: Int? = nil, height: Int? = nil, durationMs: Int? = nil, encryptionSecret: Data? = nil
     ) {
         self.url = url
+        self.localPath = localPath
         self.mimeType = mimeType
         self.fileName = fileName
         self.byteSize = byteSize
@@ -101,6 +105,8 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
     public var lastDirection: MessageDirection?
     public var lastStatus: MessageStatus?
     public var lastDecryptionFailed: Bool
+    /// What the last message carries, when it is a file.
+    public var lastAttachmentKind: AttachmentKind?
 
     public var id: Int64 { conversation.id ?? 0 }
 
@@ -110,6 +116,9 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
         lastDirection = row["lastDirection"]
         lastStatus = row["lastStatus"]
         lastDecryptionFailed = row["lastDecryptionFailed"] ?? false
+        if row["lastAttachmentId"] as Int64? != nil {
+            lastAttachmentKind = AttachmentKind(mimeType: row["lastAttachmentMime"], fileName: row["lastAttachmentName"])
+        }
     }
 }
 
@@ -255,8 +264,8 @@ public struct ChatStore: Sendable {
             try message.insert(db)
             for draft in incoming.attachments {
                 var attachment = Attachment(
-                    messageId: message.id!, url: draft.url, mimeType: draft.mimeType, fileName: draft.fileName,
-                    byteSize: draft.byteSize, width: draft.width, height: draft.height,
+                    messageId: message.id!, url: draft.url, localPath: draft.localPath, mimeType: draft.mimeType,
+                    fileName: draft.fileName, byteSize: draft.byteSize, width: draft.width, height: draft.height,
                     durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
                 try attachment.insert(db)
             }
@@ -286,8 +295,8 @@ public struct ChatStore: Sendable {
             try message.insert(db)
             for draft in attachments {
                 var attachment = Attachment(
-                    messageId: message.id!, url: draft.url, mimeType: draft.mimeType, fileName: draft.fileName,
-                    byteSize: draft.byteSize, width: draft.width, height: draft.height,
+                    messageId: message.id!, url: draft.url, localPath: draft.localPath, mimeType: draft.mimeType,
+                    fileName: draft.fileName, byteSize: draft.byteSize, width: draft.width, height: draft.height,
                     durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
                 try attachment.insert(db)
             }
@@ -454,9 +463,14 @@ public struct ChatStore: Sendable {
                        message.body AS lastBody,
                        message.direction AS lastDirection,
                        message.status AS lastStatus,
-                       message.decryptionFailed AS lastDecryptionFailed
+                       message.decryptionFailed AS lastDecryptionFailed,
+                       attachment.id AS lastAttachmentId,
+                       attachment.mimeType AS lastAttachmentMime,
+                       attachment.fileName AS lastAttachmentName
                 FROM conversation
                 LEFT JOIN message ON message.id = conversation.lastMessageId
+                LEFT JOIN attachment ON attachment.id = (
+                    SELECT MIN(id) FROM attachment WHERE attachment.messageId = message.id)
                 WHERE conversation.accountId = ?
                 ORDER BY conversation.isPinned DESC, conversation.lastActivityAt DESC
                 """, arguments: [accountId])

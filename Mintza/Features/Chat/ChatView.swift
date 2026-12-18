@@ -27,7 +27,7 @@ struct ChatView: View {
                             DaySeparatorView(day: day)
                         case .message(let item):
                             MessageBubbleView(
-                                item: item, isGroup: viewModel.isGroup,
+                                item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
                                 allowsReactions: viewModel.model.canReact(to: item.row, in: viewModel.conversation),
                                 onRetry: { unencrypted in viewModel.retry(item.row, unencrypted: unencrypted) }
                             ) { emoji in
@@ -63,8 +63,12 @@ struct ChatView: View {
                 ComposerView(
                     text: $viewModel.draft,
                     isEnabled: viewModel.canCompose,
+                    recorder: viewModel.recorder,
                     onAttach: { showsAttachments = true },
-                    onSend: { viewModel.send() })
+                    onSend: { viewModel.send() },
+                    onRecord: { viewModel.startRecording() },
+                    onSendRecording: { viewModel.finishRecording() },
+                    onCancelRecording: { viewModel.cancelRecording() })
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -74,7 +78,7 @@ struct ChatView: View {
             ToolbarItem(placement: .topBarTrailing) { optionsMenu }
         }
         .sheet(isPresented: $showsAttachments) {
-            AttachmentSheet()
+            AttachmentSheet { viewModel.attach($0) }
                 .presentationDetents([.height(240)])
         }
         .task(id: viewModel.visibleLimit) { await viewModel.observe() }
@@ -273,41 +277,5 @@ private struct EncryptionNoticeView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.bar)
-    }
-}
-
-/// Attachment sources. Wiring to the photo library, camera and document picker arrives with file transfer.
-struct AttachmentSheet: View {
-    private struct Source: Identifiable {
-        let id: String
-        let title: LocalizedStringKey
-        let symbol: String
-    }
-
-    private let sources = [
-        Source(id: "photos", title: "Photos", symbol: "photo.on.rectangle"),
-        Source(id: "camera", title: "Camera", symbol: "camera"),
-        Source(id: "files", title: "Files", symbol: "doc"),
-        Source(id: "voice", title: "Voice message", symbol: "mic"),
-    ]
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text("Attach").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
-                ForEach(sources) { source in
-                    VStack(spacing: 6) {
-                        Image(systemName: source.symbol)
-                            .font(.title2)
-                            .frame(width: 56, height: 56)
-                            .background(Color(uiColor: .tertiarySystemFill), in: Circle())
-                        Text(source.title).font(.caption).multilineTextAlignment(.center)
-                    }
-                }
-            }
-            .opacity(0.45)
-            Text("Coming soon").font(.footnote).foregroundStyle(.secondary)
-        }
-        .padding()
     }
 }

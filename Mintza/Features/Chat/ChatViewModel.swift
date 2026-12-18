@@ -19,6 +19,7 @@ final class ChatViewModel {
     /// How many of the newest messages are shown; raised when the user asks for older ones.
     private(set) var visibleLimit = ChatViewModel.pageSize
     var draft = ""
+    let recorder = VoiceRecorder()
 
     @ObservationIgnored private var lastMarkedReadMessageId: Int64?
     @ObservationIgnored private var loadedRows = 0
@@ -102,6 +103,64 @@ final class ChatViewModel {
 
     func disappeared() {
         stopComposing()
+        recorder.cancel()
+    }
+
+    // MARK: Files and voice messages
+
+    func attach(_ choice: AttachmentChoice) {
+        switch choice {
+        case .voice: startRecording()
+        case .library(let item): share { try await $0.libraryItem(item) }
+        case .capture(let capture): share { try await $0.captured(capture) }
+        case .document(let url): share { try await $0.document(at: url) }
+        }
+    }
+
+    /// Prepares the file off the main thread, then queues it for upload and sending.
+    private func share(_ prepare: @escaping (MediaImporter) async throws -> PickedFile) {
+        let files = model.attachments.files
+        let conversation = conversation
+        Task {
+            do {
+                try files.prepare()
+                let file = try await prepare(MediaImporter(files: files))
+                await model.send(file, to: conversation)
+            } catch is CancellationError {
+                return
+            } catch let error as MediaImportError {
+                model.errorMessage = error.message
+            } catch {
+                model.errorMessage = MediaImportError.unreadable.message
+            }
+        }
+    }
+
+    func startRecording() {
+        let files = model.attachments.files
+        recorder.onAutoStop = { [weak self] in self?.finishRecording() }
+        Task {
+            try? files.prepare()
+            switch await recorder.start(files: files) {
+            case .permissionDenied?:
+                model.errorMessage = String(localized: "Microphone access is off. Turn it on for Mintza in Settings.")
+            case .unavailable?:
+                model.errorMessage = String(localized: "The recording couldn't be started.")
+            case nil:
+                break
+            }
+        }
+    }
+
+    func finishRecording() {
+        guard let recording = recorder.finish() else { return }
+        let file = MediaImporter(files: model.attachments.files).voice(named: recording.name, durationMs: recording.durationMs)
+        let conversation = conversation
+        Task { await model.send(file, to: conversation) }
+    }
+
+    func cancelRecording() {
+        recorder.cancel()
     }
 
     // MARK: Typing notifications

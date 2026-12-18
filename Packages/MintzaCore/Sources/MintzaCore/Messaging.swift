@@ -52,6 +52,8 @@ public struct InboundMessage: Sendable, Equatable {
     public var occupantId: String?
     /// XEP-0444 `<reactions/>`: the sender's full set of reactions to one message.
     public var reactions: InboundReactions?
+    /// XEP-0066 `<x xmlns='jabber:x:oob'><url/>`: a file the message shares.
+    public var oobUrl: String?
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
@@ -60,7 +62,7 @@ public struct InboundMessage: Sendable, Equatable {
         markerId: String? = nil, isMarkable: Bool = false, chatState: ChatStateKind? = nil,
         isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false,
         subject: String? = nil, invitation: InboundInvitation? = nil, occupantId: String? = nil,
-        reactions: InboundReactions? = nil
+        reactions: InboundReactions? = nil, oobUrl: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -83,6 +85,7 @@ public struct InboundMessage: Sendable, Equatable {
         self.invitation = invitation
         self.occupantId = occupantId
         self.reactions = reactions
+        self.oobUrl = oobUrl
     }
 }
 
@@ -233,6 +236,7 @@ public struct MessageInterpreter: Sendable {
         let unreadable = message.encryption != nil
         let body = message.body ?? ""
         guard unreadable || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let file = unreadable ? nil : Self.sharedFile(in: message)
 
         let archiveId: String?
         let archiveTimestamp: Date?
@@ -256,13 +260,20 @@ public struct MessageInterpreter: Sendable {
             senderJid: isMine ? me.bareString : from.description,
             senderNick: nick,
             direction: isMine ? .outgoing : .incoming,
-            body: unreadable ? "" : body,
+            body: unreadable ? "" : file?.remainingBody ?? body,
             sentAt: message.delay ?? archiveTimestamp ?? now,
             isEncrypted: unreadable || message.isDecrypted,
             countsAsUnread: !isMine && isNew,
             isMarkable: false,
-            decryptionFailed: unreadable), acknowledgement: nil))
+            decryptionFailed: unreadable,
+            attachments: file.map { [$0.draft] } ?? []), acknowledgement: nil))
         return events
+    }
+
+    /// The file a message shares. The out-of-band URL sits outside the encrypted part of an end-to-end encrypted
+    /// message, so anybody on the way could have put it there: for those only the decrypted text counts.
+    private static func sharedFile(in message: InboundMessage) -> ParsedAttachment? {
+        AttachmentLinks.parse(body: message.body, oobUrl: message.isDecrypted ? nil : message.oobUrl)
     }
 
     /// When the message was written: the time its sender or an archive gave, else now.
@@ -313,6 +324,7 @@ public struct MessageInterpreter: Sendable {
         let hasContent = unreadable || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if hasContent {
             let stanzaId = message.id ?? message.originId ?? UUID().uuidString
+            let file = unreadable ? nil : Self.sharedFile(in: message)
             let archiveId: String?
             let archiveTimestamp: Date?
             let isCatchUp: Bool
@@ -341,13 +353,14 @@ public struct MessageInterpreter: Sendable {
                 serverId: archiveId ?? message.stanzaIds[me.bareString],
                 senderJid: direction == .outgoing ? me.bareString : peer.bareString,
                 direction: direction,
-                body: unreadable ? "" : body,
+                body: unreadable ? "" : file?.remainingBody ?? body,
                 sentAt: message.delay ?? archiveTimestamp ?? now,
                 isEncrypted: unreadable || message.isDecrypted,
                 countsAsUnread: direction == .incoming && isNew,
                 // Nothing was read, so nothing may be reported as read.
                 isMarkable: message.isMarkable && !unreadable,
-                decryptionFailed: unreadable)
+                decryptionFailed: unreadable,
+                attachments: file.map { [$0.draft] } ?? [])
             // Nor is it acknowledged as received: the sender would believe the message got through.
             let ack = unreadable ? nil : acknowledgement(for: message, peer: peer, direction: direction, origin: origin)
             events.append(.message(incoming, acknowledgement: ack))

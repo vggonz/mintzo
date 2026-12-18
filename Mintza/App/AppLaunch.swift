@@ -29,6 +29,7 @@ final class AppLaunch {
     private(set) var signInDetails: String?
 
     @ObservationIgnored private var store: ChatStore?
+    @ObservationIgnored private var attachmentFiles: AttachmentFiles?
     @ObservationIgnored private let grace = BackgroundGrace()
     @ObservationIgnored private let notifications = LocalNotifications()
 
@@ -39,12 +40,12 @@ final class AppLaunch {
         do {
             let store = ChatStore(database: try MintzaDatabase.open(at: try Self.databaseURL()))
             self.store = store
+            attachmentFiles = try Self.openAttachmentFiles()
             let accounts = try await store.accounts()
             suggestedAddress = accounts.first?.jid ?? ""
             for account in accounts {
                 if let password = CredentialVault.password(for: account.jid) {
-                    let session = makeSession(account: account, password: password, store: store)
-                    let model = AppModel(store: store, account: account, session: session, notifications: notifications)
+                    let (session, model) = makeLiveModel(account: account, password: password, store: store)
                     model.start()
                     session.start()
                     phase = .ready(model)
@@ -75,7 +76,7 @@ final class AppLaunch {
         do {
             let isNew = try await store.accounts().allSatisfy { $0.jid != jid.bareString }
             let account = try await store.upsertAccount(jid: jid.bareString)
-            let session = makeSession(account: account, password: password, store: store)
+            let (session, model) = makeLiveModel(account: account, password: password, store: store)
             if let failure = await session.signIn() {
                 signInDetails = session.logText
                 await session.stop()
@@ -83,7 +84,6 @@ final class AppLaunch {
                 return .connection(failure)
             }
 
-            let model = AppModel(store: store, account: account, session: session, notifications: notifications)
             do {
                 try CredentialVault.save(password, for: account.jid)
             } catch {
@@ -152,9 +152,30 @@ final class AppLaunch {
 
     // MARK: Helpers
 
-    private func makeSession(account: Account, password: String, store: ChatStore) -> XMPPAccountSession {
-        XMPPAccountSession(
-            accountId: account.id ?? 0, jid: account.jid, password: password, store: store, appInfo: Self.appInfo)
+    private func makeLiveModel(account: Account, password: String, store: ChatStore) -> (XMPPAccountSession, AppModel) {
+        let files = attachmentFiles ?? AttachmentFiles(directory: Self.attachmentsDirectory)
+        let session = XMPPAccountSession(
+            accountId: account.id ?? 0, jid: account.jid, password: password, store: store, appInfo: Self.appInfo,
+            attachments: files)
+        let coordinator = AttachmentCoordinator(
+            files: files, ownDomain: JID(account.jid)?.domain ?? "",
+            fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) })
+        let model = AppModel(
+            store: store, account: account, session: session, attachments: coordinator, notifications: notifications)
+        return (session, model)
+    }
+
+    private static var attachmentsDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "Mintza/Attachments", directoryHint: .isDirectory)
+    }
+
+    private static func openAttachmentFiles() throws -> AttachmentFiles {
+        try FileManager.default.createDirectory(
+            at: attachmentsDirectory, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        let files = AttachmentFiles(directory: attachmentsDirectory)
+        try files.prepare()
+        return files
     }
 
     private static var appInfo: XMPPAccountSession.AppInfo {

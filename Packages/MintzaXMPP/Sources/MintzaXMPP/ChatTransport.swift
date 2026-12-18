@@ -25,6 +25,8 @@ public struct IncomingNotice: Sendable, Equatable {
     public var isUnreadable: Bool
     /// Who wrote it, for messages in a room.
     public var senderNick: String?
+    /// What the message carries when it is a file; `body` is then only the caption, if any.
+    public var attachmentKind: AttachmentKind?
 }
 
 /// Work for the inbound pipeline. Everything goes through one queue so database writes keep the order of the stream.
@@ -74,6 +76,8 @@ final class ChatTransport {
     @ObservationIgnored private let store: MintzaCore.ChatStore
     @ObservationIgnored private let client: XMPPClient
     @ObservationIgnored private let omemo: OMEMOService?
+    @ObservationIgnored private let transfer: FileTransfer
+    @ObservationIgnored private var uploadAttempts: [String: Int] = [:]
     @ObservationIgnored private let interpreter: MessageInterpreter
     @ObservationIgnored var log: @MainActor (String) -> Void = { _ in }
     @ObservationIgnored private let pipeline: AsyncStream<PipelineItem>.Continuation
@@ -99,11 +103,15 @@ final class ChatTransport {
     @ObservationIgnored private var syncingRooms: Set<String> = []
     @ObservationIgnored private var accountArchiveSource = ""
 
-    init(accountId: Int64, me: MintzaCore.JID, store: MintzaCore.ChatStore, client: XMPPClient, omemo: OMEMOService?) {
+    init(
+        accountId: Int64, me: MintzaCore.JID, store: MintzaCore.ChatStore, client: XMPPClient, omemo: OMEMOService?,
+        transfer: FileTransfer
+    ) {
         self.accountId = accountId
         self.store = store
         self.client = client
         self.omemo = omemo
+        self.transfer = transfer
         self.interpreter = MessageInterpreter(accountId: accountId, me: me)
 
         let (stream, continuation) = AsyncStream<PipelineItem>.makeStream()
@@ -152,6 +160,7 @@ final class ChatTransport {
         tracker.removeAll()
         typingJids = []
         expiryTask?.cancel()
+        transfer.connectionLost()
     }
 
     // MARK: Rooms
@@ -244,7 +253,10 @@ final class ChatTransport {
                 if isNew, origin == .live, incoming.countsAsUnread, isFresh {
                     onIncomingMessage?(IncomingNotice(
                         conversationJid: incoming.conversationJid, body: incoming.body, isUnreadable: incoming.decryptionFailed,
-                        senderNick: incoming.senderNick))
+                        senderNick: incoming.senderNick,
+                        attachmentKind: incoming.attachments.first.map {
+                            AttachmentKind(mimeType: $0.mimeType, fileName: $0.fileName)
+                        }))
                 }
             case .roomSubject(let room, let subject):
                 try await store.setRoomSubject(accountId: accountId, jid: room, subject)
@@ -359,8 +371,9 @@ final class ChatTransport {
                 log("Could not read the outbox: \(error.localizedDescription)")
                 return
             }
-            for item in items {
+            for pending in items {
                 guard isConnected else { return }
+                var item = pending
                 if item.kind == .groupchat {
                     // A message for a room we are not in stays queued; joining the room flushes it.
                     guard joinedRooms.contains(item.conversationJid) else { continue }
@@ -372,6 +385,12 @@ final class ChatTransport {
                     }
                 } else if item.kind != .chat {
                     continue
+                }
+                if let file = item.attachments.first(where: { !$0.isUploaded }) {
+                    // The file goes up first. When that cannot be done now, later messages still go out.
+                    guard let uploaded = await upload(file, for: item) else { continue }
+                    item.attachments = item.attachments.map { $0.id == file.id ? uploaded : $0 }
+                    guard isConnected else { return }
                 }
                 do {
                     try await messageModule.send(item)
@@ -393,7 +412,50 @@ final class ChatTransport {
         }
     }
 
-    /// Encrypted messages depend on the contact's server answering; try again a little later.
+    /// Uploads the file of a queued message and records where it went. Returns the attachment as it is now, or `nil`
+    /// when the file is not up: a permanent failure fails the message, a temporary one leaves it queued for later.
+    private func upload(_ file: Attachment, for item: OutgoingItem) async -> Attachment? {
+        let key = item.message.stanzaId
+        do {
+            let result = try await transfer.upload(file, encrypted: item.message.isEncrypted)
+            try await store.setAttachmentUploaded(id: file.id ?? 0, url: result.url, secret: result.secret)
+            uploadAttempts[key] = nil
+            var uploaded = file
+            uploaded.url = result.url
+            uploaded.encryptionSecret = result.secret
+            return uploaded
+        } catch let failure as UploadFailure {
+            log("A file was not uploaded: \(failure.code)")
+            let attempts = (uploadAttempts[key] ?? 0) + 1
+            if failure.isPermanent || attempts >= Self.maxUploadAttempts {
+                uploadAttempts[key] = nil
+                await failMessage(item, code: failure.code)
+            } else {
+                uploadAttempts[key] = attempts
+                scheduleFlushRetry()
+            }
+        } catch {
+            log("A file was not uploaded: \(error.localizedDescription)")
+            scheduleFlushRetry()
+        }
+        return nil
+    }
+
+    private static let maxUploadAttempts = 4
+
+    private func failMessage(_ item: OutgoingItem, code: String) async {
+        _ = try? await store.updateStatus(
+            conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .failed, error: code)
+    }
+
+    /// Fetches a file somebody shared and keeps it on this device, ready to open.
+    func downloadAttachment(_ attachment: Attachment, maxBytes: Int64) async throws {
+        let localPath = try await transfer.download(attachment, maxBytes: maxBytes)
+        try await store.setAttachmentLocalPath(id: attachment.id ?? 0, localPath: localPath)
+    }
+
+    /// Encrypted messages depend on the contact's server answering, and files on the upload service; try again a
+    /// little later.
     private func scheduleFlushRetry() {
         flushRetryTask?.cancel()
         flushRetryTask = Task { [weak self] in

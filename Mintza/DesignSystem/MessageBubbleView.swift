@@ -5,6 +5,7 @@ import UIKit
 struct MessageBubbleView: View {
     let item: TimelineMessage
     let isGroup: Bool
+    let attachments: AttachmentCoordinator
     var allowsReactions = true
     /// Called for a failed message; the flag asks to send it without encryption.
     var onRetry: ((_ unencrypted: Bool) -> Void)?
@@ -54,7 +55,9 @@ struct MessageBubbleView: View {
     private var bubble: some View {
         VStack(alignment: .trailing, spacing: 4) {
             ForEach(row.attachments) { attachment in
-                AttachmentPreviewView(attachment: attachment)
+                AttachmentPreviewView(
+                    attachment: attachment, coordinator: attachments,
+                    isUploading: isOutgoing && message.status == .pending && !attachment.isUploaded)
             }
             if message.isRetracted {
                 Text("This message was deleted").italic()
@@ -133,6 +136,16 @@ struct MessageBubbleView: View {
             return "Encryption isn't available on this device."
         case SendErrorCode.omemoFailed:
             return "The message couldn't be encrypted."
+        case SendErrorCode.uploadUnavailable:
+            return "This server doesn't offer file sharing."
+        case SendErrorCode.uploadTooLarge:
+            return "The file is larger than the server allows."
+        case SendErrorCode.uploadFileMissing:
+            return "The file is no longer on this device."
+        case SendErrorCode.uploadRejected:
+            return "The server refused the file."
+        case SendErrorCode.uploadFailed:
+            return "The file couldn't be uploaded. Hold to try again."
         default:
             return "Not sent. Hold to try again."
         }

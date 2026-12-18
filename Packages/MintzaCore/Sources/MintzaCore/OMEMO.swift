@@ -6,6 +6,16 @@ public enum SendErrorCode {
     public static let omemoNoKeys = "omemo.noKeys"
     public static let omemoUntrusted = "omemo.untrusted"
     public static let omemoFailed = "omemo.failed"
+    /// The server has no file upload service.
+    public static let uploadUnavailable = "upload.unavailable"
+    /// The file is bigger than the server accepts.
+    public static let uploadTooLarge = "upload.tooLarge"
+    /// The file is no longer on this device.
+    public static let uploadFileMissing = "upload.fileMissing"
+    /// The upload service refused the file.
+    public static let uploadRejected = "upload.rejected"
+    /// The upload kept failing, for example for lack of a connection.
+    public static let uploadFailed = "upload.failed"
 }
 
 /// How much we trust one OMEMO device key. Raw values match MartinOMEMO's `IdentityStatus`
