@@ -270,9 +270,10 @@ final class OMEMOService: @unchecked Sendable {
         guard case .successMessage(let encoded, _) = outcome, Self.addressesAnyDevice(of: encoded, in: usable) else {
             throw OMEMOSendFailure.failed
         }
-        encoded.addChild(Element(
-            name: "encryption", xmlns: Self.encryptionHintNamespace,
-            attributes: ["namespace": OMEMOModule.XMLNS, "name": "OMEMO"]))
+        let hint = Element(name: "encryption", xmlns: Self.encryptionHintNamespace)
+        hint.setAttribute("namespace", value: OMEMOModule.XMLNS)
+        hint.setAttribute("name", value: "OMEMO")
+        encoded.addChild(hint)
         return encoded
     }
 
