@@ -64,7 +64,34 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         guard let forwarded = carbon.findChild(name: "forwarded", xmlns: Self.forwardNamespace),
             let inner = forwarded.findChild(name: "message")
         else { return }
+        if inner.findChild(xmlns: JingleModule.MESSAGE_INITIATION_XMLNS) != nil {
+            forwardCallSignal(Martin.Message(elem: inner), origin: origin, me: me)
+            return
+        }
         deliver(Martin.Message(elem: inner), origin: origin)
+    }
+
+    /// A call proposal (XEP-0353) reaches devices that are not the preferred one for our address only as a carbon, and
+    /// so does the news that another device of ours answered or declined. Martin's Jingle module only looks at
+    /// top-level messages, so the forwarded one is handed to it here.
+    private func forwardCallSignal(_ message: Martin.Message, origin: MessageOrigin, me: BareJID) {
+        guard let context, let jingle = context.moduleOrNil(.jingle) else { return }
+        switch origin {
+        case .carbonReceived:
+            break
+        case .carbonSent:
+            // Only our own devices answer for us; what we sent to others is of no use here.
+            guard message.from?.bareJid == me else { return }
+            switch message.jingleMessageInitiationAction {
+            case .proceed(let id)?: message.jingleMessageInitiationAction = .accept(id: id)
+            case .reject?: break
+            default: return
+            }
+        default:
+            return
+        }
+        try? context.moduleOrNil(CallSignalGate.IDENTIFIER)?.process(stanza: message)
+        try? jingle.process(stanza: message)
     }
 
     private func deliver(_ message: Martin.Message, origin: MessageOrigin) {

@@ -219,6 +219,17 @@ public final class MintzaDatabase: Sendable {
             try db.create(index: "call_log_by_end", on: "call_log", columns: ["accountId", "endedAt"])
         }
 
+        migrator.registerMigration("v8_avatar") { db in
+            try db.create(table: "avatar") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("jid", .text).notNull()
+                t.column("hash", .text).notNull()
+                t.column("updatedAt", .datetime).notNull()
+                t.primaryKey(["accountId", "jid"])
+            }
+            try db.create(index: "avatar_by_hash", on: "avatar", columns: ["hash"])
+        }
+
         return migrator
     }
 }

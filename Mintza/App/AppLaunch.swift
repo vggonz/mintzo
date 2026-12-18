@@ -30,6 +30,7 @@ final class AppLaunch {
 
     @ObservationIgnored private var store: ChatStore?
     @ObservationIgnored private var attachmentFiles: AttachmentFiles?
+    @ObservationIgnored private var avatarFiles: AttachmentFiles?
     @ObservationIgnored private let grace = BackgroundGrace()
     @ObservationIgnored private let notifications = LocalNotifications()
     @ObservationIgnored private var isCallActive = false
@@ -43,6 +44,7 @@ final class AppLaunch {
             let store = ChatStore(database: try MintzaDatabase.open(at: try Self.databaseURL()))
             self.store = store
             attachmentFiles = try Self.openAttachmentFiles()
+            avatarFiles = try Self.openAvatarFiles()
             let accounts = try await store.accounts()
             suggestedAddress = accounts.first?.jid ?? ""
             for account in accounts {
@@ -109,6 +111,8 @@ final class AppLaunch {
         await session.stop()
         CredentialVault.delete(for: model.myJid)
         try? await model.store.removeAccount(id: model.accountId)
+        if let avatarFiles { try? FileManager.default.removeItem(at: avatarFiles.directory) }
+        avatarFiles = try? Self.openAvatarFiles()
         suggestedAddress = model.myJid
         isSigningOut = false
         phase = .needsLogin
@@ -174,19 +178,34 @@ final class AppLaunch {
 
     private func makeLiveModel(account: Account, password: String, store: ChatStore) -> (XMPPAccountSession, AppModel) {
         let files = attachmentFiles ?? AttachmentFiles(directory: Self.attachmentsDirectory)
+        let avatars = avatarFiles ?? AttachmentFiles(directory: Self.avatarsDirectory)
         let session = XMPPAccountSession(
             accountId: account.id ?? 0, jid: account.jid, password: password, store: store, appInfo: Self.appInfo,
-            attachments: files)
+            attachments: files, avatarFiles: avatars)
         let coordinator = AttachmentCoordinator(
             files: files, ownDomain: JID(account.jid)?.domain ?? "",
             fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) })
         let model = AppModel(
-            store: store, account: account, session: session, attachments: coordinator, notifications: notifications)
+            store: store, account: account, session: session, attachments: coordinator,
+            avatars: AvatarStore(files: avatars), notifications: notifications)
         model.calls?.onActivityChange = { [weak self, weak session] active in
             guard let self, let session else { return }
             self.callActivityChanged(active, session: session)
         }
         return (session, model)
+    }
+
+    private static var avatarsDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "Mintza/Avatars", directoryHint: .isDirectory)
+    }
+
+    private static func openAvatarFiles() throws -> AttachmentFiles {
+        try FileManager.default.createDirectory(
+            at: avatarsDirectory, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        let files = AttachmentFiles(directory: avatarsDirectory)
+        try files.prepare()
+        return files
     }
 
     private static var attachmentsDirectory: URL {

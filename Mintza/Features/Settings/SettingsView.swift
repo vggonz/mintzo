@@ -16,18 +16,31 @@ struct SettingsView: View {
         return "\(version) (\(build))"
     }
 
+    private var profileHeader: some View {
+        HStack(spacing: 14) {
+            AvatarView(name: model.account.displayName ?? model.myJid, seed: model.myJid, size: 56)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: model.account.displayName ?? model.myJid).font(.headline)
+                Text(verbatim: model.myJid).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var profileRow: some View {
+        if model.isDemo {
+            profileHeader
+        } else {
+            NavigationLink { ProfileView(model: model) } label: { profileHeader }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 14) {
-                        AvatarView(name: model.account.displayName ?? model.myJid, seed: model.myJid, size: 56)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: model.account.displayName ?? model.myJid).font(.headline)
-                            Text(verbatim: model.myJid).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
+                    profileRow
 
                     if model.isDemo {
                         Button("Sign in with your account") { launch.leaveDemo() }

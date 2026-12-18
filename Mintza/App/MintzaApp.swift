@@ -24,6 +24,7 @@ private struct AppContentView: View {
                 LoginView(launch: launch)
             case .ready(let model):
                 RootView(model: model, launch: launch)
+                    .environment(model.avatars)
             case .failed(let message):
                 ContentUnavailableView(
                     "Couldn't start Mintza", systemImage: "exclamationmark.triangle", description: Text(message))

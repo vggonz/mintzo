@@ -255,7 +255,7 @@ public final class CallManager: NSObject, CXProviderDelegate {
     private func configureAudioSession(video: Bool) {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(
-            .playAndRecord, mode: video ? .videoChat : .voiceChat, options: [.allowBluetooth, .allowBluetoothA2DP])
+            .playAndRecord, mode: video ? .videoChat : .voiceChat, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
     }
 
     // MARK: CXProviderDelegate

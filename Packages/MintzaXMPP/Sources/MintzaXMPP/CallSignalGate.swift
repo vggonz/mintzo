@@ -43,7 +43,7 @@ final class CallSignalGate: XmppModuleBase, XmppModule {
 
     private func readProposal(_ message: Martin.Message) {
         guard case .propose(let sid, _)? = message.jingleMessageInitiationAction,
-              let delay = message.element.findChild(name: "delay", xmlns: "urn:xmpp:delay"),
+              let delay = message.element.firstChild(name: "delay", xmlns: "urn:xmpp:delay"),
               let stamp = Delay(element: delay).stamp else { return }
         lock.lock()
         proposalDates[sid] = stamp
@@ -53,10 +53,10 @@ final class CallSignalGate: XmppModuleBase, XmppModule {
     }
 
     private func readTermination(_ iq: Iq) {
-        guard let jingle = iq.findChild(name: "jingle", xmlns: JingleModule.XMLNS),
+        guard let jingle = iq.firstChild(name: "jingle", xmlns: JingleModule.XMLNS),
               jingle.getAttribute("action") == "session-terminate",
               let sid = jingle.getAttribute("sid"),
-              let reason = jingle.findChild(name: "reason")?.findChild(where: { $0.name != "text" })?.name else { return }
+              let reason = jingle.firstChild(name: "reason")?.firstChild(where: { $0.name != "text" })?.name else { return }
         lock.lock()
         reasons[sid] = reason
         if reasons.count > 64 { reasons.removeAll() }

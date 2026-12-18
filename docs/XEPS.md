@@ -24,9 +24,9 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores | ⬜ (with MUC) |
 | **HTTP Upload** | **0363** + OOB 0066 | Martin (`HttpFileUploadModule`) + `FileTransfer` | 🟨 written; awaiting device test |
 | Encrypted files | `aesgcm://` | Custom (`FileTransfer` + `AESGCM` from `MintzaTLS`) | 🟨 written; awaiting device test |
-| **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin + WebRTC | ⬜ |
-| Call initiation | JMI 0353 | Martin | ⬜ |
-| STUN/TURN | External Service Discovery 0215 | Custom | ⬜ |
+| **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin (signaling) + WebRTC + CallKit | 🟨 compiled; awaiting device test |
+| Call initiation | JMI 0353 | Martin + `CallSignalGate` | 🟨 compiled; awaiting device test |
+| STUN/TURN | External Service Discovery 0215 | Martin (`ExternalServiceDiscoveryModule`) + `IceServerURL` | 🟨 compiled; awaiting device test |
 | Push | 0357 | Martin + fpush (server) | ⬜ (activation blocked: paid account) |
 | Optional | Replies 0461 + 0428, corrections 0308, retraction 0424, OMEMO 2 | — | ⬜ |
 
@@ -43,7 +43,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0084 | User Avatar (vCard4 0292 as fallback) | Martin (`PEPUserAvatarModule`) | 4 | ⬜ |
 | 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
 | 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | ⬜ |
-| 0166 | Jingle | Martin (RTP only) | 9 | ⬜ |
+| 0166 | Jingle | Martin (RTP only) | 9 | 🟨 compiled; awaiting device test |
 | 0184 | Message Delivery Receipts | Martin | 4 | 🟨 awaiting device test |
 | 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | ⬜ |
 | 0198 | Stream Management | Martin | 3 | 🟨 awaiting device test |

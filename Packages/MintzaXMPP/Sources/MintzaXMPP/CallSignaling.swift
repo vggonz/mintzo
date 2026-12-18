@@ -12,6 +12,8 @@ import MintzaCore
 public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
     private let lock = NSLock()
     private var sessions: [String: CallSignalSession] = [:]
+    /// The last few sessions that ended, newest last.
+    private var endedSids: [String] = []
     private weak var client: XMPPClient?
     private var presence: PresenceStore?
     private var capabilities: CapabilitiesCache?
@@ -105,10 +107,7 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
 
     /// STUN and TURN servers of the account's server (XEP-0215); empty if it offers none.
     public func iceServers() async -> [CallIceServer] {
-        lock.lock()
-        let module = client?.modulesManager.moduleOrNil(.externalServiceDiscovery)
-        lock.unlock()
-        guard let module, module.isAvailable else { return [] }
+        guard let module = externalServiceModule(), module.isAvailable else { return [] }
         let services = await Self.discover(with: module)
         return services.compactMap { service in
             guard let url = IceServerURL.make(
@@ -118,16 +117,25 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
         }
     }
 
+    private func externalServiceModule() -> ExternalServiceDiscoveryModule? {
+        lock.lock()
+        defer { lock.unlock() }
+        return client?.modulesManager.moduleOrNil(.externalServiceDiscovery)
+    }
+
     private static func discover(with module: ExternalServiceDiscoveryModule) async -> [ExternalServiceDiscoveryModule.Service] {
-        await withTaskGroup(of: [ExternalServiceDiscoveryModule.Service]?.self) { group in
-            group.addTask { try? await module.discover(from: nil, type: nil) }
-            group.addTask {
+        // The first of the answer and the deadline wins. A task group would wait for Martin's own (longer) timeout.
+        await withCheckedContinuation { continuation in
+            let gate = OnceGate()
+            let deadline = Task {
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
-                return nil
+                if gate.claim() { continuation.resume(returning: []) }
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? []
+            Task {
+                let services = (try? await module.discover(from: nil, type: nil)) ?? []
+                deadline.cancel()
+                if gate.claim() { continuation.resume(returning: services) }
+            }
         }
     }
 
@@ -147,8 +155,19 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
 
     func remove(_ session: CallSignalSession) {
         lock.lock()
-        if sessions[session.sid] === session { sessions[session.sid] = nil }
+        if sessions[session.sid] === session {
+            sessions[session.sid] = nil
+            endedSids.append(session.sid)
+            if endedSids.count > 32 { endedSids.removeFirst() }
+        }
         lock.unlock()
+    }
+
+    /// A call that ended here must not come back to life when a late message for it arrives.
+    private func hasEnded(sid: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return endedSids.contains(sid)
     }
 
     private func session(sid: String, peer: BareJID? = nil) -> CallSignalSession? {
@@ -183,7 +202,7 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
         let fromOwnAccount = jid.bareJid == context.userBareJid
         switch action {
         case .propose(let sid, let descriptions):
-            guard !fromOwnAccount, session(sid: sid) == nil else { return }
+            guard !fromOwnAccount, session(sid: sid) == nil, !hasEnded(sid: sid) else { return }
             let kinds = mediaKinds(descriptions.map(\.media))
             guard !kinds.isEmpty else { return }
             if let sent = gate?.delayedProposalDate(sid: sid), Date().timeIntervalSince(sent) > CallSignalGate.staleAfter {
@@ -221,6 +240,8 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
             return
         }
         guard jid.bareJid != context.userBareJid, session(sid: sid) == nil else { throw XMPPError.conflict() }
+        // The call was already ended or declined here; this is the caller's initiation still on its way.
+        guard !hasEnded(sid: sid) else { throw XMPPError.item_not_found }
         let kinds = mediaKinds(contents.compactMap { ($0.description as? Jingle.RTP.Description)?.media })
         let session = open(context: context, jid: jid, sid: sid, role: .responder, type: .iq, direction: .incoming, media: kinds)
         session.jingle.initiated(contents: contents, bundle: bundle)

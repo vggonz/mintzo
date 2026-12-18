@@ -56,6 +56,8 @@ public final class XMPPAccountSession {
     public let rooms: RoomService
     /// Voice and video call signaling (Jingle).
     public let calls: CallSignaling
+    /// The pictures of contacts (XEP-0084) and ours.
+    let avatars: AvatarService
     /// `nil` only if the Signal library could not be set up; the app then has no end-to-end encryption.
     let omemo: OMEMOService?
     /// Our OMEMO keys are published, so contacts can encrypt to us.
@@ -80,7 +82,7 @@ public final class XMPPAccountSession {
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzaCore.ChatStore, appInfo: AppInfo,
-        attachments: AttachmentFiles, policy: ReconnectPolicy = ReconnectPolicy()
+        attachments: AttachmentFiles, avatarFiles: AttachmentFiles, policy: ReconnectPolicy = ReconnectPolicy()
     ) {
         self.accountId = accountId
         self.jid = jid
@@ -126,6 +128,8 @@ public final class XMPPAccountSession {
         modules.register(MessageArchiveManagementModule())
         // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
         modules.register(PubSubModule())
+        let avatarModule = PEPUserAvatarModule()
+        modules.register(avatarModule)
         modules.register(MintzaMucModule(roomManager: RoomManagerBase(store: MintzaRoomStore())))
         modules.register(MintzaBookmarksModule())
         modules.register(HttpFileUploadModule())
@@ -158,6 +162,8 @@ public final class XMPPAccountSession {
             bookmarks: client.module(MintzaBookmarksModule.IDENTIFIER))
         self.omemo = omemo
         self.calls = calls
+        self.avatars = AvatarService(
+            accountId: accountId, ownJid: jid, store: store, module: avatarModule, files: avatarFiles)
         self.endpoints = selector
         self.presenceStore = presenceStore
         calls.attach(client: client, presence: presenceStore, capabilities: capabilitiesCache, gate: callGate)
@@ -168,6 +174,7 @@ public final class XMPPAccountSession {
         transport.log = { [weak self] text in self?.record(text) }
         rooms.log = { [weak self] text in self?.record(text) }
         calls.log = { [weak self] text in Task { @MainActor [weak self] in self?.record(text) } }
+        avatars.log = { [weak self] text in self?.record(text) }
         observeClient()
     }
 
@@ -208,6 +215,7 @@ public final class XMPPAccountSession {
         resolveSignIn(.other("Cancelled"))
         pathMonitor.cancel()
         rooms.stop()
+        avatars.stop()
         await closeStream()
         transport.stop()
         cancellables.removeAll()
@@ -303,12 +311,14 @@ public final class XMPPAccountSession {
         applyClientState()
         transport.streamStarted(resumed: resumed)
         rooms.streamStarted(resumed: resumed)
+        avatars.streamStarted()
     }
 
     private func didDisconnect(reason: XMPPClient.State.DisconnectionReason) {
         livenessTask?.cancel()
         transport.streamEnded()
         rooms.streamEnded()
+        avatars.streamEnded()
         let failure = Self.failure(from: reason)
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(attemptStarted))
         record("Disconnected: \(Self.describe(reason)) (\(elapsed) s after the attempt started)")

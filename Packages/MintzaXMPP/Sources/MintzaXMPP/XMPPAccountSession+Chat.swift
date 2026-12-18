@@ -115,6 +115,21 @@ extension XMPPAccountSession {
         }
     }
 
+    // MARK: Profile picture
+
+    /// The most a published picture may weigh.
+    public static let maxAvatarBytes = AvatarService.maxPublishedBytes
+
+    /// Publishes a PNG as our picture (XEP-0084); contacts see it as soon as their clients fetch it. Throws `AvatarPublishError`.
+    public func publishAvatar(png: Data, width: Int, height: Int) async throws {
+        try await avatars.publish(png: png, width: width, height: height)
+    }
+
+    /// Takes our picture down. Throws `AvatarPublishError`.
+    public func removeAvatar() async throws {
+        try await avatars.removeOwnPicture()
+    }
+
     private static func address(_ string: String) throws -> Martin.JID {
         guard let jid = MintzaCore.JID(string) else { throw ContactError.invalidAddress }
         return Martin.JID(jid.bareString)

@@ -28,17 +28,20 @@ final class AppModel {
     @ObservationIgnored private let notifications: LocalNotifications?
     /// Files shared in conversations: where they are on this device and the downloads in progress.
     let attachments: AttachmentCoordinator
+    /// The pictures people published for themselves.
+    let avatars: AvatarStore
     /// Voice and video calls; `nil` in demo mode.
     private(set) var calls: CallManager?
 
     init(
         store: ChatStore, account: Account, session: XMPPAccountSession?, attachments: AttachmentCoordinator,
-        notifications: LocalNotifications? = nil
+        avatars: AvatarStore = AvatarStore(files: nil), notifications: LocalNotifications? = nil
     ) {
         self.store = store
         self.account = account
         self.session = session
         self.attachments = attachments
+        self.avatars = avatars
         self.notifications = notifications
         if let session {
             calls = CallManager(
@@ -93,6 +96,7 @@ final class AppModel {
             observe(store.contactsStream(accountId: accountId)) { $0.contacts = $1 },
             observe(store.invitationsStream(accountId: accountId)) { $0.invitations = $1 },
         ]
+        avatars.start(store: store, accountId: accountId)
         guard let session, let notifications else { return }
         session.onIncomingMessage = { [weak self] in self?.handleIncoming($0) }
         calls?.onMissedCall = { [weak self] in self?.notifyMissedCall($0) }
@@ -112,6 +116,7 @@ final class AppModel {
     func stopObserving() {
         observationTasks.forEach { $0.cancel() }
         observationTasks = []
+        avatars.stop()
         session?.onIncomingMessage = nil
         calls?.onMissedCall = nil
         calls?.onFailedCall = nil
