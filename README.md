@@ -15,7 +15,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | UI shell with demo data, es/en localization | Done (installed and checked on a device) |
 | XMPP connection (sign-in, roster, presence, reconnection, TLS 1.3 through OpenSSL) | Done (checked against a real server) |
 | 1:1 chats (history, receipts, read markers, typing, carbons, contacts, local notifications) | In progress (written; awaiting a CI build and a device check) |
-| OMEMO for 1:1 chats (on by default, trust and QR verification) | In progress (written; awaiting a CI build and a device check) |
+| OMEMO for 1:1 chats and groups (on by default, trust and QR verification) | In progress (written; awaiting a CI build and a device check) |
 | Groups, reactions, files, profile pictures | In progress (compiled; awaiting a device check) |
 | Voice and video calls (Jingle + WebRTC + CallKit, call log) | In progress (compiled; awaiting a device check) |
 | Push notifications | Prepared; blocked until a paid developer account |
@@ -28,7 +28,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | Group chats | XEP-0045, 0048/0402, 0249, 0421, 0425 |
 | Profiles and avatars | XEP-0084, 0163, 0292 |
 | Message reactions | XEP-0444 |
-| Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim), on by default in new conversations whenever the contact supports it |
+| Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim), on by default in new conversations whenever the contact supports it; groups are encrypted when they are members-only and non-anonymous |
 | File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats; Jingle File Transfer (XEP-0234/0260/0261) |
 | Voice and video calls | Jingle (XEP-0166/0167/0176/0320) + JMI (0353) + TURN via XEP-0215 |
 | Push notifications | XEP-0357 (architecture ready; enabled once a paid developer account is available) |

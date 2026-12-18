@@ -21,7 +21,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | occupant-id | 0421 | Custom | 🟨 compiled; awaiting device test |
 | **Reactions** | **0444** (+ hints 0334) | **Custom** (`MintzaMessageModule`) | 🟨 written; awaiting device test |
 | **OMEMO** (1:1) | **0384 v0.3 (legacy)** | MartinOMEMO + custom stores | 🟨 written; awaiting device test |
-| OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores | ⬜ (with MUC) |
+| OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores + `RoomDirectory` | 🟨 written; awaiting device test |
 | **HTTP Upload** | **0363** + OOB 0066 | Martin (`HttpFileUploadModule`) + `FileTransfer` | 🟨 written; awaiting device test |
 | Encrypted files | `aesgcm://` | Custom (`FileTransfer` + `AESGCM` from `MintzaTLS`) | 🟨 written; awaiting device test |
 | **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin (signaling) + WebRTC + CallKit | 🟨 compiled; awaiting device test |
@@ -74,5 +74,5 @@ occupant-id (0421) and the optional items in the table above cover the rest of w
 ## Notes
 
 - **Reactions and OMEMO:** with legacy OMEMO the reaction stanza (0444) travels unencrypted (metadata only: emoji + message id).
-- **OMEMO by default:** a new conversation starts with OMEMO on when the contact publishes a legacy device list (`eu.siacs.conversations.axolotl.devicelist`) and our own keys are published. Otherwise the chat is plaintext with a visible notice. Once on, a message is never silently sent in plaintext: if keys are unavailable the send fails with a clear error. Implemented for 1:1 chats (see `docs/ARCHITECTURE.md`); the group-chat part comes with MUC, so the toggle is hidden in group chats for now.
+- **OMEMO by default:** a new conversation starts with OMEMO on when the contact publishes a legacy device list (`eu.siacs.conversations.axolotl.devicelist`) and our own keys are published. Otherwise the chat is plaintext with a visible notice. Once on, a message is never silently sent in plaintext: if keys are unavailable the send fails with a clear error. In group chats the same rule applies, but a group is encryptable only when it is members-only and non-anonymous (see `docs/ARCHITECTURE.md`, "OMEMO in groups").
 - **Interoperability targets:** Conversations, Monal, Dino, Gajim; test server: Snikket (Prosody + coturn).

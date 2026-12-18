@@ -160,7 +160,7 @@ final class OMEMOService: @unchecked Sendable {
         } else {
             serverId = unreadable.stanzaIds[roomJid] ?? unreadable.stanzaIds[room]
         }
-        let ownDevice = UInt32(bitPattern: keys.registrationId())
+        let ownDevice = keys.registrationId()
 
         decryptLock.lock()
         defer { decryptLock.unlock() }
@@ -193,6 +193,15 @@ final class OMEMOService: @unchecked Sendable {
     /// starts one could otherwise be passed off as coming from any member.
     private func senderAddress(of nickname: String, in room: String, device sid: UInt32, key: Element?) -> String? {
         if let known = directory.realJid(room: room, nickname: nickname) { return known }
+        // The directory is fed from a Martin queue, so a message can overtake the presence of a person who has just
+        // arrived (whose first message carries a pre-key); the room itself answers synchronously.
+        if let context = module.context,
+            let occupant = context.module(.muc).roomManager.room(for: context, with: BareJID(room))?.occupant(nickname: nickname),
+            let address = occupant.jid?.bareJid.description
+        {
+            directory.record(room: room, occupants: [nickname: address])
+            return RoomDirectory.normalized(address)
+        }
         guard let key, key.getAttribute("prekey") != "true", key.getAttribute("prekey") != "1" else { return nil }
         let owners = directory.knownMembers(of: room).filter {
             keys.containsSession(name: $0, deviceId: Int32(bitPattern: sid))

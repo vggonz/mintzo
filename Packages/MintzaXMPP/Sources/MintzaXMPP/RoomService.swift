@@ -383,7 +383,8 @@ public final class RoomService {
             .sink { [weak self] list in
                 onMain { self?.update(room) { $0.occupants = list } }
             }
-        // Not moved to the main queue: the address behind a nickname must be known before the next message from it.
+        // Not moved to the main queue, so the directory is as current as the room store; OMEMOService asks the room
+        // itself when a message overtakes it.
         let addresses = Self.rememberAddresses(of: martinRoom, in: room, directory: directory)
         observers[room] = [membership, occupants, addresses]
     }
@@ -642,8 +643,7 @@ extension RoomService {
         }.eraseToAnyPublisher()
     }
 
-    /// Keeps the directory of nicknames and addresses in step with the room. Not moved to another queue: the address
-    /// behind a nickname has to be known by the time the next message from it is read.
+    /// Keeps the directory of nicknames and addresses in step with the room, on the room store's own queue.
     fileprivate nonisolated static func rememberAddresses(
         of room: RoomProtocol, in address: String, directory: RoomDirectory
     ) -> AnyCancellable {
