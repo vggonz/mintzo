@@ -12,9 +12,15 @@ the repository or in GitHub; Xcode has Apple create them the first time and reus
 
 ## One-time setup
 
-1. **Enrol** in the Apple Developer Program (individual). It can be done from the *Apple Developer* app on an iPhone
-   (no Mac needed) and Apple may take from a few hours to a couple of days to activate it. Note the **Team ID**
-   (Membership details).
+1. **Enrol** in the Apple Developer Program (individual). In regions where the Apple Developer app supports enrolment, the
+   web page sends you to the app, and everything is done on one iPhone with no Mac: *Apple Developer* app → **Account**
+   tab → sign in → accept the agreement → **Enroll Now** → legal name and phone → photo of a government ID → Individual →
+   subscribe (annual, auto-renewing). Other parts of the app ask for a developer account until you have one, which is
+   expected. Requirements: the latest app version, a passcode or Face ID, iCloud signed in on the device, and an Apple
+   Account with two-factor authentication whose legal name, address, phone, trusted phone and trusted devices are valid.
+   Use the same device from start to finish. If *Enroll Now* is greyed out, contact Apple Developer Support
+   (developer.apple.com/contact). Apple may take from a few hours to a couple of days to activate the membership. Note
+   the **Team ID** (Membership details).
 2. **Register the bundle ID** `com.denibol.mintzo` under Certificates, Identifiers & Profiles → Identifiers. Enable
    *Push Notifications* now if you want it later (Xcode can also enable it from the entitlement).
 3. **Register your iPhone** under Devices. Xcode creates a development profile for the archive and refuses to do so on a
