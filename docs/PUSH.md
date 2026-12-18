@@ -424,8 +424,8 @@ Prosody serving it for the component's name.
 - Create the App IDs again under the paid team (the bundle ID may stay the same if it is free in that team).
 - Add the entitlements above (push, App Group, Keychain access group) and regenerate the project with XcodeGen.
 - Move the database to the App Group container on first launch (copy, verify, delete the old file).
-- Replace the unsigned-IPA + SideStore flow with signed archives: App Store Connect API key in GitHub secrets, `xcodebuild
-  archive` + `-exportArchive`, upload to TestFlight.
-- Revisit the licence: Martin is AGPL-3.0 and its OMEMO and Signal libraries GPL-3.0. A private build for yourself has
-  no obligation; distributing the app through TestFlight or the App Store requires publishing the source under a
-  compatible licence.
+- Replace the unsigned-IPA + SideStore flow with signed archives uploaded to TestFlight: the
+  `release-testflight.yml` workflow and its one-time setup are described in [`RELEASING.md`](RELEASING.md).
+- Revisit the licence: see "Licence and publishing" in [`RELEASING.md`](RELEASING.md). Martin is AGPL-3.0 and its OMEMO
+  and Signal libraries GPL-3.0. A private build for yourself has no obligation; distributing the app through TestFlight
+  or the App Store requires publishing the source under a compatible licence.

@@ -50,8 +50,9 @@ Packages/
   MintzoTLS/           # OpenSSL TLS 1.2/1.3 client engine. Tested on Linux
   MintzoXMPP/          # Martin + MartinOMEMO + custom modules
   MintzoCalls/         # Jingle ↔ WebRTC, CallKit
-.github/workflows/     # On-demand CI (workflow_dispatch)
-docs/                  # Architecture, XEPs, push plan, sideloading, CI budget
+.github/workflows/     # On-demand CI (workflow_dispatch); release-testflight.yml needs a paid account
+docs/                  # Architecture, XEPs, push plan, sideloading, releasing and licensing, CI budget
+release/               # Export options and entitlements for the TestFlight workflow
 scripts/               # Local utilities
 ```
 

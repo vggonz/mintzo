@@ -5,6 +5,7 @@ On private repositories macOS minutes count ~10× compared to Linux (≈$0.062/m
 ## Rules
 
 - Every workflow is `workflow_dispatch` (never on push/PR), with one exception: **Compile check**, which runs only for pushes to `check/**` branches (never main, tags or PRs). It builds the app for the device SDK without packaging an IPA (~2 billed macOS minutes, ≈$0.12) and force-pushes `summary.txt` (errors and warnings) plus the gzipped `xcodebuild.log.gz` to the orphan `ci-results` branch, so compile errors can be read with `git fetch origin ci-results` without opening the Actions UI. Use it sparingly, once per batch of compile-blind changes.
+- **Release to TestFlight** (`release-testflight.yml`, see [`RELEASING.md`](RELEASING.md)) is manual and only usable with a paid Apple account. Archive + export + upload should cost roughly twice a Build IPA run (not measured yet).
 - `concurrency` with cancellation and `timeout-minutes` on every job.
 - Cache SwiftPM/DerivedData (caching does not consume minutes).
 - Artifacts with `retention-days: 3`.

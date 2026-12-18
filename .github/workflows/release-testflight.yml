@@ -1,0 +1,179 @@
+name: Release to TestFlight
+
+# Manual only. Needs a paid Apple Developer account and four repository secrets (docs/RELEASING.md).
+# Signing is cloud-managed through an App Store Connect API key, so no certificate or profile is stored here.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (xcode-27 = Xcode 27 GA, macos-26 = Xcode 26.x)
+        type: choice
+        options: [xcode-27, macos-26]
+        default: xcode-27
+      marketing_version:
+        description: Version shown to users, e.g. 0.2.0 (empty = MARKETING_VERSION from project.yml)
+        type: string
+        default: ""
+      build_number:
+        description: Build number (empty = this run's number; it must grow with every upload)
+        type: string
+        default: ""
+      push:
+        description: Add the aps-environment entitlement (enable once the app registers for push)
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  XCODEGEN_VERSION: "2.49.1"
+
+jobs:
+  release:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check secrets and inputs
+        env:
+          ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.APPSTORE_API_KEY }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          INPUT_VERSION: ${{ inputs.marketing_version }}
+          INPUT_BUILD: ${{ inputs.build_number }}
+        run: |
+          missing=""
+          [ -n "$ASC_KEY_ID" ] || missing="$missing APPSTORE_KEY_ID"
+          [ -n "$ASC_ISSUER_ID" ] || missing="$missing APPSTORE_ISSUER_ID"
+          [ -n "$ASC_KEY" ] || missing="$missing APPSTORE_API_KEY"
+          [ -n "$TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see docs/RELEASING.md)"
+            exit 1
+          fi
+          if [ -n "$INPUT_VERSION" ] && ! echo "$INPUT_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
+            echo "::error::marketing_version must look like 1, 1.2 or 1.2.3"
+            exit 1
+          fi
+          if [ -n "$INPUT_BUILD" ] && ! echo "$INPUT_BUILD" | grep -Eq '^[0-9]+$'; then
+            echo "::error::build_number must be a whole number"
+            exit 1
+          fi
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Cache Swift packages
+        uses: actions/cache@v5
+        with:
+          path: .build/SourcePackages
+          # Same key scheme as Build IPA, so both workflows share the cache.
+          key: spm-mintzo-${{ runner.os }}-${{ inputs.runner }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
+          restore-keys: spm-mintzo-${{ runner.os }}-${{ inputs.runner }}-
+
+      - name: Resolve packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Mintzo.xcodeproj -scheme Mintzo \
+            -clonedSourcePackagesDirPath .build/SourcePackages
+
+      - name: Write App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ASC_KEY: ${{ secrets.APPSTORE_API_KEY }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+
+      - name: Archive (signed)
+        env:
+          ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          INPUT_VERSION: ${{ inputs.marketing_version }}
+          INPUT_BUILD: ${{ inputs.build_number }}
+          INPUT_PUSH: ${{ inputs.push }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          mkdir -p build
+          settings=(
+            DEVELOPMENT_TEAM="$TEAM_ID"
+            CODE_SIGN_STYLE=Automatic
+            CURRENT_PROJECT_VERSION="${INPUT_BUILD:-$RUN_NUMBER}"
+          )
+          [ -z "$INPUT_VERSION" ] || settings+=(MARKETING_VERSION="$INPUT_VERSION")
+          [ "$INPUT_PUSH" != "true" ] || settings+=(CODE_SIGN_ENTITLEMENTS=release/Mintzo.entitlements)
+          xcodebuild archive \
+            -project Mintzo.xcodeproj -scheme Mintzo \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Mintzo.xcarchive \
+            -clonedSourcePackagesDirPath .build/SourcePackages \
+            -skipPackagePluginValidation -skipMacroValidation \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            "${settings[@]}" \
+            2>&1 | tee build/xcodebuild-archive.log
+
+      - name: Export and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild -exportArchive \
+            -archivePath build/Mintzo.xcarchive \
+            -exportOptionsPlist release/ExportOptions.plist \
+            -exportPath build/export \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee build/xcodebuild-export.log
+          {
+            echo "### Uploaded to App Store Connect"
+            echo "Version $(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' build/Mintzo.xcarchive/Info.plist)" \
+              "(build $(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' build/Mintzo.xcarchive/Info.plist))"
+            echo "The build shows up in TestFlight after Apple finishes processing it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show errors
+        if: failure()
+        run: |
+          grep -h -E "error:|warning: unable to|Communication with Apple failed|No profiles|no devices" build/*.log | sort -u | head -60 || true
+
+      - name: Remove API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-logs
+          path: build/*.log
+          retention-days: 3
+          if-no-files-found: ignore
