@@ -35,7 +35,7 @@ final class AppModel {
 
     init(
         store: ChatStore, account: Account, session: XMPPAccountSession?, attachments: AttachmentCoordinator,
-        avatars: AvatarStore = AvatarStore(files: nil), notifications: LocalNotifications? = nil
+        avatars: AvatarStore, notifications: LocalNotifications? = nil
     ) {
         self.store = store
         self.account = account
@@ -82,7 +82,7 @@ final class AppModel {
         let files = AttachmentFiles(directory: FileManager.default.temporaryDirectory.appending(path: "MintzaDemo"))
         return AppModel(
             store: store, account: account, session: nil,
-            attachments: AttachmentCoordinator(files: files, ownDomain: "", fetch: nil))
+            attachments: AttachmentCoordinator(files: files, ownDomain: "", fetch: nil), avatars: AvatarStore(files: nil))
     }
 
     /// Starts the long-lived observation of the conversation list and the roster.
