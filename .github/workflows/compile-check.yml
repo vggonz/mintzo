@@ -38,8 +38,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .build/SourcePackages
-          key: spm-${{ runner.os }}-xcode-27-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
-          restore-keys: spm-${{ runner.os }}-xcode-27-
+          # The cache stores absolute checkout paths, so the key is versioned per project name.
+          key: spm-mintzo-${{ runner.os }}-xcode-27-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
+          restore-keys: spm-mintzo-${{ runner.os }}-xcode-27-
 
       - name: Build (unsigned, device SDK)
         id: build

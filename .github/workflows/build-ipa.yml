@@ -51,8 +51,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .build/SourcePackages
-          key: spm-${{ runner.os }}-${{ inputs.runner }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
-          restore-keys: spm-${{ runner.os }}-${{ inputs.runner }}-
+          # The cache stores absolute checkout paths, so the key is versioned per project name.
+          key: spm-mintzo-${{ runner.os }}-${{ inputs.runner }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
+          restore-keys: spm-mintzo-${{ runner.os }}-${{ inputs.runner }}-
 
       - name: Resolve packages
         run: |
