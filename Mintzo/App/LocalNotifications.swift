@@ -1,7 +1,6 @@
 import UserNotifications
 
-/// Local notifications for messages that arrive while the app is running.
-/// Background delivery needs push, which needs a paid Apple developer account.
+/// Notifications for messages: local ones while the app is running, and the alerts the push server sends otherwise.
 @MainActor
 final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
     var onOpenChat: (@MainActor (String) -> Void)?
@@ -32,6 +31,16 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Removes the generic alerts the push server sent while the app was closed.
+    func clearRemote() {
+        Task {
+            let ids = await center.deliveredNotifications()
+                .filter { $0.request.trigger is UNPushNotificationTrigger }
+                .map(\.request.identifier)
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
+    }
+
     func setBadge(_ count: Int) {
         Task { try? await center.setBadgeCount(count) }
     }
@@ -41,12 +50,14 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        // A push that reaches an open app (the server counted us as away for a moment) says nothing the chat doesn't.
+        notification.request.trigger is UNPushNotificationTrigger ? [] : [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
+        // Push alerts carry no conversation: opening one just opens the app, which then catches up.
         guard let jid = response.notification.request.content.userInfo["jid"] as? String else { return }
         await MainActor.run { onOpenChat?(jid) }
     }

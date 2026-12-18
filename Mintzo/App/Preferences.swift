@@ -8,6 +8,7 @@ enum Preferences {
     static let omemoByDefaultKey = "omemoByDefault"
     static let notificationPreviewsKey = "notificationPreviews"
     static let sharesLocalTimeKey = "shareLocalTime"
+    static let pushNotificationsKey = "pushNotifications"
     /// The reaction palette as saved by `ReactionPalette.encoded` (read with `ReactionPalette(encoded:)`).
     static let reactionPaletteKey = "reactionPalette"
     private static let ownStatusKey = "ownStatus"
@@ -16,6 +17,8 @@ enum Preferences {
     static var sendsTypingState: Bool { bool(typingStateKey) }
     static var usesOMEMOByDefault: Bool { bool(omemoByDefaultKey) }
     static var showsNotificationPreviews: Bool { bool(notificationPreviewsKey) }
+    /// Whether the server may wake this device for new messages while the app is closed.
+    static var usesPush: Bool { bool(pushNotificationsKey) }
     /// Off until the user allows it: a contact learns the time zone we are in.
     static var sharesLocalTime: Bool { UserDefaults.standard.bool(forKey: sharesLocalTimeKey) }
 

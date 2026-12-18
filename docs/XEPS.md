@@ -27,7 +27,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin (signaling) + WebRTC + CallKit | 🟨 compiled; awaiting device test |
 | Call initiation | JMI 0353 | Martin + `CallSignalGate` | 🟨 compiled; awaiting device test |
 | STUN/TURN | External Service Discovery 0215 | Martin (`ExternalServiceDiscoveryModule`) + `IceServerURL` | 🟨 compiled; awaiting device test |
-| Push | 0357 | Martin + fpush (server) | ⬜ (activation blocked: paid account; see `docs/PUSH.md`) |
+| Push | 0357 | Martin + fpush (server) | 🟨 written; needs a signed build with the push entitlement to check on a device (`docs/PUSH.md`) |
 | Message actions | Corrections 0308, retraction 0424 (v1) + fallback 0428, moderation 0425 | Custom (`MintzoMessageModule`, `RoomService.moderate`) | 🟨 written; awaiting device test |
 | Replies | 0461 + fallback 0428 | Custom (`MintzoMessageModule`, `Replies.swift`) | 🟨 written; awaiting device test |
 | Search and links | Local FTS5 index; no XEP | `ChatStore.search`, `MessageText.links` | 🟨 written; awaiting device test |

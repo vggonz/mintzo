@@ -19,7 +19,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | Groups, reactions, files, profile pictures | In progress (compiled; awaiting a device check) |
 | Status, vCard profile, account management, group administration, mute durations | In progress (written; awaiting a CI build and a device check) |
 | Voice and video calls (Jingle + WebRTC + CallKit, call log) | In progress (compiled; awaiting a device check) |
-| Push notifications | Prepared; blocked until a paid developer account |
+| Push notifications | Written (XEP-0357 registration, Settings switch); needs a TestFlight build with the push entitlement to be checked on a device |
 
 ## Planned features
 
@@ -35,7 +35,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim), on by default in new conversations whenever the contact supports it; groups are encrypted when they are members-only and non-anonymous |
 | File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats; Jingle File Transfer (XEP-0234/0260/0261) |
 | Voice and video calls | Jingle (XEP-0166/0167/0176/0320) + JMI (0353) + TURN via XEP-0215 |
-| Push notifications | XEP-0357 (architecture ready; enabled once a paid developer account is available) |
+| Push notifications | XEP-0357 with an app server ([fpush](https://github.com/monal-im/fpush)) and APNs; needs a build signed with a paid developer account, see [`docs/PUSH.md`](docs/PUSH.md) |
 
 The goal is feature parity with [Conversations](https://conversations.im/); see the parity table in
 [`docs/XEPS.md`](docs/XEPS.md).
@@ -70,4 +70,4 @@ There is no local Xcode. The workflow is:
 
 ## Limitations of a free Apple account
 
-No Push Notifications (APNs), App Groups, notification extensions or PushKit: incoming notifications and calls only work while the app is active or just moved to the background. The architecture is prepared to enable them once a paid developer account is available.
+Push notifications (APNs), App Groups, notification extensions and PushKit need a paid Apple developer account. A build signed with a free Apple ID (the SideStore flow) therefore gets incoming notifications and calls only while the app is active or just moved to the background; the app detects this and says so in Settings → Notifications. Builds signed with a paid account (TestFlight, [`docs/RELEASING.md`](docs/RELEASING.md)) register for push; see [`docs/PUSH.md`](docs/PUSH.md).

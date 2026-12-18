@@ -19,9 +19,9 @@ on:
         type: string
         default: ""
       push:
-        description: Add the aps-environment entitlement (enable once the app registers for push)
+        description: Add the aps-environment entitlement so the app can register for push (needed for background notifications)
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: release-testflight

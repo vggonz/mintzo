@@ -1,9 +1,14 @@
-# Push notifications (prepared, not active)
+# Push notifications
 
-Mintzo has no push yet. A free Apple ID cannot use the *Push Notifications* capability, so there is no APNs token to
-register, and the app is suspended in the background: messages arrive when the app is opened (the connection resumes
-through Stream Management and the archive fills the gaps through MAM), and local notifications appear only while the
-app runs. This document lists what changes the day a paid developer account is available.
+Mintzo registers for push notifications (XEP-0357) when it is built with the `aps-environment` entitlement, that is,
+when it is signed with a paid Apple Developer account (the `push` input of the TestFlight workflow). A build signed
+with a free Apple ID (the SideStore flow) cannot use the *Push Notifications* capability: iOS refuses to issue a token,
+Settings → Notifications says push is unavailable, and the app behaves as before: it is suspended in the background,
+messages arrive when it is opened (the connection resumes through Stream Management and the archive fills the gaps
+through MAM), and local notifications appear only while the app runs.
+
+The alert a push produces is generic ("New Message"): fpush sends no sender or text, and showing them would need a
+notification service extension (see "What is still open").
 
 ## How push works for XMPP (XEP-0357)
 
@@ -13,11 +18,11 @@ app runs. This document lists what changes the day a paid developer account is a
 
 1. The app asks iOS for a device token (`UIApplication.registerForRemoteNotifications`).
 2. It sends the XMPP server an `<enable xmlns='urn:xmpp:push:0' jid='APP-SERVER-JID' node='…'>` request naming the push
-   app server and carrying the token (and a shared secret) in the node and publish options.
+   app server and carrying the token as the node. No publish options are sent: fpush rejects any field other than
+   `pushModule`, and with none it uses its default module.
 3. When a message arrives for an offline or inactive client, the server publishes a notification to that app server.
-4. The app server forwards a **silent** push (`content-available`) or a visible one to APNs.
-5. iOS wakes the app (or its notification service extension), which reconnects, fetches what is new and shows a
-   notification.
+4. The app server forwards it to APNs. fpush sends a **visible** alert with a generic text (no sender, no message).
+5. iOS shows the alert. Opening the app reconnects it, and the archive (MAM) fills in what arrived meanwhile.
 
 The server being used (a Snikket, that is Prosody) advertises `urn:xmpp:push:0` plus the `tigase:push:*` features (encrypted
 and filtered pushes, originally defined by Tigase and implemented by Prosody's `mod_cloud_notify_extensions`, which
@@ -31,8 +36,8 @@ Snikket enables together with `mod_push2`), so the server side of step 3 exists.
 | Paid Apple Developer Program account | Apple | Needed for APNs and for the capabilities below |
 | APNs credential | Apple → app server | Tied to the team and the bundle ID, so only the app's publisher can push to it. fpush's README configures a `.p12` certificate plus the bundle ID as topic (Apple's `.p8` key is the alternative; check which one the fpush version in use accepts) |
 | App server | One per app, run by its publisher | [fpush](https://github.com/monal-im/fpush) (monal-im): XEP-0114 component, APNs and FCM modules. See "Who runs the app server" below |
-| `aps-environment` entitlement | `project.yml` | `development` for sideloaded builds, `production` for TestFlight/App Store |
-| Enable/disable IQs | `MintzoXMPP` | Martin has a XEP-0357 module (`PushNotificationsModule`); wire it to the token callbacks and send `<disable/>` on sign-out |
+| `aps-environment` entitlement | `release/Mintzo.entitlements` | Added by the TestFlight workflow when `push` is on; `development` there becomes `production` on export. `project.yml` has no entitlements, so sideloaded builds stay installable with a free account |
+| Enable/disable IQs | `MintzoXMPP` (`XMPPAccountSession+Push.swift`) | Martin's `PushNotificationsModule`; the decisions live in `MintzoCore` (`PushSync`), tested on Linux |
 | Server-side XMPP configuration | Server | Prosody (Snikket): `mod_cloud_notify` and `mod_cloud_notify_extensions` are already enabled; the app server is added as a component (see below) |
 
 ## Who runs the app server
@@ -403,39 +408,59 @@ Prosody serving it for the component's name.
 - **Who gets push.** Only accounts on servers that advertise `urn:xmpp:push:0` and can reach the push domain over s2s
   (with a valid certificate in layout A): servers without push support are out, and so are Snikket *Limited* accounts
   unless their operator allows the domain.
-- **Self-hosting.** The push domain should be one build-time constant in the app (a single place, overridable) so a
-  fork can point to its own service.
+- **Self-hosting.** The push domain is one value, `MintzoPushServiceJID` in the Info.plist section of `project.yml`, so
+  a fork can point to its own service (empty or missing turns push off).
 
-## What changes in the app
+## How the app behaves
 
-1. **Entitlements and capability:** add `aps-environment`; the bundle ID `com.denibol.mintzo` must be registered with the
-   Push Notifications capability.
-2. **Token and enable:** `AppDelegate` callbacks for the token; the session sends `<enable/>` on **every** connection once
-   authenticated, when the server advertises `urn:xmpp:push:0` (push JID = the public push domain, a single constant;
-   `node` = the 64-hex APNs token, because fpush ignores shorter ones; `pushModule` = the fpush module name), and
-   `<disable/>` on sign-out. Sending it every time also covers servers that forget registrations (Snikket only restores
-   them by SASL2 `client_id`, which Mintzo's SASL1 login does not provide). Keep the feature behind a switch in Settings.
-3. **Silent push handling:** `application(_:didReceiveRemoteNotification:fetchCompletionHandler:)` reconnects, catches up
-   through MAM and calls the handler within the time iOS allows (about 30 s). `BackgroundGrace` already provides the
-   "stay connected briefly" part.
-4. **Encrypted messages in the notification:** a notification service extension cannot read OMEMO without the same
-   database and keys as the app, so it needs an **App Group** (the database path is built in one place,
-   `AppLaunch.databaseURL()`, and the attachments directory next to it; moving both to the group container is a path
-   change plus a one-time copy) and a **Keychain access group** for the account password. Until then the push can only
-   say "new message" and the app decrypts when it opens.
-5. **Calls:** incoming calls need **PushKit (VoIP) pushes** to ring with the app closed. fpush does not send VoIP pushes,
-   so this needs its own path (a JMI `<propose/>` reaching the server must trigger a VoIP push). Until then calls ring
-   only while the app runs.
-6. **Privacy:** prefer pushes without message content (`tigase:push:filter:*` and the encrypted variants help); the app
-   server sees who is being notified and when.
+- **Token.** `AppDelegate` asks iOS for a token at launch, when the Settings switch is turned on, and whenever the app
+  becomes active while it has none. The token is not stored; `RemotePush` keeps the current one in memory. Registration
+  fails without the entitlement, and Settings says so.
+- **Enable.** The session sends `<enable/>` on **every** new stream (not on a resumed one) once the server's features
+  have arrived and include `urn:xmpp:push:0`: push JID = `MintzoPushServiceJID`, `node` = the 64-hex APNs token (fpush
+  ignores shorter ones), no publish options. Sending it every time also covers servers that forget registrations
+  (Snikket only restores them by SASL2 `client_id`, which Mintzo's SASL1 login does not provide). When the token
+  changes, the old registration is removed first. A refusal is shown in Settings and retried on the next connection.
+  A request that gets no answer (the stream dropped, or the server stayed silent) is not read as a refusal; it is
+  retried with the next stream.
+- **What the server holds.** The server keeps a registration until it is told otherwise, so the app remembers the one
+  it last confirmed per account (`UserDefaults`, key `mintzo.push.<account>`: service and token, no secret). It is
+  removed when the switch goes off or the token changes, even if that happens while offline and only gets done
+  at the next connection.
+- **Disable.** Turning the switch off, or signing out while connected, sends `<disable/>`. If the app is offline when
+  the user signs out, the server keeps the registration and keeps sending generic alerts for an account the app no
+  longer has; signing in again and signing out while online clears it. Deleting the account needs nothing: it takes the
+  registration with it.
+- **Alerts.** While the app is active, alerts that arrive through push are not shown; when the app becomes active,
+  the ones still in the notification center are removed. Within the 20 seconds after leaving the app, the
+  local alert is skipped when push is active, because the server pushes too and one alert is enough.
+- **Mute.** Muting a chat in Mintzo only silences the local alerts: the server cannot tell the app server which
+  conversation a push is about, so a muted chat still produces the generic alert while the app is closed.
+
+## What is still open
+
+1. **Message text in the alert.** A notification service extension could show sender and text, but fpush's payload
+   carries neither, and an extension cannot read OMEMO without the same database and keys as the app. That would need an
+   **App Group** (the database path is built in one place, `AppLaunch.databaseURL()`, and the attachments directory
+   next to it; moving both to the group container is a path change plus a one-time copy) and a **Keychain access
+   group** for the account password, plus a push server that includes the message.
+2. **Calls.** Incoming calls need **PushKit (VoIP) pushes** to ring with the app closed. fpush does not send VoIP
+   pushes, so this needs its own path (a JMI `<propose/>` reaching the server must trigger a VoIP push). Until then
+   calls ring only while the app runs.
+3. **Disabled-notification events.** Martin reports when the server drops a registration
+   (`NotificationsDisabledEvent`); the app does not react to it yet and relies on the next connection's `<enable/>`.
+4. **Privacy.** The app server sees who is being notified and when. Pushes without message content
+   (`tigase:push:filter:*` and the encrypted variants help) are the default here.
 
 ## Moving from a free to a paid account (checklist)
 
 - Create the App IDs again under the paid team (the bundle ID may stay the same if it is free in that team).
-- Add the entitlements above (push, App Group, Keychain access group) and regenerate the project with XcodeGen.
-- Move the database to the App Group container on first launch (copy, verify, delete the old file).
+- Register the Push Notifications capability for the bundle ID and create the APNs certificate for fpush (see above).
 - Replace the unsigned-IPA + SideStore flow with signed archives uploaded to TestFlight: the
   `release-testflight.yml` workflow and its one-time setup are described in [`RELEASING.md`](RELEASING.md).
+  Leave its `push` input on.
 - Revisit the licence: see "Licence and publishing" in [`RELEASING.md`](RELEASING.md). Martin is AGPL-3.0 and its OMEMO
   and Signal libraries GPL-3.0. A private build for yourself has no obligation; distributing the app through TestFlight
   or the App Store requires publishing the source under a compatible licence.
+- If notification service extensions or PushKit are added later, add the App Group and Keychain access group and move
+  the database to the group container on first launch (copy, verify, delete the old file).

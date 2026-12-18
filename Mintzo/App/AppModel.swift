@@ -127,8 +127,10 @@ final class AppModel {
         }
         notifications.onOpenChat = { [weak self] in self?.pendingChatJid = $0 }
         notifications.activate()
+        RemotePush.shared.onChange = { [weak self] in self?.applyPush() }
         applyPrivacy()
         applyProfileSettings()
+        applyPush()
     }
 
     func stopObserving() {
@@ -142,6 +144,7 @@ final class AppModel {
         calls?.hangUp()
         notifications?.onOpenChat = nil
         notifications?.setBadge(0)
+        RemotePush.shared.onChange = nil
     }
 
     // MARK: Preferences and lifecycle
@@ -152,8 +155,24 @@ final class AppModel {
             sendsReadMarkers: Preferences.sendsReadMarkers, sendsTypingState: Preferences.sendsTypingState)
     }
 
+    /// Tells the session whether the server should wake this device for new messages (Settings → Notifications).
+    func applyPush() {
+        session?.configurePush(RemotePush.shared.registration)
+    }
+
+    /// The Settings switch changed: ask iOS for a token if one is needed, and update the registration.
+    func pushSwitchChanged() {
+        RemotePush.shared.registerIfWanted()
+        applyPush()
+    }
+
     func setAppActive(_ active: Bool) {
         isAppActive = active
+        // What arrived while the app was closed shows up in the chats; the generic alerts for it have done their job.
+        if active {
+            notifications?.clearRemote()
+            if RemotePush.shared.token == nil { RemotePush.shared.registerIfWanted() }
+        }
         guard active, let jid = activeChatJid else { return }
         notifications?.clear(jid: jid)
         if let item = conversations.first(where: { $0.conversation.jid == jid }), item.conversation.unreadCount > 0 {
@@ -197,6 +216,8 @@ final class AppModel {
         let item = conversations.first { $0.conversation.jid == notice.conversationJid }
         if item?.conversation.isMuted() == true { return }
         if isAppActive, activeChatJid == notice.conversationJid { return }
+        // The server wakes the phone for this message through push, so a local alert would be a second one.
+        if !isAppActive, session?.pushStatus == .active { return }
         let title = item?.conversation.displayTitle
             ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
             ?? notice.conversationJid

@@ -60,6 +60,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleLocalizations: [en, es]
         ITSAppUsesNonExemptEncryption: false
+        # The push server (XEP-0357 app server) every account registers with; see docs/PUSH.md. Empty or missing turns push off.
+        MintzoPushServiceJID: push.chat.denibol.com
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

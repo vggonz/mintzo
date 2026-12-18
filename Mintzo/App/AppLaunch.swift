@@ -118,15 +118,19 @@ final class AppLaunch {
         } catch {
             return .other(error.localizedDescription)
         }
-        await endSession(of: model, session: session, suggesting: "")
+        await endSession(of: model, session: session, suggesting: "", unregistersPush: false)
         return nil
     }
 
-    private func endSession(of model: AppModel, session: XMPPAccountSession, suggesting address: String) async {
+    private func endSession(
+        of model: AppModel, session: XMPPAccountSession, suggesting address: String, unregistersPush: Bool = true
+    ) async {
         isSigningOut = true
         grace.cancel()
         isCallActive = false
         model.stopObserving()
+        // The server keeps pushing to this phone until told otherwise. A deleted account has nothing left to tell.
+        if unregistersPush { await session.removePushRegistration() }
         await session.stop()
         CredentialVault.delete(for: model.myJid)
         try? await model.store.removeAccount(id: model.accountId)

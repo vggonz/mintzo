@@ -1,21 +1,48 @@
 import MintzoCore
 import SwiftUI
+import UserNotifications
 
 struct SettingsView: View {
     let model: AppModel
     let launch: AppLaunch
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Preferences.omemoByDefaultKey) private var omemoByDefault = true
     @AppStorage(Preferences.readMarkersKey) private var sendsReadMarkers = true
     @AppStorage(Preferences.typingStateKey) private var sendsTypingState = true
     @AppStorage(Preferences.notificationPreviewsKey) private var showsPreviews = true
+    @AppStorage(Preferences.pushNotificationsKey) private var usesPush = true
     @AppStorage(Preferences.sharesLocalTimeKey) private var sharesLocalTime = false
     @State private var confirmsSignOut = false
+    @State private var alertsDenied = false
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(version) (\(build))"
+    }
+
+    /// What push is doing right now; `nil` while it is switched off.
+    private var pushStatusText: String? {
+        guard usesPush else { return nil }
+        let push = RemotePush.shared
+        if RemotePush.serviceJid == nil {
+            return String(localized: "Push notifications aren't available in this build of Mintzo.")
+        }
+        guard push.token != nil else {
+            if let failure = push.failure {
+                return String(localized: "Push notifications aren't available: \(failure)")
+            }
+            return String(localized: "Waiting for Apple to issue a push token…")
+        }
+        switch model.session?.pushStatus ?? .off {
+        case .off: return nil
+        case .waiting: return String(localized: "Waiting for the connection to your server…")
+        case .unsupported: return String(localized: "Your server doesn't offer push notifications.")
+        case .active: return String(localized: "On. You'll be alerted to new messages while Mintzo is closed.")
+        case .failed(let reason): return String(localized: "Your server refused the registration: \(reason)")
+        }
     }
 
     private var profileHeader: some View {
@@ -117,7 +144,20 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Show message previews", isOn: $showsPreviews)
-                    Text("Notifications appear while Mintzo is open. Push notifications in the background need a paid Apple developer account and will be added later.")
+                    if !model.isDemo {
+                        Toggle("Push notifications", isOn: $usesPush)
+                        if let pushLine = pushStatusText {
+                            Text(verbatim: pushLine)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        if usesPush, alertsDenied {
+                            Button("Allow notifications in iOS Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                            }
+                        }
+                    }
+                    Text("Mintzo notifies you of new messages while it is open. With push notifications on, your server also tells Mintzo's push server that a message arrived (never who sent it or what it says), so iOS can alert you while Mintzo is closed. That alert is generic.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } header: {
@@ -136,6 +176,11 @@ struct SettingsView: View {
             .onChange(of: sendsReadMarkers) { model.applyPrivacy() }
             .onChange(of: sendsTypingState) { model.applyPrivacy() }
             .onChange(of: sharesLocalTime) { model.applyTimeSharing() }
+            .onChange(of: usesPush) { model.pushSwitchChanged() }
+            .task(id: scenePhase) {
+                let settings = await UNUserNotificationCenter.current().notificationSettings()
+                alertsDenied = settings.authorizationStatus == .denied
+            }
             .confirmationDialog("Sign out of \(model.myJid)?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await launch.signOut() } }
             } message: {

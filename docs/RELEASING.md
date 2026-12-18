@@ -54,7 +54,7 @@ Actions → *Release to TestFlight* → Run workflow.
 | `runner` | `xcode-27` (default) or `macos-26` |
 | `marketing_version` | Version users see, e.g. `0.2.0`. Empty keeps `MARKETING_VERSION` from `project.yml` |
 | `build_number` | Must grow with every upload. Empty uses the run number of this workflow |
-| `push` | Adds the `aps-environment` entitlement. Leave it off until the app registers for remote notifications |
+| `push` | Adds the `aps-environment` entitlement so the app can register for push. On by default; turn it off only to build without push |
 
 After a successful run the build appears in TestFlight once Apple finishes processing it (usually minutes). Builds
 expire after **90 days**, so upload a new one before that. The signed build is not kept as an artifact (only the logs, for
@@ -69,8 +69,9 @@ be roughly twice that. This is an estimate, not a measurement; record the real f
 
 - **Push.** TestFlight and App Store builds use the **production** APNs environment, so fpush's `environment` must be
   `production` and `topic` the bundle ID (see [`PUSH.md`](PUSH.md)). Builds installed from Xcode or a development
-  profile use sandbox instead. The `push` input only adds the entitlement; registering for remote notifications and
-  sending `<enable/>` is app code that does not exist yet.
+  profile use sandbox instead. The `push` input adds the entitlement; the app then asks iOS for a token and sends
+  `<enable/>` to `MintzoPushServiceJID` (see [`PUSH.md`](PUSH.md)). To check it after installing from TestFlight:
+  Settings → Notifications should say push is on, and the connection log should show the registration.
 - **Export compliance.** `project.yml` sets `ITSAppUsesNonExemptEncryption: false`, which tells Apple the app uses no
   encryption beyond what iOS provides. Mintzo embeds OpenSSL and libsignal (OMEMO), so check that this declaration is
   accurate for your case before the first upload; if it is not, change the key and answer App Store Connect's encryption

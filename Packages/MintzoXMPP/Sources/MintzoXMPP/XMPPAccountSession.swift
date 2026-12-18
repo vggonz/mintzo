@@ -54,6 +54,8 @@ public final class XMPPAccountSession {
     public internal(set) var subscriptionRequests: [String] = []
     /// What the server blocks for us (XEP-0191): addresses, or whole domains. The last list is kept while offline.
     public private(set) var blockedJids: Set<String> = []
+    /// Whether the server will wake this device through the app server when a message arrives (see `configurePush`).
+    public internal(set) var pushStatus: PushStatus = .off
 
     let client: XMPPClient
     let store: MintzoCore.ChatStore
@@ -87,6 +89,13 @@ public final class XMPPAccountSession {
     @ObservationIgnored private var isAppActive = true
     @ObservationIgnored private var attemptStarted = Date()
     @ObservationIgnored private var attemptConnected = false
+    // Push registration state (XMPPAccountSession+Push.swift).
+    @ObservationIgnored var pushWanted: PushRegistration?
+    @ObservationIgnored var pushRegistered: PushRegistration?
+    @ObservationIgnored var pushFailure: String?
+    @ObservationIgnored var pushBusy = false
+    /// Changes whenever a stream begins or ends, so the answer to a request from an earlier stream is ignored.
+    @ObservationIgnored var pushGeneration = 0
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, appInfo: AppInfo,
@@ -125,6 +134,7 @@ public final class XMPPAccountSession {
         modules.register(MessageArchiveManagementModule())
         // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
         modules.register(PubSubModule())
+        modules.register(PushNotificationsModule())
         let avatarModule = PEPUserAvatarModule()
         modules.register(avatarModule)
         modules.register(MintzoMucModule(roomManager: RoomManagerBase(store: MintzoRoomStore())))
@@ -329,10 +339,12 @@ public final class XMPPAccountSession {
         rooms.streamStarted(resumed: resumed)
         avatars.streamStarted()
         peerNames.streamStarted()
+        pushStreamStarted(resumed: resumed)
     }
 
     private func didDisconnect(reason: XMPPClient.State.DisconnectionReason) {
         livenessTask?.cancel()
+        pushStreamEnded()
         transport.streamEnded()
         rooms.streamEnded()
         avatars.streamEnded()
@@ -531,7 +543,10 @@ public final class XMPPAccountSession {
                 var features = server.features + account.features
                 if stream.contains(.sm) { features.append("urn:xmpp:sm:3") }
                 if stream.contains(.csi) { features.append("urn:xmpp:csi:0") }
-                onMain { self?.capabilities = ServerCapabilities(features: features) }
+                onMain {
+                    self?.capabilities = ServerCapabilities(features: features)
+                    self?.syncPush()
+                }
             }
             .store(in: &cancellables)
 
@@ -589,7 +604,7 @@ public final class XMPPAccountSession {
 
     // MARK: Helpers
 
-    private func record(_ text: String) {
+    func record(_ text: String) {
         logger.info("\(text, privacy: .public)")
         log.append(LogEntry(date: Date(), text: text))
         if log.count > 300 { log.removeFirst(log.count - 300) }

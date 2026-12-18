@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct MintzoApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var launch = AppLaunch()
 
     var body: some Scene {
