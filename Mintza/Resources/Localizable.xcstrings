@@ -32,6 +32,8 @@
     "Diagnostics" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Diagnóstico" } } } },
     "edited" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "editado" } } } },
     "Encrypted (OMEMO)" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Cifrado (OMEMO)" } } } },
+    "Encrypted message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje cifrado" } } } },
+    "Encrypted message that couldn't be decrypted" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje cifrado que no se ha podido descifrar" } } } },
     "End-to-end encryption (OMEMO)" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Cifrado de extremo a extremo (OMEMO)" } } } },
     "Enter your password." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Introduce tu contraseña." } } } },
     "Enter your XMPP address." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Introduce tu dirección XMPP." } } } },

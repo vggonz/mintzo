@@ -131,6 +131,12 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v4_decryption_failed") { db in
+            try db.alter(table: "message") { t in
+                t.add(column: "decryptionFailed", .boolean).notNull().defaults(to: false)
+            }
+        }
+
         return migrator
     }
 }

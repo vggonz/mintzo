@@ -43,6 +43,8 @@ public struct IncomingMessage: Sendable, Equatable {
     /// `false` for old MAM history or own messages.
     public var countsAsUnread: Bool
     public var isMarkable: Bool
+    /// Encrypted content that could not be read; `body` must then be empty.
+    public var decryptionFailed: Bool
     public var attachments: [AttachmentDraft]
 
     public init(
@@ -50,7 +52,7 @@ public struct IncomingMessage: Sendable, Equatable {
         serverId: String? = nil, senderJid: String, senderNick: String? = nil,
         direction: MessageDirection, body: String, sentAt: Date, isEncrypted: Bool = false,
         replyToStanzaId: String? = nil, countsAsUnread: Bool = true, isMarkable: Bool = false,
-        attachments: [AttachmentDraft] = []
+        decryptionFailed: Bool = false, attachments: [AttachmentDraft] = []
     ) {
         self.accountId = accountId
         self.conversationJid = conversationJid
@@ -66,6 +68,7 @@ public struct IncomingMessage: Sendable, Equatable {
         self.replyToStanzaId = replyToStanzaId
         self.countsAsUnread = countsAsUnread
         self.isMarkable = isMarkable
+        self.decryptionFailed = decryptionFailed
         self.attachments = attachments
     }
 }
@@ -97,6 +100,7 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
     public var lastBody: String?
     public var lastDirection: MessageDirection?
     public var lastStatus: MessageStatus?
+    public var lastDecryptionFailed: Bool
 
     public var id: Int64 { conversation.id ?? 0 }
 
@@ -105,6 +109,7 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
         lastBody = row["lastBody"]
         lastDirection = row["lastDirection"]
         lastStatus = row["lastStatus"]
+        lastDecryptionFailed = row["lastDecryptionFailed"] ?? false
     }
 }
 
@@ -230,7 +235,8 @@ public struct ChatStore: Sendable {
                 status: incoming.direction == .outgoing ? .sent : .delivered,
                 isEncrypted: incoming.isEncrypted,
                 replyToStanzaId: incoming.replyToStanzaId,
-                isMarkable: incoming.isMarkable
+                isMarkable: incoming.isMarkable,
+                decryptionFailed: incoming.decryptionFailed
             )
             try message.insert(db)
             for draft in incoming.attachments {
@@ -370,7 +376,8 @@ public struct ChatStore: Sendable {
                 SELECT conversation.*,
                        message.body AS lastBody,
                        message.direction AS lastDirection,
-                       message.status AS lastStatus
+                       message.status AS lastStatus,
+                       message.decryptionFailed AS lastDecryptionFailed
                 FROM conversation
                 LEFT JOIN message ON message.id = conversation.lastMessageId
                 WHERE conversation.accountId = ?

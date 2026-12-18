@@ -100,7 +100,26 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             markerId: markerId,
             isMarkable: message.isMarkable,
             chatState: message.chatState.flatMap { ChatStateKind(rawValue: $0.rawValue) },
-            isGroupRelated: isGroupRelated)
+            isGroupRelated: isGroupRelated,
+            encryption: encryptionProtocol(of: message))
+    }
+
+    /// The end-to-end encryption protocol that carries the content of a message, or `nil` for plaintext and for
+    /// key-exchange messages without a payload. Other clients put a fallback text in the body (and an XEP-0380
+    /// hint) for clients that cannot decrypt, which must not be shown as if it were the message.
+    private static func encryptionProtocol(of message: Martin.Message) -> String? {
+        let element = message.element
+        for namespace in ["eu.siacs.conversations.axolotl", "urn:xmpp:omemo:2"] {
+            if let encrypted = element.findChild(name: "encrypted", xmlns: namespace) {
+                return encrypted.findChild(name: "payload") != nil ? namespace : nil
+            }
+        }
+        if element.findChild(name: "openpgp", xmlns: "urn:xmpp:openpgp:0") != nil { return "urn:xmpp:openpgp:0" }
+        if element.findChild(name: "x", xmlns: "jabber:x:encrypted") != nil { return "jabber:x:encrypted" }
+        if let hint = element.findChild(name: "encryption", xmlns: "urn:xmpp:eme:0"), message.body?.isEmpty == false {
+            return hint.getAttribute("namespace") ?? "urn:xmpp:eme:0"
+        }
+        return nil
     }
 
     // MARK: Sending

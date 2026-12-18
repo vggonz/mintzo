@@ -118,7 +118,8 @@ final class AppModel {
         let title = item?.conversation.displayTitle
             ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
             ?? notice.conversationJid
-        notifications?.post(title: title, body: notice.body, jid: notice.conversationJid)
+        let body = notice.isUnreadable ? String(localized: "Encrypted message") : notice.body
+        notifications?.post(title: title, body: body, jid: notice.conversationJid)
     }
 
     private func observe<Value: Sendable>(

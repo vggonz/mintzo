@@ -52,7 +52,10 @@ struct ConversationRow: View {
                     StatusIcon(status: status)
                         .foregroundStyle(status == .displayed ? Color.accentColor : Color.secondary)
                 }
-                if let lastBody = item.lastBody {
+                if item.lastDecryptionFailed {
+                    Text("Encrypted message").italic()
+                        .lineLimit(2)
+                } else if let lastBody = item.lastBody {
                     Text(verbatim: item.lastDirection == .outgoing ? String(localized: "You: \(lastBody)") : lastBody)
                         .lineLimit(2)
                 } else {

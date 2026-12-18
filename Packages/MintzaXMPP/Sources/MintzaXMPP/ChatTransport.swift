@@ -21,6 +21,8 @@ public struct ChatPrivacy: Sendable, Equatable {
 public struct IncomingNotice: Sendable, Equatable {
     public var conversationJid: String
     public var body: String
+    /// Encrypted content that could not be read, so there is no text to show.
+    public var isUnreadable: Bool
 }
 
 /// Work for the inbound pipeline. Everything goes through one queue so database writes keep the order of the stream.
@@ -169,7 +171,8 @@ final class ChatTransport {
                 // Catch-up copies are acknowledged only once, when they are new; live ones always, as the sender may be retrying.
                 if let acknowledgement, isNew || origin == .live { await acknowledge(acknowledgement) }
                 if isNew, origin == .live, incoming.countsAsUnread {
-                    onIncomingMessage?(IncomingNotice(conversationJid: incoming.conversationJid, body: incoming.body))
+                    onIncomingMessage?(IncomingNotice(
+                        conversationJid: incoming.conversationJid, body: incoming.body, isUnreadable: incoming.decryptionFailed))
                 }
             case .delivered(let jid, let id):
                 try await store.applyDeliveryStatus(accountId: accountId, conversationJid: jid, stanzaId: id, status: .delivered)

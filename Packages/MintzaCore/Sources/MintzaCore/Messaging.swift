@@ -39,13 +39,16 @@ public struct InboundMessage: Sendable, Equatable {
     public var chatState: ChatStateKind?
     /// Group chat traffic (invitations, private messages from a room) that is handled with group chats.
     public var isGroupRelated: Bool
+    /// Namespace of the end-to-end encryption protocol that carries the content (for example OMEMO), if any.
+    /// Set only when there is encrypted content to show: key-exchange messages without a payload leave it `nil`.
+    public var encryption: String?
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
         originId: String? = nil, stanzaIds: [String: String] = [:], delay: Date? = nil,
         receiptRequested: Bool = false, receiptReceivedId: String? = nil, marker: ChatMarkerKind? = nil,
         markerId: String? = nil, isMarkable: Bool = false, chatState: ChatStateKind? = nil,
-        isGroupRelated: Bool = false
+        isGroupRelated: Bool = false, encryption: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -62,6 +65,7 @@ public struct InboundMessage: Sendable, Equatable {
         self.isMarkable = isMarkable
         self.chatState = chatState
         self.isGroupRelated = isGroupRelated
+        self.encryption = encryption
     }
 }
 
@@ -157,8 +161,10 @@ public struct MessageInterpreter: Sendable {
         }
 
         let body = message.body ?? ""
-        let hasBody = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasBody {
+        // Encrypted content we cannot read: the body is only the fallback text for clients without support.
+        let unreadable = message.encryption != nil
+        let hasContent = unreadable || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasContent {
             let stanzaId = message.id ?? message.originId ?? UUID().uuidString
             let archiveId: String?
             let archiveTimestamp: Date?
@@ -188,17 +194,22 @@ public struct MessageInterpreter: Sendable {
                 serverId: archiveId ?? message.stanzaIds[me.bareString],
                 senderJid: direction == .outgoing ? me.bareString : peer.bareString,
                 direction: direction,
-                body: body,
+                body: unreadable ? "" : body,
                 sentAt: message.delay ?? archiveTimestamp ?? now,
+                isEncrypted: unreadable,
                 countsAsUnread: direction == .incoming && isNew,
-                isMarkable: message.isMarkable)
-            events.append(.message(incoming, acknowledgement: acknowledgement(for: message, peer: peer, direction: direction, origin: origin)))
+                // Nothing was read, so nothing may be reported as read.
+                isMarkable: message.isMarkable && !unreadable,
+                decryptionFailed: unreadable)
+            // Nor is it acknowledged as received: the sender would believe the message got through.
+            let ack = unreadable ? nil : acknowledgement(for: message, peer: peer, direction: direction, origin: origin)
+            events.append(.message(incoming, acknowledgement: ack))
         }
 
         if direction == .incoming, origin == .live {
             if let state = message.chatState {
                 events.append(.chatState(peer: peer.bareString, state: state))
-            } else if hasBody {
+            } else if hasContent {
                 // A message ends the typing indication of its sender.
                 events.append(.chatState(peer: peer.bareString, state: .active))
             }

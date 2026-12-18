@@ -184,6 +184,43 @@ final class MessageInterpreterTests: XCTestCase {
         XCTAssertNotNil(incomingMessage(interpreter.interpret(message(from: bob, to: me, type: "normal"), origin: .live, now: now)))
         XCTAssertNotNil(incomingMessage(interpreter.interpret(message(from: bob, to: me, type: nil), origin: .live, now: now)))
     }
+
+    func testEncryptedMessageKeepsNoFallbackTextAndIsNotAcknowledged() throws {
+        var stanza = message(from: bob, to: me, body: "I sent you an OMEMO encrypted message but your client doesn't seem to support that.")
+        stanza.encryption = "eu.siacs.conversations.axolotl"
+        stanza.receiptRequested = true
+        stanza.isMarkable = true
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(incoming.body, "")
+        XCTAssertTrue(incoming.decryptionFailed)
+        XCTAssertTrue(incoming.isEncrypted)
+        XCTAssertTrue(incoming.countsAsUnread)
+        XCTAssertFalse(incoming.isMarkable)
+        XCTAssertNil(ack)
+    }
+
+    func testEncryptedMessageWithoutFallbackBodyIsStillShown() throws {
+        var stanza = message(from: bob, to: me, body: nil)
+        stanza.encryption = "eu.siacs.conversations.axolotl"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertTrue(incoming.decryptionFailed)
+    }
+
+    func testEncryptedCopyOfOurOtherDevicesMessageIsOutgoing() throws {
+        var stanza = message(from: me, to: bob, body: "fallback")
+        stanza.encryption = "eu.siacs.conversations.axolotl"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .carbonSent, now: now)))
+        XCTAssertEqual(incoming.direction, .outgoing)
+        XCTAssertEqual(incoming.conversationJid, "bob@example.org")
+        XCTAssertTrue(incoming.decryptionFailed)
+    }
+
+    func testEncryptedMessageEndsTheTypingIndication() {
+        var stanza = message(from: bob, to: me, body: "fallback")
+        stanza.encryption = "eu.siacs.conversations.axolotl"
+        let events = interpreter.interpret(stanza, origin: .live, now: now)
+        XCTAssertTrue(events.contains(.chatState(peer: "bob@example.org", state: .active)))
+    }
 }
 
 final class TypingTrackerTests: XCTestCase {
@@ -300,6 +337,26 @@ final class ChatStoreMessagingTests: XCTestCase {
         XCTAssertNil(marker)
         let items = try await firstValue(store.conversationListStream(accountId: account.id!))
         XCTAssertEqual(items.first?.conversation.unreadCount, 0)
+    }
+
+    func testUnreadableMessageIsStoredWithoutTextAndFlaggedInTheList() async throws {
+        _ = try await store.ingest(IncomingMessage(
+            accountId: account.id!, conversationJid: "bob@example.org", kind: .chat, stanzaId: "enc1",
+            senderJid: "bob@example.org", direction: .incoming, body: "", sentAt: t0, isEncrypted: true,
+            decryptionFailed: true))
+        let items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(items.first?.lastDecryptionFailed, true)
+        XCTAssertEqual(items.first?.lastBody, "")
+        XCTAssertEqual(items.first?.conversation.unreadCount, 1)
+
+        let conversation = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat)
+        let rows = try await store.messageRows(conversationId: conversation.id!, myKey: "me@example.org")
+        XCTAssertEqual(rows.first?.message.decryptionFailed, true)
+        XCTAssertEqual(rows.first?.message.isEncrypted, true)
+
+        _ = try await receive("m2", markable: false, at: 10)
+        let later = try await firstValue(store.conversationListStream(accountId: account.id!))
+        XCTAssertEqual(later.first?.lastDecryptionFailed, false)
     }
 
     func testArchiveAnchorRoundTrip() async throws {

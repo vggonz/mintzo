@@ -56,6 +56,8 @@ struct MessageBubbleView: View {
             }
             if message.isRetracted {
                 Text("This message was deleted").italic()
+            } else if message.decryptionFailed {
+                Text("Encrypted message that couldn't be decrypted").italic()
             } else if !message.body.isEmpty {
                 Text(verbatim: message.body)
                     .multilineTextAlignment(.leading)

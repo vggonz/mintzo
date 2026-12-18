@@ -143,6 +143,9 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
     public var isRetracted: Bool
     /// The sender asked for chat markers (XEP-0333), so a `displayed` marker is welcome.
     public var isMarkable: Bool
+    /// The message was end-to-end encrypted and could not be read, so `body` is empty. The fallback text that
+    /// senders attach for clients without encryption support is deliberately not stored.
+    public var decryptionFailed: Bool
 
     public init(
         id: Int64? = nil,
@@ -159,7 +162,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         replyToStanzaId: String? = nil,
         editedAt: Date? = nil,
         isRetracted: Bool = false,
-        isMarkable: Bool = false
+        isMarkable: Bool = false,
+        decryptionFailed: Bool = false
     ) {
         self.id = id
         self.conversationId = conversationId
@@ -176,6 +180,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         self.editedAt = editedAt
         self.isRetracted = isRetracted
         self.isMarkable = isMarkable
+        self.decryptionFailed = decryptionFailed
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {
