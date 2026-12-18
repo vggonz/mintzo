@@ -3,13 +3,14 @@ import MintzaCore
 import Observation
 import UIKit
 
+/// The largest picture size the UI needs, in pixels.
+private let avatarThumbnailPixels = 384
+
 /// The pictures people published for themselves, ready to draw. Files are decoded once, at a size that is enough for
 /// the largest place an avatar appears, and kept in memory by address.
 @MainActor
 @Observable
 final class AvatarStore {
-    private static let maxPixels = 384
-
     private let files: AttachmentFiles?
     private(set) var images: [String: UIImage] = [:]
     @ObservationIgnored private var loadedHashes: [String: String] = [:]
@@ -76,7 +77,7 @@ final class AvatarStore {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceThumbnailMaxPixelSize: avatarThumbnailPixels,
         ]
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return UIImage(cgImage: cgImage)
