@@ -194,6 +194,7 @@ private struct DeviceRow: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .accessibilityLabel(Text("Trust options"))
             }
             Text(verbatim: OMEMOFingerprint.grouped(identity.fingerprint))
                 .font(.system(.footnote, design: .monospaced))

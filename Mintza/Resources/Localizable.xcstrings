@@ -202,6 +202,7 @@
     "Search contacts" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Buscar contactos" } } } },
     "Show message previews" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar vista previa de los mensajes" } } } },
     "Draft:" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Borrador:" } } } },
+    "Trust options" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Opciones de confianza" } } } },
     "Location" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Ubicación" } } } },
     "📍 Location" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "📍 Ubicación" } } } },
     "Opens in Maps" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Se abre en Mapas" } } } },
