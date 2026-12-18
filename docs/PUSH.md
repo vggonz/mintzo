@@ -27,11 +27,37 @@ filtered pushes), so the server side of step 3 exists. Settings → Server featu
 | Piece | Where | Notes |
 |---|---|---|
 | Paid Apple Developer Program account | Apple | Needed for APNs and for the capabilities below |
-| APNs authentication key (`.p8`) | Apple → server | One key serves every app of the team |
-| App server | Your server | [fpush](https://github.com/monal-im/fpush) (monal-im): XEP-0114 component, APNs and FCM modules. It must be reachable by the XMPP server as a component (same host or a private link: the component link is not encrypted) |
+| APNs credential | Apple → app server | Tied to the team and the bundle ID, so only the app's publisher can push to it. fpush's README configures a `.p12` certificate plus the bundle ID as topic (Apple's `.p8` key is the alternative; check which one the fpush version in use accepts) |
+| App server | One per app, run by its publisher | [fpush](https://github.com/monal-im/fpush) (monal-im): XEP-0114 component, APNs and FCM modules. See "Who runs the app server" below |
 | `aps-environment` entitlement | `project.yml` | `development` for sideloaded builds, `production` for TestFlight/App Store |
 | Enable/disable IQs | `MintzoXMPP` | Martin has a XEP-0357 module (`PushNotificationsModule`); wire it to the token callbacks and send `<disable/>` on sign-out |
 | Server-side XMPP configuration | Server | Tigase: push component and the app server added as a trusted push service; Prosody: `mod_cloud_notify` |
+
+## Who runs the app server
+
+The app server is **per app, not per XMPP server**. The user's own server only publishes to whatever push JID the app
+put in `<enable/>`, over normal server-to-server (s2s) federation, so one app server serves users of any server that
+supports XEP-0357. It cannot be shared between apps, because APNs only delivers to the bundle ID of the credential's
+owner: Mintzo cannot reuse the push service of another client.
+
+Other clients do the same, each with its own service:
+
+- Conversations: its own app server, [p2](https://codeberg.org/iNPUTmice/p2) (FCM), at `p2.siacs.eu`.
+- Snikket: a push service operated by the Snikket developers (`push-ios.snikket.net` for the iOS app).
+- Monal: the authors of fpush; they run it with their own Apple credentials.
+
+For Mintzo that means **one** fpush instance under a domain of its own (for example `push.example.org`), with:
+
+- a DNS record, a valid TLS certificate and an open s2s port (5269) for that domain, so that every user's server can reach it;
+- fpush connected as an XEP-0114 component to an XMPP server that handles those s2s connections (the component link is
+  not encrypted: same host or a private network such as WireGuard).
+
+The simplest layout is a small dedicated stack (fpush plus a minimal Prosody with a single `Component` entry) on its own
+domain, independent of any community server. Hosting the component on an existing server (a Snikket instance, for
+example) is possible in principle but not tested: Snikket loads extra Prosody config from `/snikket/prosody/*.cfg.lua`,
+yet it is not designed for external components, and its certificate would have to cover the component's domain.
+
+If the server in use does not advertise `urn:xmpp:push:0`, there is no push for that account whatever the app does.
 
 ## What changes in the app
 
