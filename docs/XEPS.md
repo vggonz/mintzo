@@ -27,8 +27,9 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin (signaling) + WebRTC + CallKit | 🟨 compiled; awaiting device test |
 | Call initiation | JMI 0353 | Martin + `CallSignalGate` | 🟨 compiled; awaiting device test |
 | STUN/TURN | External Service Discovery 0215 | Martin (`ExternalServiceDiscoveryModule`) + `IceServerURL` | 🟨 compiled; awaiting device test |
-| Push | 0357 | Martin + fpush (server) | ⬜ (activation blocked: paid account) |
-| Optional | Replies 0461 + 0428, corrections 0308, retraction 0424, OMEMO 2 | — | ⬜ |
+| Push | 0357 | Martin + fpush (server) | ⬜ (activation blocked: paid account; see `docs/PUSH.md`) |
+| Message actions | Corrections 0308, retraction 0424 (v1) + fallback 0428, moderation 0425 | Custom (`MintzaMessageModule`, `RoomService.moderate`) | 🟨 written; awaiting device test |
+| Optional | Replies 0461, OMEMO 2 | — | ⬜ |
 
 ## Conversations parity
 
@@ -57,7 +58,9 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0313 | Message Archive Management | Martin | 4 | 🟨 awaiting device test |
 | 0333 | Chat Markers | Martin | 4 | 🟨 awaiting device test |
 | 0352 | Client State Indication | Martin | 3 | 🟨 awaiting device test |
-| 0425 | Message Moderation (MUC) | Martin (`Message+MessageModeration`) | 5 | ⬜ |
+| 0425 | Message Moderation (MUC) | Custom (Martin only has the old moderation protocol): IQ from `RoomService.moderate`, notice parsed by `MintzaMessageModule` | 5 | 🟨 written; awaiting device test (offered only in rooms that advertise `urn:xmpp:message-moderate:1` when we are moderator) |
+| 0308 | Last Message Correction | Custom (`MintzaMessageModule`, `ChatStore+MessageActions`) | 4 | 🟨 written; awaiting device test (the last message we sent; OMEMO chats re-encrypt the correction) |
+| 0424 | Message Retraction (v1, `urn:xmpp:message-retract:1`) + fallback 0428 | Custom (`MintzaMessageModule`, `ChatStore+MessageActions`) | 4 | 🟨 written; awaiting device test (own messages; tombstones from the archive and moderation notices are applied) |
 | Voice messages | Recorded audio sent as a file | UI + HTTP Upload | 8 | 🟨 written; awaiting device test |
 | Location sharing | `geo:` URI in the message body | Custom | 8 | ⬜ |
 | Multiple accounts | One session per account, unified chat list | Custom | 11 | ⬜ |

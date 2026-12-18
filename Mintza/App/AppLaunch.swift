@@ -126,7 +126,7 @@ final class AppLaunch {
     /// Files younger than `grace` seconds stay, as one may be about to be attached.
     private func sweepAttachmentFiles(olderThan grace: TimeInterval) async {
         guard let store, let files = attachmentFiles, let names = try? await store.referencedFileNames() else { return }
-        await Task.detached(priority: .utility) { files.removeUnreferenced(keeping: names, olderThan: grace) }.value
+        _ = await Task.detached(priority: .utility) { files.removeUnreferenced(keeping: names, olderThan: grace) }.value
     }
 
     // MARK: Demo

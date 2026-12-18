@@ -24,7 +24,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 
 | Feature | Standard |
 |---|---|
-| 1:1 chats | RFC 6120/6121, XEP-0085, 0184, 0333, 0280, 0313, 0237, 0191, 0245 |
+| 1:1 chats | RFC 6120/6121, XEP-0085, 0184, 0333, 0280, 0313, 0237, 0191, 0245, 0308, 0424 |
 | Group chats | XEP-0045, 0048/0402, 0249, 0421, 0425 |
 | Profiles and avatars | XEP-0084, 0163, 0292 |
 | Message reactions | XEP-0444 |
@@ -47,7 +47,7 @@ Packages/
   MintzaXMPP/          # Martin + MartinOMEMO + custom modules
   MintzaCalls/         # Jingle ↔ WebRTC, CallKit
 .github/workflows/     # On-demand CI (workflow_dispatch)
-docs/                  # Architecture, XEPs, sideloading, CI budget
+docs/                  # Architecture, XEPs, push plan, sideloading, CI budget
 scripts/               # Local utilities
 ```
 

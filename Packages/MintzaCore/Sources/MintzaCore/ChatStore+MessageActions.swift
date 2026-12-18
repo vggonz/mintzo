@@ -89,6 +89,16 @@ extension MessageRow {
 extension ChatStore {
     // MARK: Changes to sent messages
 
+    /// The text a message still waiting to be sent has now. `nil` when it is gone or no longer waiting: the user may
+    /// have deleted or edited it while the outbox was busy (uploading a file, fetching keys), so the sender asks again
+    /// right before it writes the stanza.
+    public func pendingBody(messageId: Int64) async throws -> String? {
+        try await database.writer.read { db in
+            guard let message = try Message.fetchOne(db, key: messageId), message.status == .pending else { return nil }
+            return message.body
+        }
+    }
+
     /// Changes the text of a message we sent. One still waiting to be sent just gets the new text; for the others a
     /// correction is queued to tell the other side.
     public func editOutgoing(messageId: Int64, body: String, now: Date = Date()) async throws {

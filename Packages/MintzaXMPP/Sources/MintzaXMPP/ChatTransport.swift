@@ -411,6 +411,9 @@ final class ChatTransport {
                     guard isConnected else { return }
                 }
                 do {
+                    // The user may have deleted or edited the message while it waited for keys or an upload.
+                    guard let body = try await store.pendingBody(messageId: item.message.id ?? 0) else { continue }
+                    item.message.body = body
                     let uncovered = try await messageModule.send(item, members: members)
                     if item.kind == .chat { lastSentState[item.conversationJid] = .active }
                     if item.kind == .groupchat, item.message.isEncrypted {
@@ -460,6 +463,8 @@ final class ChatTransport {
                     let uncovered = try await messageModule.sendCorrection(pending, members: members)
                     if isRoom, pending.targetIsEncrypted { groupEncryptionGaps?(pending.conversationJid, uncovered) }
                 case .retraction:
+                    // A room knows a message by the id it gave it; until that id is known the retraction waits.
+                    if isRoom, pending.targetServerId == nil { continue }
                     try await messageModule.sendRetraction(pending)
                 }
                 try await store.completeAction(id: pending.action.id ?? 0)

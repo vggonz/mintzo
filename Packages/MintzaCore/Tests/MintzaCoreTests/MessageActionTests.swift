@@ -366,6 +366,23 @@ final class MessageActionTests: XCTestCase {
         XCTAssertNil(MessageRow.editableMessageId(in: []))
     }
 
+    func testAMessageDeletedOrEditedWhileWaitingIsSeenByTheSender() async throws {
+        let queued = try await store.queueOutgoing(
+            accountId: account.id!, conversationJid: bob, kind: .chat, myJid: "me@example.org",
+            stanzaId: "o1", body: "helo", now: t0)
+        try await store.editOutgoing(messageId: queued.id!, body: "hello")
+        let edited = try await store.pendingBody(messageId: queued.id!)
+        XCTAssertEqual(edited, "hello")
+
+        _ = try await store.retractOutgoing(messageId: queued.id!)
+        let deleted = try await store.pendingBody(messageId: queued.id!)
+        XCTAssertNil(deleted)
+
+        let sent = try await sendAndConfirm("o2")
+        let alreadySent = try await store.pendingBody(messageId: sent.id!)
+        XCTAssertNil(alreadySent, "a message that is out is not the outbox's any more")
+    }
+
     private func expect<T: Equatable>(
         _ actual: @autoclosure () async throws -> T, _ expected: T, file: StaticString = #filePath, line: UInt = #line
     ) async {
