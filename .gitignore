@@ -31,3 +31,4 @@ Packages/*/Package.resolved
 *.p12
 *.mobileprovision
 .env
+apns

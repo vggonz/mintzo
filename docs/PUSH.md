@@ -387,6 +387,13 @@ Prosody serving it for the component's name.
 
 ### Running it
 
+- **`PushErrors(CertLoading)` panic at start.** fpush reports it only when it cannot *open* the file named by
+  `certFilePath` (a wrong or unreadable `.p12` content gives a different message). The usual cause is permissions:
+  `openssl pkcs12 -export` writes the file with mode 600 for the host user, while the container runs as uid 10001 (it reads
+  `settings.json`, which is why the config loads, and then fails on the `.p12`). Check with
+  `docker compose run --rm --no-deps --entrypoint sh fpush -c 'ls -ln /config; grep certFilePath /config/settings.json'`
+  and fix with `chown 10001:10001 fpush/config/apns.p12 && chmod 600 fpush/config/apns.p12`. `certFilePath` is the path
+  *inside* the container (`/config/<name>.p12`), not on the host.
 - **APNs certificate** expires after a year. When it does, push stops for every user without any visible error on the
   XMPP side: set a reminder.
 - **Rate limit.** fpush's default is one push per token every 20 seconds and drops tokens shorter than 64 characters.
