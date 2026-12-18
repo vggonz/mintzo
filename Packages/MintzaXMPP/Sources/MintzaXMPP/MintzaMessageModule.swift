@@ -1,0 +1,161 @@
+import Foundation
+import Martin
+import MintzaCore
+
+/// Reads and writes one-to-one messages and what goes with them: delivery receipts (XEP-0184), chat markers
+/// (XEP-0333), chat states (XEP-0085) and message carbons (XEP-0280).
+///
+/// Martin's own message, carbons and receipts modules are deliberately not used: they open a conversation
+/// object for every sender, answer receipt requests from anyone, and accept carbons without checking
+/// who sent the wrapper. Here every inbound stanza is reduced to an `InboundMessage` and interpreted by
+/// `MessageInterpreter` in MintzaCore, where the rules are tested.
+final class MintzaMessageModule: XmppModuleBase, XmppModule {
+    static let ID = "mintza:messages"
+    static let IDENTIFIER = XmppModuleIdentifier<MintzaMessageModule>()
+
+    private static let carbonsNamespace = "urn:xmpp:carbons:2"
+    private static let forwardNamespace = "urn:xmpp:forward:0"
+    private static let archiveNamespaces = ["urn:xmpp:mam:1", "urn:xmpp:mam:2"]
+
+    let criteria = Criteria.name("message")
+    // Chat states are advertised by ChatStateNotificationsModule.
+    let features = ["urn:xmpp:receipts", "urn:xmpp:chat-markers:0"]
+
+    /// Called on Martin's queue for each message; it must only hand the work over.
+    private let onInbound: @Sendable (InboundMessage, MessageOrigin) -> Void
+
+    init(onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void) {
+        self.onInbound = onInbound
+        super.init()
+    }
+
+    // MARK: Receiving
+
+    func process(stanza: Stanza) throws {
+        guard let message = stanza as? Martin.Message, let me = context?.userBareJid else { return }
+
+        // Archive results are delivered through MessageArchiveManagementModule.
+        if message.element.findChild(where: { Self.archiveNamespaces.contains($0.xmlns ?? "") }) != nil { return }
+
+        // A `<private/>` marker (XEP-0280 §6) only asks servers not to copy the message; it is still a normal message.
+        if let carbon = message.element.findChild(where: { $0.xmlns == Self.carbonsNamespace && ($0.name == "received" || $0.name == "sent") }) {
+            processCarbon(carbon, wrapper: message, me: me)
+            return
+        }
+        onInbound(Self.inbound(from: message), .live)
+    }
+
+    private func processCarbon(_ carbon: Element, wrapper: Martin.Message, me: BareJID) {
+        // Only our own server may forward messages to us; anything else is a contact pretending to be it.
+        guard wrapper.from?.bareJid == me else { return }
+        let origin: MessageOrigin
+        switch carbon.name {
+        case "received": origin = .carbonReceived
+        case "sent": origin = .carbonSent
+        default: return
+        }
+        guard let forwarded = carbon.findChild(name: "forwarded", xmlns: Self.forwardNamespace),
+            let inner = forwarded.findChild(name: "message")
+        else { return }
+        onInbound(Self.inbound(from: Martin.Message(elem: inner)), origin)
+    }
+
+    /// Converts a stanza (live, forwarded in a carbon or taken out of an archive result) into library-free data.
+    static func inbound(from message: Martin.Message) -> InboundMessage {
+        var marker: ChatMarkerKind?
+        var markerId: String?
+        switch message.chatMarkers {
+        case .received(let id): (marker, markerId) = (.received, id)
+        case .displayed(let id): (marker, markerId) = (.displayed, id)
+        case .acknowledged(let id): (marker, markerId) = (.acknowledged, id)
+        case nil: break
+        }
+
+        var receiptRequested = false
+        var receiptReceivedId: String?
+        switch message.messageDelivery {
+        case .request: receiptRequested = true
+        case .received(let id): receiptReceivedId = id
+        case nil: break
+        }
+
+        var stanzaIds: [String: String] = [:]
+        for (by, id) in message.stanzaId ?? [:] { stanzaIds[by.description] = id }
+
+        let isGroupRelated = message.element.findChild(name: "x", xmlns: "jabber:x:conference") != nil
+            || message.element.findChild(name: "x", xmlns: "http://jabber.org/protocol/muc#user") != nil
+
+        return InboundMessage(
+            id: message.id,
+            type: message.type?.rawValue,
+            from: message.from.flatMap { MintzaCore.JID($0.description) },
+            to: message.to.flatMap { MintzaCore.JID($0.description) },
+            body: message.body,
+            originId: message.originId,
+            stanzaIds: stanzaIds,
+            delay: message.delay?.stamp,
+            receiptRequested: receiptRequested,
+            receiptReceivedId: receiptReceivedId,
+            marker: marker,
+            markerId: markerId,
+            isMarkable: message.isMarkable,
+            chatState: message.chatState.flatMap { ChatStateKind(rawValue: $0.rawValue) },
+            isGroupRelated: isGroupRelated)
+    }
+
+    // MARK: Sending
+
+    /// Hands a stored message to the server. Success means the stanza was written, not that anyone received it.
+    func send(_ item: OutgoingItem) async throws {
+        let message = Martin.Message()
+        message.type = .chat
+        message.to = Martin.JID(item.conversationJid)
+        message.id = item.message.stanzaId
+        message.originId = item.message.stanzaId
+        message.body = item.message.body
+        message.messageDelivery = .request
+        message.isMarkable = true
+        message.chatState = .active
+        try await write(stanza: message)
+    }
+
+    func sendReceipt(to peer: String, forMessage id: String) async throws {
+        let message = Martin.Message()
+        message.type = .chat
+        message.to = Martin.JID(peer)
+        message.messageDelivery = .received(id: id)
+        message.hints = [.store]
+        try await write(stanza: message)
+    }
+
+    func sendMarker(_ kind: ChatMarkerKind, to peer: String, forMessage id: String) async throws {
+        let message = Martin.Message()
+        message.type = .chat
+        message.to = Martin.JID(peer)
+        switch kind {
+        case .received: message.chatMarkers = .received(id: id)
+        case .displayed: message.chatMarkers = .displayed(id: id)
+        case .acknowledged: message.chatMarkers = .acknowledged(id: id)
+        }
+        message.hints = [.store]
+        try await write(stanza: message)
+    }
+
+    func sendChatState(_ state: ChatStateKind, to peer: String) async throws {
+        guard let chatState = ChatState(rawValue: state.rawValue) else { return }
+        let message = Martin.Message()
+        message.type = .chat
+        message.to = Martin.JID(peer)
+        message.chatState = chatState
+        message.hints = [.noStore]
+        try await write(stanza: message)
+    }
+
+    /// Asks the server to copy messages to this device too, for the lifetime of the stream (XEP-0280).
+    func enableCarbons() async throws {
+        let iq = Iq()
+        iq.type = .set
+        iq.addChild(Element(name: "enable", xmlns: Self.carbonsNamespace))
+        try await write(iq: iq)
+    }
+}

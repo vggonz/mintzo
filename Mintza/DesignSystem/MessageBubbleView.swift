@@ -5,6 +5,7 @@ import UIKit
 struct MessageBubbleView: View {
     let item: TimelineMessage
     let isGroup: Bool
+    var allowsReactions = true
     let onReact: (String) -> Void
 
     private var row: MessageRow { item.row }
@@ -68,17 +69,18 @@ struct MessageBubbleView: View {
             isOutgoing ? Theme.outgoingBubble : Theme.incomingBubble,
             in: Theme.bubbleShape(isOutgoing: isOutgoing, position: item.position))
         .contextMenu {
-            ControlGroup {
-                ForEach(Theme.quickReactions, id: \.self) { emoji in
-                    Button {
-                        onReact(emoji)
-                    } label: {
-                        Text(emoji)
+            if allowsReactions {
+                ControlGroup {
+                    ForEach(Theme.quickReactions, id: \.self) { emoji in
+                        Button {
+                            onReact(emoji)
+                        } label: {
+                            Text(emoji)
+                        }
                     }
                 }
+                .controlGroupStyle(.palette)
             }
-            .controlGroupStyle(.palette)
-
             if !message.body.isEmpty {
                 Button {
                     UIPasteboard.general.string = message.body

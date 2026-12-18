@@ -5,6 +5,8 @@ struct SettingsView: View {
     let model: AppModel
     let launch: AppLaunch
     @AppStorage("omemoByDefault") private var omemoByDefault = true
+    @AppStorage(Preferences.readMarkersKey) private var sendsReadMarkers = true
+    @AppStorage(Preferences.typingStateKey) private var sendsTypingState = true
     @State private var confirmsSignOut = false
 
     private var appVersion: String {
@@ -49,10 +51,18 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Use OMEMO by default", isOn: $omemoByDefault)
+                    Toggle("Send read receipts", isOn: $sendsReadMarkers)
+                    Toggle("Send typing notifications", isOn: $sendsTypingState)
                 } header: {
                     Text("Privacy")
                 } footer: {
-                    Text("New chats are end-to-end encrypted with OMEMO when your contact supports it.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("New chats are end-to-end encrypted with OMEMO when your contact supports it.")
+                        if !model.supportsEncryption {
+                            Text("OMEMO isn't available yet. For now messages are protected only by the connection to your server.")
+                        }
+                        Text("Read receipts and typing notifications are only sent to contacts you share presence with.")
+                    }
                 }
 
                 Section {
@@ -71,6 +81,8 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .onChange(of: sendsReadMarkers) { model.applyPrivacy() }
+            .onChange(of: sendsTypingState) { model.applyPrivacy() }
             .confirmationDialog("Sign out of \(model.myJid)?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await launch.signOut() } }
             } message: {

@@ -7,13 +7,13 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | XMPP core | RFC 6120/6121, SASL SCRAM-SHA-1/-SHA-256, DirectTLS 0368 + STARTTLS (TLS 1.2/1.3 through OpenSSL) | Martin + MintzaTLS | 🟨 awaiting device test |
 | Stream Management | 0198 | Martin | 🟨 awaiting device test |
 | Client State Indication | 0352 | Martin | 🟨 awaiting device test |
-| Message Carbons | 0280 | Martin | ⬜ |
-| Message Archive Management (MAM) | 0313 | Martin | ⬜ |
+| Message Carbons | 0280 | Martin | 🟨 awaiting device test |
+| Message Archive Management (MAM) | 0313 | Martin | 🟨 awaiting device test (catch-up + load earlier) |
 | Disco / Caps / PEP | 0030 / 0115 / 0163 | Martin | 🟨 disco + caps awaiting device test; PEP ⬜ |
 | Ping / Software Version | 0199 / 0092 | Martin | 🟨 awaiting device test |
-| Stable IDs | 0359 | Martin | ⬜ |
-| Chat states | 0085 | Martin | ⬜ |
-| Receipts / markers | 0184 / 0333 | Martin | ⬜ |
+| Stable IDs | 0359 | Martin | 🟨 awaiting device test (origin-id sent, stanza-id read) |
+| Chat states | 0085 | Martin | 🟨 awaiting device test |
+| Receipts / markers | 0184 / 0333 | Martin | 🟨 awaiting device test |
 | Avatars | 0084 / 0292 | Martin | ⬜ |
 | MUC | 0045 | Martin | ⬜ |
 | Bookmarks | 0402 | Martin | ⬜ |
@@ -43,7 +43,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
 | 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | ⬜ |
 | 0166 | Jingle | Martin (RTP only) | 9 | ⬜ |
-| 0184 | Message Delivery Receipts | Martin | 4 | ⬜ |
+| 0184 | Message Delivery Receipts | Martin | 4 | 🟨 awaiting device test |
 | 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | ⬜ |
 | 0198 | Stream Management | Martin | 3 | 🟨 awaiting device test |
 | 0234 | Jingle File Transfer | **Custom** (not in Martin) | 9b | ⬜ |
@@ -52,9 +52,9 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0249 | Direct MUC Invitations | Martin | 5 | ⬜ |
 | 0260 | Jingle SOCKS5 Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |
 | 0261 | Jingle In-Band Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |
-| 0280 | Message Carbons | Martin | 4 | ⬜ |
-| 0313 | Message Archive Management | Martin | 4 | ⬜ |
-| 0333 | Chat Markers | Martin | 4 | ⬜ |
+| 0280 | Message Carbons | Martin | 4 | 🟨 awaiting device test |
+| 0313 | Message Archive Management | Martin | 4 | 🟨 awaiting device test |
+| 0333 | Chat Markers | Martin | 4 | 🟨 awaiting device test |
 | 0352 | Client State Indication | Martin | 3 | 🟨 awaiting device test |
 | 0425 | Message Moderation (MUC) | Martin (`Message+MessageModeration`) | 5 | ⬜ |
 | Voice messages | Recorded audio sent as a file | UI + HTTP Upload | 8 | ⬜ |
@@ -73,4 +73,5 @@ occupant-id (0421) and the optional items in the table above cover the rest of w
 ## Notes
 
 - **Reactions and OMEMO:** with legacy OMEMO the reaction stanza (0444) travels unencrypted (metadata only: emoji + message id).
+- **OMEMO by default:** a new conversation starts with OMEMO on when the contact publishes a legacy device list (`eu.siacs.conversations.axolotl.devicelist`) and our own keys are published. Otherwise the chat is plaintext with a visible notice. Once on, a message is never silently sent in plaintext: if keys are unavailable the send fails with a clear error. Implemented in phase 7; until then the lock and the toggle are hidden in live mode.
 - **Interoperability targets:** Conversations, Monal, Dino, Gajim; test server: Snikket (Prosody + coturn).

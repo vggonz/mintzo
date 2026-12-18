@@ -30,6 +30,7 @@ final class AppLaunch {
 
     @ObservationIgnored private var store: ChatStore?
     @ObservationIgnored private let grace = BackgroundGrace()
+    @ObservationIgnored private let notifications = LocalNotifications()
 
     // MARK: Start-up
 
@@ -43,7 +44,7 @@ final class AppLaunch {
             for account in accounts {
                 if let password = CredentialVault.password(for: account.jid) {
                     let session = makeSession(account: account, password: password, store: store)
-                    let model = AppModel(store: store, account: account, session: session)
+                    let model = AppModel(store: store, account: account, session: session, notifications: notifications)
                     model.start()
                     session.start()
                     phase = .ready(model)
@@ -82,7 +83,7 @@ final class AppLaunch {
                 return .connection(failure)
             }
 
-            let model = AppModel(store: store, account: account, session: session)
+            let model = AppModel(store: store, account: account, session: session, notifications: notifications)
             do {
                 try CredentialVault.save(password, for: account.jid)
             } catch {
@@ -131,7 +132,11 @@ final class AppLaunch {
     // MARK: Lifecycle
 
     func scenePhaseChanged(_ scenePhase: ScenePhase) {
-        guard case .ready(let model) = phase, let session = model.session else { return }
+        guard case .ready(let model) = phase else { return }
+        if scenePhase == .active || scenePhase == .background {
+            model.setAppActive(scenePhase == .active)
+        }
+        guard let session = model.session else { return }
         switch scenePhase {
         case .active:
             grace.cancel()

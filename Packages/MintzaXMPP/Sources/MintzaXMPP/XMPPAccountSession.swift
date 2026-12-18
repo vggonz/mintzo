@@ -46,7 +46,12 @@ public final class XMPPAccountSession {
     /// Short connection history for troubleshooting (state changes only, never stanzas or credentials).
     public private(set) var log: [LogEntry] = []
 
-    private let client: XMPPClient
+    /// Bare addresses of people who asked to see our presence and wait for an answer.
+    public internal(set) var subscriptionRequests: [String] = []
+
+    let client: XMPPClient
+    let store: MintzaCore.ChatStore
+    let transport: ChatTransport
     private let endpoints: EndpointSelector
     private let presenceStore: DefaultPresenceStore
     private let policy: ReconnectPolicy
@@ -108,13 +113,21 @@ public final class XMPPAccountSession {
         let presenceStore = DefaultPresenceStore()
         modules.register(PresenceModule(store: presenceStore))
         modules.register(CapabilitiesModule(cache: DefaultCapabilitiesCache(), additionalFeatures: []))
+        modules.register(ChatStateNotificationsModule())
+        modules.register(MessageArchiveManagementModule())
+        let me = MintzaCore.JID(jid) ?? MintzaCore.JID(local: nil, domain: domain)!
+        let transport = ChatTransport(accountId: accountId, me: me, store: store, client: client)
+        modules.register(transport.messageModule)
         self.client = client
+        self.store = store
+        self.transport = transport
         self.endpoints = selector
         self.presenceStore = presenceStore
 
         selector.onEvent = { [weak self] text in
             Task { @MainActor [weak self] in self?.record(text) }
         }
+        transport.log = { [weak self] text in self?.record(text) }
         observeClient()
     }
 
@@ -155,6 +168,7 @@ public final class XMPPAccountSession {
         resolveSignIn(.other("Cancelled"))
         pathMonitor.cancel()
         await closeStream()
+        transport.stop()
         cancellables.removeAll()
         status = .offline
     }
@@ -246,10 +260,12 @@ public final class XMPPAccountSession {
         record(resumed ? "Connected (stream resumed)" : "Connected")
         resolveSignIn(nil)
         applyClientState()
+        transport.streamStarted(resumed: resumed)
     }
 
     private func didDisconnect(reason: XMPPClient.State.DisconnectionReason) {
         livenessTask?.cancel()
+        transport.streamEnded()
         let failure = Self.failure(from: reason)
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(attemptStarted))
         record("Disconnected: \(Self.describe(reason)) (\(elapsed) s after the attempt started)")
@@ -448,6 +464,19 @@ public final class XMPPAccountSession {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] event in
                 onMain { self?.applyPresence(event) }
+            }
+            .store(in: &cancellables)
+
+        client.module(.presence).subscriptionPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] change in
+                let jid = change.jid.bareJid.description
+                onMain {
+                    switch change.action {
+                    case .subscribe: self?.receivedSubscriptionRequest(from: jid)
+                    case .unsubscribed: self?.subscriptionRequests.removeAll { $0 == jid }
+                    }
+                }
             }
             .store(in: &cancellables)
     }

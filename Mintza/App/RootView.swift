@@ -2,27 +2,35 @@ import MintzaCore
 import SwiftUI
 
 struct RootView: View {
+    private enum AppTab: Hashable {
+        case chats, calls, contacts, settings
+    }
+
     let model: AppModel
     let launch: AppLaunch
+    @State private var selection = AppTab.chats
 
     var body: some View {
-        TabView {
-            Tab("Chats", systemImage: "bubble.left.and.bubble.right.fill") {
+        TabView(selection: $selection) {
+            Tab("Chats", systemImage: "bubble.left.and.bubble.right.fill", value: AppTab.chats) {
                 ChatListView(model: model)
             }
             .badge(model.unreadTotal)
 
-            Tab("Calls", systemImage: "phone.fill") {
+            Tab("Calls", systemImage: "phone.fill", value: AppTab.calls) {
                 CallsView()
             }
 
-            Tab("Contacts", systemImage: "person.2.fill") {
+            Tab("Contacts", systemImage: "person.2.fill", value: AppTab.contacts) {
                 ContactsView(model: model)
             }
 
-            Tab("Settings", systemImage: "gearshape.fill") {
+            Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) {
                 SettingsView(model: model, launch: launch)
             }
+        }
+        .onChange(of: model.pendingChatJid) { _, jid in
+            if jid != nil { selection = .chats }
         }
         .alert(
             "Something went wrong",

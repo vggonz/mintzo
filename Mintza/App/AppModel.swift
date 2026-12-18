@@ -15,16 +15,30 @@ final class AppModel {
     private(set) var conversations: [ConversationListItem] = []
     private(set) var contacts: [Contact] = []
     var errorMessage: String?
+    /// Set when a notification is tapped; the chat list consumes it and opens the conversation.
+    var pendingChatJid: String?
+    /// The conversation currently on screen, so its messages don't raise notifications.
+    private(set) var activeChatJid: String?
+    private(set) var isAppActive = true
 
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private let notifications: LocalNotifications?
 
-    init(store: ChatStore, account: Account, session: XMPPAccountSession?) {
+    init(store: ChatStore, account: Account, session: XMPPAccountSession?, notifications: LocalNotifications? = nil) {
         self.store = store
         self.account = account
         self.session = session
+        self.notifications = notifications
     }
 
     var isDemo: Bool { session == nil }
+    /// End-to-end encryption arrives with OMEMO support; until then live chats are never marked as encrypted.
+    var supportsEncryption: Bool { isDemo }
+    var typingJids: Set<String> { session?.typingJids ?? [] }
+    var canLoadEarlier: Bool {
+        guard let session else { return false }
+        return session.status == .connected && session.capabilities.supportsMAM
+    }
     var myJid: String { account.jid }
     var accountId: Int64 { account.id ?? 0 }
     var unreadTotal: Int { conversations.filter { !$0.conversation.isMuted() }.reduce(0) { $0 + $1.conversation.unreadCount } }
@@ -45,14 +59,66 @@ final class AppModel {
     func start() {
         guard observationTasks.isEmpty else { return }
         observationTasks = [
-            observe(store.conversationListStream(accountId: accountId)) { $0.conversations = $1 },
+            observe(store.conversationListStream(accountId: accountId)) {
+                $0.conversations = $1
+                $0.updateBadge()
+            },
             observe(store.contactsStream(accountId: accountId)) { $0.contacts = $1 },
         ]
+        guard let session, let notifications else { return }
+        session.onIncomingMessage = { [weak self] in self?.handleIncoming($0) }
+        notifications.onOpenChat = { [weak self] in self?.pendingChatJid = $0 }
+        notifications.activate()
+        applyPrivacy()
     }
 
     func stopObserving() {
         observationTasks.forEach { $0.cancel() }
         observationTasks = []
+        session?.onIncomingMessage = nil
+        notifications?.onOpenChat = nil
+        notifications?.setBadge(0)
+    }
+
+    // MARK: Preferences and lifecycle
+
+    /// Pushes the user's privacy choices (Settings) into the live session.
+    func applyPrivacy() {
+        session?.privacy = ChatPrivacy(
+            sendsReadMarkers: Preferences.sendsReadMarkers, sendsTypingState: Preferences.sendsTypingState)
+    }
+
+    func setAppActive(_ active: Bool) {
+        isAppActive = active
+        guard active, let jid = activeChatJid else { return }
+        notifications?.clear(jid: jid)
+        if let item = conversations.first(where: { $0.conversation.jid == jid }), item.conversation.unreadCount > 0 {
+            Task { await markRead(conversationId: item.id) }
+        }
+    }
+
+    func chatDidAppear(jid: String) {
+        activeChatJid = jid
+        notifications?.clear(jid: jid)
+    }
+
+    func chatDidDisappear(jid: String) {
+        if activeChatJid == jid { activeChatJid = nil }
+    }
+
+    private func updateBadge() {
+        guard !isDemo else { return }
+        notifications?.setBadge(unreadTotal)
+    }
+
+    private func handleIncoming(_ notice: IncomingNotice) {
+        let item = conversations.first { $0.conversation.jid == notice.conversationJid }
+        if item?.conversation.isMuted() == true { return }
+        if isAppActive, activeChatJid == notice.conversationJid { return }
+        let title = item?.conversation.displayTitle
+            ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
+            ?? notice.conversationJid
+        notifications?.post(title: title, body: notice.body, jid: notice.conversationJid)
     }
 
     private func observe<Value: Sendable>(
@@ -75,7 +141,13 @@ final class AppModel {
     // MARK: Conversation actions
 
     func markRead(conversationId: Int64) async {
-        await perform { try await store.markRead(conversationId: conversationId) }
+        await perform {
+            if let session {
+                try await session.markRead(conversationId: conversationId)
+            } else {
+                try await store.markRead(conversationId: conversationId)
+            }
+        }
     }
 
     func setPinned(_ pinned: Bool, conversationId: Int64) async {
@@ -102,6 +174,37 @@ final class AppModel {
         }
     }
 
+    // MARK: Contacts
+
+    var subscriptionRequests: [String] { session?.subscriptionRequests ?? [] }
+
+    /// Adds the address to the roster. Returns whether it worked; failures are shown to the user.
+    @discardableResult
+    func addContact(jid: String, name: String? = nil) async -> Bool {
+        guard let session else { return false }
+        var succeeded = false
+        await perform {
+            try await session.addContact(jid: jid, name: name)
+            succeeded = true
+        }
+        return succeeded
+    }
+
+    func acceptSubscriptionRequest(from jid: String) async {
+        guard let session else { return }
+        await perform { try await session.acceptSubscriptionRequest(from: jid) }
+    }
+
+    func declineSubscriptionRequest(from jid: String) async {
+        guard let session else { return }
+        await perform { try await session.declineSubscriptionRequest(from: jid) }
+    }
+
+    func removeContact(jid: String) async {
+        guard let session else { return }
+        await perform { try await session.removeContact(jid: jid) }
+    }
+
     // MARK: Messaging
 
     func send(_ text: String, to conversation: Conversation) async {
@@ -111,9 +214,22 @@ final class AppModel {
         await perform {
             _ = try await store.queueOutgoing(
                 accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
-                stanzaId: stanzaId, body: body, isEncrypted: conversation.omemoEnabled)
+                stanzaId: stanzaId, body: body, isEncrypted: supportsEncryption && conversation.omemoEnabled)
         }
-        if isDemo { await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId) }
+        if let session {
+            session.sendQueuedMessages()
+        } else {
+            await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
+        }
+    }
+
+    /// Fetches older messages from the server archive. Returns whether there may be more.
+    func loadEarlierMessages(jid: String) async -> Bool {
+        await session?.loadEarlierMessages(with: jid) ?? false
+    }
+
+    func setComposing(_ composing: Bool, with jid: String) {
+        session?.setComposing(composing, with: jid)
     }
 
     /// Toggles one of my reactions on a message, sending the full updated set (XEP-0444 semantics).

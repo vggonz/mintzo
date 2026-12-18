@@ -100,6 +100,12 @@ extension ChatStore {
         }
     }
 
+    public func contact(accountId: Int64, jid: String) async throws -> Contact? {
+        try await database.writer.read { db in
+            try Contact.filter(Column("accountId") == accountId && Column("jid") == jid).fetchOne(db)
+        }
+    }
+
     public func upsertContact(_ contact: Contact) async throws {
         try await database.writer.write { db in
             try contact.save(db)

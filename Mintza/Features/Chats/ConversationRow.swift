@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ConversationRow: View {
     let item: ConversationListItem
+    var isTyping = false
+    var supportsEncryption = true
 
     private var conversation: Conversation { item.conversation }
     private var hasUnread: Bool { conversation.unreadCount > 0 }
@@ -16,7 +18,7 @@ struct ConversationRow: View {
                     Text(verbatim: conversation.displayTitle)
                         .font(.headline)
                         .lineLimit(1)
-                    if conversation.omemoEnabled {
+                    if conversation.omemoEnabled && supportsEncryption {
                         Image(systemName: "lock.fill")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -39,20 +41,27 @@ struct ConversationRow: View {
 
     @ViewBuilder
     private var preview: some View {
-        HStack(spacing: 4) {
-            if item.lastDirection == .outgoing, let status = item.lastStatus {
-                StatusIcon(status: status)
-                    .foregroundStyle(status == .displayed ? Color.accentColor : Color.secondary)
+        if isTyping {
+            Text("typing…")
+                .italic()
+                .font(.subheadline)
+                .foregroundStyle(Color.accentColor)
+        } else {
+            HStack(spacing: 4) {
+                if item.lastDirection == .outgoing, let status = item.lastStatus {
+                    StatusIcon(status: status)
+                        .foregroundStyle(status == .displayed ? Color.accentColor : Color.secondary)
+                }
+                if let lastBody = item.lastBody {
+                    Text(verbatim: item.lastDirection == .outgoing ? String(localized: "You: \(lastBody)") : lastBody)
+                        .lineLimit(2)
+                } else {
+                    Text("No messages yet").italic()
+                }
             }
-            if let lastBody = item.lastBody {
-                Text(verbatim: item.lastDirection == .outgoing ? String(localized: "You: \(lastBody)") : lastBody)
-                    .lineLimit(2)
-            } else {
-                Text("No messages yet").italic()
-            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
     }
 
     @ViewBuilder

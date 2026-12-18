@@ -4,6 +4,7 @@ import SwiftUI
 struct ChatView: View {
     @State private var viewModel: ChatViewModel
     @State private var showsAttachments = false
+    @State private var prependAnchor: (first: String, last: String?)?
 
     init(model: AppModel, conversation: Conversation) {
         _viewModel = State(initialValue: ChatViewModel(model: model, conversation: conversation))
@@ -13,12 +14,17 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
+                    if viewModel.canLoadEarlier {
+                        loadEarlierButton
+                    }
                     ForEach(viewModel.entries) { entry in
                         switch entry {
                         case .daySeparator(let day):
                             DaySeparatorView(day: day)
                         case .message(let item):
-                            MessageBubbleView(item: item, isGroup: viewModel.isGroup) { emoji in
+                            MessageBubbleView(
+                                item: item, isGroup: viewModel.isGroup, allowsReactions: viewModel.model.isDemo
+                            ) { emoji in
                                 viewModel.react(emoji, to: item.row)
                             }
                         }
@@ -32,6 +38,12 @@ struct ChatView: View {
             .onChange(of: viewModel.entries.last?.id) { _, newValue in
                 guard let newValue else { return }
                 withAnimation { proxy.scrollTo(newValue, anchor: .bottom) }
+            }
+            .onChange(of: viewModel.entries.count) { _, _ in
+                // Older messages were added above: keep the reader where they were.
+                guard let anchor = prependAnchor else { return }
+                prependAnchor = nil
+                if viewModel.entries.last?.id == anchor.last { proxy.scrollTo(anchor.first, anchor: .top) }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -50,7 +62,33 @@ struct ChatView: View {
             AttachmentSheet()
                 .presentationDetents([.height(240)])
         }
-        .task { await viewModel.observe() }
+        .task(id: viewModel.visibleLimit) { await viewModel.observe() }
+        .onChange(of: viewModel.draft) { viewModel.draftChanged() }
+        .onAppear { viewModel.model.chatDidAppear(jid: viewModel.conversation.jid) }
+        .onDisappear {
+            viewModel.disappeared()
+            viewModel.model.chatDidDisappear(jid: viewModel.conversation.jid)
+        }
+    }
+
+    private var loadEarlierButton: some View {
+        Button {
+            if let first = viewModel.entries.first?.id {
+                prependAnchor = (first: first, last: viewModel.entries.last?.id)
+            }
+            Task { await viewModel.loadEarlier() }
+        } label: {
+            if viewModel.isLoadingEarlier {
+                ProgressView()
+            } else {
+                Text("Load earlier messages")
+            }
+        }
+        .font(.footnote.weight(.medium))
+        .buttonStyle(.bordered)
+        .disabled(viewModel.isLoadingEarlier)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
     }
 
     private var titleView: some View {
@@ -59,13 +97,14 @@ struct ChatView: View {
                 .font(.headline)
             Text(verbatim: subtitle)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)
         }
     }
 
     private var subtitle: String {
         let conversation = viewModel.conversation
-        if conversation.omemoEnabled { return String(localized: "Encrypted (OMEMO)") }
+        if viewModel.isPeerTyping { return String(localized: "typing…") }
+        if conversation.omemoEnabled && viewModel.model.supportsEncryption { return String(localized: "Encrypted (OMEMO)") }
         if conversation.kind == .groupchat {
             return conversation.subject ?? String(localized: "Group chat")
         }
@@ -84,11 +123,13 @@ struct ChatView: View {
             } else {
                 Button { viewModel.toggleMuted() } label: { Label("Mute for 8 hours", systemImage: "bell.slash") }
             }
-            Toggle(isOn: Binding(
-                get: { viewModel.conversation.omemoEnabled },
-                set: { viewModel.setEncryption($0) }
-            )) {
-                Label("End-to-end encryption (OMEMO)", systemImage: "lock")
+            if viewModel.model.supportsEncryption {
+                Toggle(isOn: Binding(
+                    get: { viewModel.conversation.omemoEnabled },
+                    set: { viewModel.setEncryption($0) }
+                )) {
+                    Label("End-to-end encryption (OMEMO)", systemImage: "lock")
+                }
             }
         } label: {
             Image(systemName: "ellipsis.circle")
