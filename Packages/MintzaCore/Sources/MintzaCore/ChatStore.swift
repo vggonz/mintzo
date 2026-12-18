@@ -50,13 +50,18 @@ public struct IncomingMessage: Sendable, Equatable {
     /// Encrypted content that could not be read; `body` must then be empty.
     public var decryptionFailed: Bool
     public var attachments: [AttachmentDraft]
+    /// XEP-0308: the `id` of the message this one corrects. Without such a message, it is stored as a new one.
+    public var replaces: String?
+    /// A tombstone (XEP-0424): the message existed and was taken back; there is nothing to show.
+    public var isRetracted: Bool
 
     public init(
         accountId: Int64, conversationJid: String, kind: ConversationKind, stanzaId: String,
         serverId: String? = nil, senderJid: String, senderNick: String? = nil,
         direction: MessageDirection, body: String, sentAt: Date, isEncrypted: Bool = false,
         replyToStanzaId: String? = nil, countsAsUnread: Bool = true, isMarkable: Bool = false,
-        decryptionFailed: Bool = false, attachments: [AttachmentDraft] = []
+        decryptionFailed: Bool = false, attachments: [AttachmentDraft] = [], replaces: String? = nil,
+        isRetracted: Bool = false
     ) {
         self.accountId = accountId
         self.conversationJid = conversationJid
@@ -74,6 +79,8 @@ public struct IncomingMessage: Sendable, Equatable {
         self.isMarkable = isMarkable
         self.decryptionFailed = decryptionFailed
         self.attachments = attachments
+        self.replaces = replaces
+        self.isRetracted = isRetracted
     }
 }
 
@@ -84,10 +91,12 @@ public enum IngestResult: Sendable, Equatable {
     case merged(Message)
     /// Exact duplicate (same `serverId`).
     case duplicate(Message)
+    /// It was the corrected text of a stored message (XEP-0308), which now carries it.
+    case corrected(Message)
 
     public var message: Message {
         switch self {
-        case .inserted(let m), .merged(let m), .duplicate(let m): return m
+        case .inserted(let m), .merged(let m), .duplicate(let m), .corrected(let m): return m
         }
     }
 }
@@ -105,6 +114,8 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
     public var lastDirection: MessageDirection?
     public var lastStatus: MessageStatus?
     public var lastDecryptionFailed: Bool
+    /// The last message was taken back (XEP-0424).
+    public var lastIsRetracted: Bool
     /// What the last message carries, when it is a file.
     public var lastAttachmentKind: AttachmentKind?
 
@@ -116,6 +127,7 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
         lastDirection = row["lastDirection"]
         lastStatus = row["lastStatus"]
         lastDecryptionFailed = row["lastDecryptionFailed"] ?? false
+        lastIsRetracted = row["lastIsRetracted"] ?? false
         if row["lastAttachmentId"] as Int64? != nil {
             lastAttachmentKind = AttachmentKind(mimeType: row["lastAttachmentMime"], fileName: row["lastAttachmentName"])
         }
@@ -224,10 +236,18 @@ public struct ChatStore: Sendable {
                 db, accountId: incoming.accountId, jid: incoming.conversationJid, kind: incoming.kind, title: nil)
             let conversationId = conversation.id!
 
+            if let known = try Self.knownCorrection(
+                db, conversationId: conversationId, serverId: incoming.serverId, stanzaId: incoming.stanzaId,
+                senderJid: incoming.senderJid) {
+                return .duplicate(known)
+            }
+
             if let serverId = incoming.serverId,
                let existing = try Message
                 .filter(Column("conversationId") == conversationId && Column("serverId") == serverId)
                 .fetchOne(db) {
+                // The archive kept the place of a message that was retracted after we stored it.
+                if incoming.isRetracted { return .merged(try Self.retract(db, message: existing).message) }
                 return .duplicate(existing)
             }
 
@@ -237,6 +257,7 @@ public struct ChatStore: Sendable {
                         && Column("senderJid") == incoming.senderJid
                         && Column("direction") == incoming.direction)
                 .fetchOne(db) {
+                if incoming.isRetracted { return .merged(try Self.retract(db, message: existing).message) }
                 var changed = false
                 if existing.serverId == nil, let serverId = incoming.serverId {
                     existing.serverId = serverId
@@ -248,6 +269,11 @@ public struct ChatStore: Sendable {
                 }
                 if changed { try existing.update(db) }
                 return .merged(existing)
+            }
+
+            if let replaces = incoming.replaces, !incoming.isRetracted, incoming.attachments.isEmpty,
+               let result = try Self.applyCorrection(db, incoming: incoming, replaces: replaces, conversationId: conversationId) {
+                return result
             }
 
             var message = Message(
@@ -262,6 +288,7 @@ public struct ChatStore: Sendable {
                 status: incoming.direction == .outgoing ? .sent : .delivered,
                 isEncrypted: incoming.isEncrypted,
                 replyToStanzaId: incoming.replyToStanzaId,
+                isRetracted: incoming.isRetracted,
                 isMarkable: incoming.isMarkable,
                 decryptionFailed: incoming.decryptionFailed
             )
@@ -359,9 +386,20 @@ public struct ChatStore: Sendable {
                         WHERE conversation.accountId = ?
                           AND ((? IS NOT NULL AND message.serverId = ?)
                                OR (? IS NOT NULL AND message.stanzaId = ? AND message.senderJid = ?))
+                    ) OR EXISTS (
+                        SELECT 1 FROM message_correction
+                        JOIN message ON message.id = message_correction.messageId
+                        JOIN conversation ON conversation.id = message.conversationId
+                        WHERE conversation.accountId = ?
+                          AND ((? IS NOT NULL AND message_correction.serverId = ?)
+                               OR (? IS NOT NULL AND message_correction.stanzaId = ?
+                                   AND message_correction.senderJid = ?))
                     )
                     """,
-                arguments: [accountId, serverId, serverId, stanzaId, stanzaId, senderJid])
+                arguments: [
+                    accountId, serverId, serverId, stanzaId, stanzaId, senderJid,
+                    accountId, serverId, serverId, stanzaId, stanzaId, senderJid,
+                ])
         }
         return found ?? false
     }
@@ -468,6 +506,7 @@ public struct ChatStore: Sendable {
                        message.direction AS lastDirection,
                        message.status AS lastStatus,
                        message.decryptionFailed AS lastDecryptionFailed,
+                       message.isRetracted AS lastIsRetracted,
                        attachment.id AS lastAttachmentId,
                        attachment.mimeType AS lastAttachmentMime,
                        attachment.fileName AS lastAttachmentName

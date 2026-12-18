@@ -147,6 +147,16 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(list.first?.lastAttachmentKind, .image)
     }
 
+    func testReferencedFileNamesCoverEveryAttachmentWithAFile() async throws {
+        let withFile = AttachmentDraft(url: "", localPath: "A1.jpg", mimeType: "image/jpeg")
+        let remoteOnly = AttachmentDraft(url: "https://up.example.org/b.jpg", mimeType: "image/jpeg")
+        _ = try await store.queueOutgoing(
+            accountId: account.id!, conversationJid: "bob@example.org", kind: .chat, myJid: "me@example.org",
+            stanzaId: "r1", body: "", attachments: [withFile, remoteOnly], now: t0)
+        let names = try await store.referencedFileNames()
+        XCTAssertEqual(names, ["A1.jpg"])
+    }
+
     func testFullTextSearch() async throws {
         _ = try await store.ingest(incoming("s1", body: "Meet me at the café at ten"))
         _ = try await store.ingest(incoming("s2", body: "Buy bread"))

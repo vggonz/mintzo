@@ -38,4 +38,24 @@ public struct AttachmentFiles: Sendable, Equatable {
     public func remove(_ localPath: String) {
         try? FileManager.default.removeItem(at: url(for: localPath))
     }
+
+    /// Deletes the files nothing refers to any more, such as those of messages taken back by their sender or removed
+    /// with their conversation. Files younger than `grace` stay: one may be about to be attached to a message.
+    /// Returns how many were deleted.
+    @discardableResult
+    public func removeUnreferenced(keeping names: Set<String>, olderThan grace: TimeInterval = 3600, now: Date = Date()) -> Int {
+        let manager = FileManager.default
+        guard let urls = try? manager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey])
+        else { return 0 }
+        var removed = 0
+        for url in urls where !names.contains(url.lastPathComponent) {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
+            guard values?.isRegularFile == true, let modified = values?.contentModificationDate,
+                now.timeIntervalSince(modified) > grace
+            else { continue }
+            if (try? manager.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
+    }
 }

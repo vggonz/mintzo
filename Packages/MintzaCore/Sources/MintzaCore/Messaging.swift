@@ -54,6 +54,12 @@ public struct InboundMessage: Sendable, Equatable {
     public var reactions: InboundReactions?
     /// XEP-0066 `<x xmlns='jabber:x:oob'><url/>`: a file the message shares.
     public var oobUrl: String?
+    /// XEP-0308 `<replace id=…/>`: this message is the corrected text of the earlier message with that `id`.
+    public var replaceId: String?
+    /// XEP-0424 `<retract/>`: the sender (or, in a room, a moderator, XEP-0425) takes an earlier message back.
+    public var retraction: InboundRetraction?
+    /// XEP-0424 `<retracted/>`: an archive kept this message's place after it was retracted, without its content.
+    public var isTombstone: Bool
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
@@ -62,7 +68,8 @@ public struct InboundMessage: Sendable, Equatable {
         markerId: String? = nil, isMarkable: Bool = false, chatState: ChatStateKind? = nil,
         isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false,
         subject: String? = nil, invitation: InboundInvitation? = nil, occupantId: String? = nil,
-        reactions: InboundReactions? = nil, oobUrl: String? = nil
+        reactions: InboundReactions? = nil, oobUrl: String? = nil, replaceId: String? = nil,
+        retraction: InboundRetraction? = nil, isTombstone: Bool = false
     ) {
         self.id = id
         self.type = type
@@ -86,6 +93,22 @@ public struct InboundMessage: Sendable, Equatable {
         self.occupantId = occupantId
         self.reactions = reactions
         self.oobUrl = oobUrl
+        self.replaceId = replaceId
+        self.retraction = retraction
+        self.isTombstone = isTombstone
+    }
+}
+
+/// A request to take a message back (XEP-0424).
+public struct InboundRetraction: Sendable, Equatable {
+    /// The `id` of the message in a one-to-one chat; the `stanza-id` assigned by the room in a group.
+    public var targetId: String
+    /// A `<moderated/>` element, which only the room itself may send (XEP-0425).
+    public var isModeration: Bool
+
+    public init(targetId: String, isModeration: Bool = false) {
+        self.targetId = targetId
+        self.isModeration = isModeration
     }
 }
 
@@ -164,6 +187,8 @@ public enum InboundEvent: Sendable, Equatable {
     case invitation(RoomInvitation)
     /// Someone set the reactions they have on a message; `senderKey` tells who (see `ChatStore.applyReactions`).
     case reactions(conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at: Date)
+    /// Someone took a message back. `senderJid` is who may do that (the author), `nil` for a moderator's action.
+    case retraction(conversationJid: String, targetId: String, senderJid: String?)
 }
 
 /// Turns what arrived in a `<message/>` into domain events. Pure, so the rules are covered by Linux tests.
@@ -219,10 +244,22 @@ public struct MessageInterpreter: Sendable {
             if origin == .live { events.append(.roomSubject(roomJid: room, subject: subject.isEmpty ? nil : subject)) }
             return events
         }
+        // Moderation (XEP-0425) comes from the room itself, which is the only one that speaks without a nickname.
+        if let retraction = message.retraction, retraction.isModeration, from.resource == nil {
+            return [.retraction(conversationJid: room, targetId: retraction.targetId, senderJid: nil)]
+        }
         // Messages without a nickname come from the room itself (notices about its configuration), not from a person.
         guard let nick = from.resource else { return [] }
 
         let isMine = roomNicknames[room] == nick
+        if let retraction = message.retraction {
+            // The room reflects our own retraction live; it was applied when the user asked for it.
+            if isMine, origin == .live { return [] }
+            return [.retraction(
+                conversationJid: room, targetId: retraction.targetId, senderJid: isMine ? me.bareString : from.description)]
+        }
+        // Likewise for our own corrections.
+        if isMine, origin == .live, message.replaceId != nil { return [] }
         if let reactions = message.reactions {
             // The room reflects our own reactions live; what the user chose was already stored, and applying the
             // reflection could undo a later choice. Our reactions from the archive come from other devices.
@@ -234,9 +271,12 @@ public struct MessageInterpreter: Sendable {
         }
 
         let unreadable = message.encryption != nil
+        // A tombstone of a correction is covered by the tombstone of the message it corrected.
+        if message.isTombstone, message.replaceId != nil { return [] }
+        let isTombstone = message.isTombstone
         let body = message.body ?? ""
-        guard unreadable || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        let file = unreadable ? nil : Self.sharedFile(in: message)
+        guard unreadable || isTombstone || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let file = unreadable || isTombstone ? nil : Self.sharedFile(in: message)
 
         let archiveId: String?
         let archiveTimestamp: Date?
@@ -260,13 +300,15 @@ public struct MessageInterpreter: Sendable {
             senderJid: isMine ? me.bareString : from.description,
             senderNick: nick,
             direction: isMine ? .outgoing : .incoming,
-            body: unreadable ? "" : file?.remainingBody ?? body,
+            body: unreadable || isTombstone ? "" : file?.remainingBody ?? body,
             sentAt: message.delay ?? archiveTimestamp ?? now,
             isEncrypted: unreadable || message.isDecrypted,
-            countsAsUnread: !isMine && isNew,
+            countsAsUnread: !isMine && isNew && !isTombstone,
             isMarkable: false,
             decryptionFailed: unreadable,
-            attachments: file.map { [$0.draft] } ?? []), acknowledgement: nil))
+            attachments: file.map { [$0.draft] } ?? [],
+            replaces: unreadable ? nil : message.replaceId,
+            isRetracted: isTombstone), acknowledgement: nil))
         return events
     }
 
@@ -304,6 +346,12 @@ public struct MessageInterpreter: Sendable {
                 at: timestamp(of: message, origin: origin, now: now))]
         }
 
+        if let retraction = message.retraction {
+            return [.retraction(
+                conversationJid: peer.bareString, targetId: retraction.targetId,
+                senderJid: direction == .outgoing ? me.bareString : peer.bareString)]
+        }
+
         var events: [InboundEvent] = []
 
         if direction == .incoming {
@@ -321,10 +369,12 @@ public struct MessageInterpreter: Sendable {
         let body = message.body ?? ""
         // Encrypted content we cannot read: the body is only the fallback text for clients without support.
         let unreadable = message.encryption != nil
-        let hasContent = unreadable || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // The tombstone of a correction is covered by the tombstone of the message it corrected.
+        let isTombstone = message.isTombstone && message.replaceId == nil
+        let hasContent = unreadable || isTombstone || (!message.isTombstone && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         if hasContent {
             let stanzaId = message.id ?? message.originId ?? UUID().uuidString
-            let file = unreadable ? nil : Self.sharedFile(in: message)
+            let file = unreadable || isTombstone ? nil : Self.sharedFile(in: message)
             let archiveId: String?
             let archiveTimestamp: Date?
             let isCatchUp: Bool
@@ -353,16 +403,19 @@ public struct MessageInterpreter: Sendable {
                 serverId: archiveId ?? message.stanzaIds[me.bareString],
                 senderJid: direction == .outgoing ? me.bareString : peer.bareString,
                 direction: direction,
-                body: unreadable ? "" : file?.remainingBody ?? body,
+                body: unreadable || isTombstone ? "" : file?.remainingBody ?? body,
                 sentAt: message.delay ?? archiveTimestamp ?? now,
                 isEncrypted: unreadable || message.isDecrypted,
-                countsAsUnread: direction == .incoming && isNew,
+                countsAsUnread: direction == .incoming && isNew && !isTombstone,
                 // Nothing was read, so nothing may be reported as read.
-                isMarkable: message.isMarkable && !unreadable,
+                isMarkable: message.isMarkable && !unreadable && !isTombstone,
                 decryptionFailed: unreadable,
-                attachments: file.map { [$0.draft] } ?? [])
+                attachments: file.map { [$0.draft] } ?? [],
+                replaces: unreadable ? nil : message.replaceId,
+                isRetracted: isTombstone)
             // Nor is it acknowledged as received: the sender would believe the message got through.
-            let ack = unreadable ? nil : acknowledgement(for: message, peer: peer, direction: direction, origin: origin)
+            let ack = unreadable || isTombstone
+                ? nil : acknowledgement(for: message, peer: peer, direction: direction, origin: origin)
             events.append(.message(incoming, acknowledgement: ack))
         }
 

@@ -65,12 +65,15 @@ public struct RoomFeatures: Sendable, Equatable {
     public var isPersistent = false
     /// The room answered service discovery, so the flags above are what it really says and not just a guess.
     public var isDiscovered = false
+    /// The room lets moderators take down other people's messages (XEP-0425).
+    public var supportsModeration = false
 
     public var supportsArchive: Bool { archiveVersion != nil }
 
     public init(
         name: String? = nil, archiveVersion: String? = nil, isMembersOnly: Bool = false, isNonAnonymous: Bool = false,
-        isPasswordProtected: Bool = false, isPersistent: Bool = false, isDiscovered: Bool = false
+        isPasswordProtected: Bool = false, isPersistent: Bool = false, isDiscovered: Bool = false,
+        supportsModeration: Bool = false
     ) {
         self.name = name
         self.archiveVersion = archiveVersion
@@ -79,6 +82,7 @@ public struct RoomFeatures: Sendable, Equatable {
         self.isPasswordProtected = isPasswordProtected
         self.isPersistent = isPersistent
         self.isDiscovered = isDiscovered
+        self.supportsModeration = supportsModeration
     }
 }
 
@@ -99,6 +103,11 @@ public struct RoomInfo: Sendable, Equatable {
     public var me: RoomOccupant? {
         guard let nickname else { return nil }
         return occupants.first { $0.nickname == nickname }
+    }
+
+    /// Whether we may take down other people's messages here: the room offers it and we are a moderator.
+    public var canModerate: Bool {
+        isJoined && features.supportsModeration && me?.role == .moderator
     }
 
     /// Whether this occupant list lets us invite people. Open rooms accept anyone's invitation; members-only

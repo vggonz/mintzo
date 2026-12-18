@@ -58,6 +58,11 @@ final class FileTransfer {
         self.session = URLSession(configuration: configuration)
     }
 
+    /// Deletes files that are no longer needed, by their names in the files directory.
+    func removeFiles(_ names: [String]) {
+        for name in names { files.remove(name) }
+    }
+
     // MARK: Upload
 
     /// Puts the file on the server's upload service. With `encrypted`, what is uploaded is AES-256-GCM ciphertext and

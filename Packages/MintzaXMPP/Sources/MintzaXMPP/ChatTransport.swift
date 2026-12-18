@@ -269,6 +269,10 @@ final class ChatTransport {
             case .reactions(let jid, let target, let sender, let emojis, let date):
                 _ = try await store.applyReactions(
                     accountId: accountId, conversationJid: jid, target: target, senderKey: sender, emojis: emojis, at: date)
+            case .retraction(let jid, let target, let sender):
+                let result = try await store.applyRetraction(
+                    accountId: accountId, conversationJid: jid, targetId: target, senderJid: sender)
+                if case .retracted(_, let files) = result { transfer.removeFiles(files) }
             case .delivered(let jid, let id):
                 try await store.applyDeliveryStatus(accountId: accountId, conversationJid: jid, stanzaId: id, status: .delivered)
             case .displayed(let jid, let id):
@@ -425,6 +429,47 @@ final class ChatTransport {
                     if item.message.isEncrypted { scheduleFlushRetry() }
                     return
                 }
+            }
+            await flushActions()
+        }
+    }
+
+    /// Sends the corrections and retractions the user made, once the messages they refer to are out.
+    private func flushActions() async {
+        let actions: [PendingMessageAction]
+        do {
+            actions = try await store.pendingActions(accountId: accountId)
+        } catch {
+            log("Could not read the pending changes: \(error.localizedDescription)")
+            return
+        }
+        for pending in actions {
+            guard isConnected else { return }
+            let isRoom = pending.conversationKind == .groupchat
+            // A change to a message in a room we are not in stays queued; joining the room flushes it.
+            let isReachable = isRoom ? joinedRooms.contains(pending.conversationJid) : pending.conversationKind == .chat
+            guard isReachable else { continue }
+            do {
+                switch pending.action.kind {
+                case .correction:
+                    var members: [String] = []
+                    if isRoom, pending.targetIsEncrypted {
+                        guard let groupRecipients else { throw OMEMOSendFailure.unavailable }
+                        members = try await groupRecipients(pending.conversationJid)
+                    }
+                    let uncovered = try await messageModule.sendCorrection(pending, members: members)
+                    if isRoom, pending.targetIsEncrypted { groupEncryptionGaps?(pending.conversationJid, uncovered) }
+                case .retraction:
+                    try await messageModule.sendRetraction(pending)
+                }
+                try await store.completeAction(id: pending.action.id ?? 0)
+            } catch let failure as OMEMOSendFailure {
+                // It stays queued, for when the keys or the trust that are missing are sorted out; nothing is sent in the clear.
+                log("A correction was not sent: \(failure.code)")
+            } catch {
+                log("Could not send a change to a message: \(error.localizedDescription)")
+                if pending.targetIsEncrypted { scheduleFlushRetry() }
+                return
             }
         }
     }

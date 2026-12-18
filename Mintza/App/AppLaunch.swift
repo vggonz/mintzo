@@ -45,6 +45,7 @@ final class AppLaunch {
             self.store = store
             attachmentFiles = try Self.openAttachmentFiles()
             avatarFiles = try Self.openAvatarFiles()
+            await sweepAttachmentFiles(olderThan: 3600)
             let accounts = try await store.accounts()
             suggestedAddress = accounts.first?.jid ?? ""
             for account in accounts {
@@ -111,11 +112,21 @@ final class AppLaunch {
         await session.stop()
         CredentialVault.delete(for: model.myJid)
         try? await model.store.removeAccount(id: model.accountId)
+        await sweepAttachmentFiles(olderThan: 0)
         if let avatarFiles { try? FileManager.default.removeItem(at: avatarFiles.directory) }
         avatarFiles = try? Self.openAvatarFiles()
         suggestedAddress = model.myJid
         isSigningOut = false
         phase = .needsLogin
+    }
+
+    // MARK: Files
+
+    /// Deletes the files no message refers to any more (taken back by their sender, or left by a removed account).
+    /// Files younger than `grace` seconds stay, as one may be about to be attached.
+    private func sweepAttachmentFiles(olderThan grace: TimeInterval) async {
+        guard let store, let files = attachmentFiles, let names = try? await store.referencedFileNames() else { return }
+        await Task.detached(priority: .utility) { files.removeUnreferenced(keeping: names, olderThan: grace) }.value
     }
 
     // MARK: Demo

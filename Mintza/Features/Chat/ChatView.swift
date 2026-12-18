@@ -9,6 +9,7 @@ struct ChatView: View {
     @State private var showsEncryptionDetails = false
     @State private var showsGroupInfo = false
     @State private var confirmsBlock = false
+    @State private var deletion: PendingDeletion?
     @State private var callFailure: CallManager.StartFailure?
     @State private var prependAnchor: (first: String, last: String?)?
     @Environment(\.dismiss) private var dismiss
@@ -29,14 +30,7 @@ struct ChatView: View {
                         case .daySeparator(let day):
                             DaySeparatorView(day: day)
                         case .message(let item):
-                            MessageBubbleView(
-                                item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
-                                peerName: viewModel.conversation.displayTitle,
-                                allowsReactions: viewModel.model.canReact(to: item.row, in: viewModel.conversation),
-                                onRetry: { unencrypted in viewModel.retry(item.row, unencrypted: unencrypted) }
-                            ) { emoji in
-                                viewModel.react(emoji, to: item.row)
-                            }
+                            bubble(for: item)
                         }
                     }
                 }
@@ -75,7 +69,9 @@ struct ChatView: View {
                     onSend: { viewModel.send() },
                     onRecord: { viewModel.startRecording() },
                     onSendRecording: { viewModel.finishRecording() },
-                    onCancelRecording: { viewModel.cancelRecording() })
+                    onCancelRecording: { viewModel.cancelRecording() },
+                    isEditing: viewModel.isEditing,
+                    onCancelEdit: { viewModel.cancelEdit() })
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -97,6 +93,22 @@ struct ChatView: View {
             Button("Block", role: .destructive) { viewModel.block() }
         } message: {
             Text("The server stops delivering their messages and calls. They are not told.")
+        }
+        .confirmationDialog(
+            "Delete this message?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+            titleVisibility: .visible, presenting: deletion
+        ) { pending in
+            Button("Delete", role: .destructive) {
+                switch pending.kind {
+                case .own: viewModel.retract(pending.row)
+                case .moderation: viewModel.moderate(pending.row)
+                }
+            }
+        } message: { pending in
+            switch pending.kind {
+            case .own: Text("It disappears here at once. Contacts whose app supports it will no longer see it.")
+            case .moderation: Text("As a moderator you remove it for everyone in the group.")
+            }
         }
         .sheet(isPresented: $showsAttachments) {
             AttachmentSheet { viewModel.attach($0) }
@@ -129,6 +141,26 @@ struct ChatView: View {
         .onDisappear {
             viewModel.disappeared()
             viewModel.model.chatDidDisappear(jid: viewModel.conversation.jid)
+        }
+    }
+
+    @ViewBuilder
+    private func bubble(for item: TimelineMessage) -> some View {
+        let row = item.row
+        let conversation = viewModel.conversation
+        let canEdit = row.id == viewModel.editableMessageId && viewModel.canCompose
+        let deleteKind: PendingDeletion.Kind? =
+            row.canRetract ? .own : viewModel.model.canModerate(row, in: conversation) ? .moderation : nil
+        let onEdit: (() -> Void)? = canEdit ? { viewModel.beginEdit(row) } : nil
+        let onDelete: (() -> Void)? = deleteKind.map { kind in { deletion = PendingDeletion(row: row, kind: kind) } }
+        MessageBubbleView(
+            item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
+            peerName: conversation.displayTitle,
+            allowsReactions: viewModel.model.canReact(to: row, in: conversation),
+            onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
+            onEdit: onEdit, onDelete: onDelete
+        ) { emoji in
+            viewModel.react(emoji, to: row)
         }
     }
 
@@ -236,6 +268,13 @@ struct ChatView: View {
             Image(systemName: "ellipsis.circle")
         }
     }
+}
+
+/// A deletion waiting for the user's confirmation: our own message taken back, or somebody else's taken down by a moderator.
+private struct PendingDeletion {
+    enum Kind { case own, moderation }
+    let row: MessageRow
+    let kind: Kind
 }
 
 private struct DaySeparatorView: View {

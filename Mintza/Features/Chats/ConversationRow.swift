@@ -59,7 +59,10 @@ struct ConversationRow: View {
                     StatusIcon(status: status)
                         .foregroundStyle(status == .displayed ? Color.accentColor : Color.secondary)
                 }
-                if item.lastDecryptionFailed {
+                if item.lastIsRetracted {
+                    Text("This message was deleted").italic()
+                        .lineLimit(2)
+                } else if item.lastDecryptionFailed {
                     Text("Encrypted message").italic()
                         .lineLimit(2)
                 } else if item.lastAttachmentKind != nil || item.lastBody?.isEmpty == false {

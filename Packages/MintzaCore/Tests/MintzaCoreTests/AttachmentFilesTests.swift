@@ -18,6 +18,23 @@ final class AttachmentFilesTests: XCTestCase {
         XCTAssertEqual(files.url(for: "../../etc/passwd").path, "/var/mintza/Attachments/passwd")
     }
 
+    func testFilesNobodyRefersToAreSweptButNewOnesAndReferencedOnesStay() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let real = AttachmentFiles(directory: directory)
+        try real.prepare()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for name in ["kept.bin", "orphan.bin", "fresh.bin"] { try Data(count: 1).write(to: real.url(for: name)) }
+        let old = Date().addingTimeInterval(-7200)
+        for name in ["kept.bin", "orphan.bin"] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: real.url(for: name).path)
+        }
+
+        XCTAssertEqual(real.removeUnreferenced(keeping: ["kept.bin"]), 1)
+        XCTAssertTrue(real.exists("kept.bin"))
+        XCTAssertFalse(real.exists("orphan.bin"))
+        XCTAssertTrue(real.exists("fresh.bin"), "a file that just arrived may still be about to be attached")
+    }
+
     func testStoredFilesAreFoundByName() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let real = AttachmentFiles(directory: directory)

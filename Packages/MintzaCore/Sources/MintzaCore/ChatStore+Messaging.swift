@@ -122,6 +122,14 @@ extension ChatStore {
         }
     }
 
+    /// The names of every file some attachment still points at, in any account.
+    public func referencedFileNames() async throws -> Set<String> {
+        try await database.writer.read { db in
+            let paths = try String.fetchAll(db, sql: "SELECT localPath FROM attachment WHERE localPath IS NOT NULL")
+            return Set(paths.map { ($0 as NSString).lastPathComponent })
+        }
+    }
+
     // MARK: Archive synchronisation (XEP-0313)
 
     public func archiveAnchor(accountId: Int64) async throws -> String? {

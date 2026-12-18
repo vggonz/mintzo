@@ -306,6 +306,7 @@ public final class RoomService {
             features.isPasswordProtected = advertised.contains("muc_passwordprotected")
             features.isPersistent = advertised.contains("muc_persistent")
             features.isDiscovered = true
+            features.supportsModeration = advertised.contains("urn:xmpp:message-moderate:1")
             return features
         } catch {
             log("Could not read the features of \(room): \(error.localizedDescription)")
@@ -545,6 +546,18 @@ public final class RoomService {
         guard info(for: room).isJoined else { throw RoomError.notJoined }
         let text = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         try await client.module(.muc).setRoomSubject(roomJid: BareJID(room), newSubject: text.isEmpty ? nil : text)
+    }
+
+    // MARK: Moderation
+
+    /// Takes down somebody else's message for everyone (XEP-0425). The room announces it to all occupants, us
+    /// included, and the message is replaced when that notice arrives. `serverId` is the id the room gave it.
+    public func moderate(serverId: String, in room: String, reason: String?) async throws {
+        guard isConnected else { throw RoomError.offline }
+        let current = info(for: room)
+        guard current.isJoined else { throw RoomError.notJoined }
+        guard current.canModerate else { throw RoomError.notAllowed }
+        try await transport.messageModule.moderate(room: room, stanzaId: serverId, reason: reason)
     }
 
     // MARK: Invitations

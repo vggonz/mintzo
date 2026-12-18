@@ -375,6 +375,56 @@ final class AppModel {
         await session?.loadEarlierMessages(with: jid) ?? false
     }
 
+    // MARK: Editing, deleting and moderating
+
+    /// Changes the text of a message we sent and tells the other side (XEP-0308).
+    func edit(messageId: Int64, text: String) async {
+        do {
+            try await store.editOutgoing(messageId: messageId, body: text)
+        } catch MessageActionError.emptyBody {
+            return
+        } catch MessageActionError.notAllowed {
+            errorMessage = String(localized: "This message can't be edited.")
+            return
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        session?.sendQueuedMessages()
+    }
+
+    /// Takes back a message we sent (XEP-0424). Its text is removed here at once and the files it carried are deleted.
+    func retract(_ row: MessageRow) async {
+        guard let id = row.message.id else { return }
+        await perform {
+            let files = try await store.retractOutgoing(messageId: id)
+            for name in files { attachments.files.remove(name) }
+        }
+        session?.sendQueuedMessages()
+    }
+
+    /// Whether we are a moderator of the group and the room can take somebody else's message down for everyone.
+    func canModerate(_ row: MessageRow, in conversation: Conversation) -> Bool {
+        guard conversation.kind == .groupchat, row.message.direction == .incoming, !row.message.isRetracted,
+            row.message.serverId != nil
+        else { return false }
+        return roomInfo(for: conversation.jid)?.canModerate ?? false
+    }
+
+    /// Takes down somebody else's message for everyone in the group (XEP-0425). The room's notice replaces the text.
+    func moderate(_ row: MessageRow, in conversation: Conversation) async {
+        guard let rooms, let serverId = row.message.serverId else { return }
+        do {
+            try await rooms.moderate(serverId: serverId, in: conversation.jid, reason: nil)
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = groupErrorText(error)
+        }
+    }
+
     func setComposing(_ composing: Bool, with jid: String) {
         session?.setComposing(composing, with: jid)
     }
@@ -424,6 +474,7 @@ final class AppModel {
 
     /// Whether the other side can know the message: queued or failed messages and unarchived room messages cannot be reacted to.
     func canReact(to row: MessageRow, in conversation: Conversation) -> Bool {
+        if row.message.isRetracted { return false }
         if isDemo { return true }
         if conversation.kind == .groupchat, row.message.serverId == nil { return false }
         if row.message.direction == .outgoing { return row.message.status != .pending && row.message.status != .failed }

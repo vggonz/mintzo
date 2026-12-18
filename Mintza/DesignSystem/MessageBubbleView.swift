@@ -11,6 +11,9 @@ struct MessageBubbleView: View {
     var allowsReactions = true
     /// Called for a failed message; the flag asks to send it without encryption.
     var onRetry: ((_ unencrypted: Bool) -> Void)?
+    /// Present when the message can be edited or deleted (taken back, or taken down by a moderator).
+    var onEdit: (() -> Void)?
+    var onDelete: (() -> Void)?
     let onReact: (String) -> Void
 
     private var row: MessageRow { item.row }
@@ -114,6 +117,16 @@ struct MessageBubbleView: View {
                     Button(role: .destructive) { onRetry(true) } label: {
                         Label("Send without encryption", systemImage: "lock.open")
                     }
+                }
+            }
+            if let onEdit {
+                Button(action: onEdit) {
+                    Label("Edit", systemImage: "pencil")
+                }
+            }
+            if let onDelete {
+                Button(role: .destructive, action: onDelete) {
+                    Label("Delete", systemImage: "trash")
                 }
             }
         }

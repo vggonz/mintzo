@@ -20,8 +20,13 @@ final class ChatViewModel {
     private(set) var visibleLimit = ChatViewModel.pageSize
     var draft = ""
     let recorder = VoiceRecorder()
+    /// The message whose text is being changed in the composer, if any.
+    private(set) var editing: MessageRow?
+    /// The only message that offers Edit: the last one we sent.
+    private(set) var editableMessageId: Int64?
 
     @ObservationIgnored private var lastMarkedReadMessageId: Int64?
+    @ObservationIgnored private var stashedDraft = ""
     @ObservationIgnored private var loadedRows = 0
     @ObservationIgnored private var archiveHasMore = true
     @ObservationIgnored private var isComposing = false
@@ -126,6 +131,8 @@ final class ChatViewModel {
             {
                 loadedRows = rows.count
                 entries = MessageTimeline.build(rows: rows, isGroup: isGroup)
+                editableMessageId = MessageRow.editableMessageId(in: rows)
+                if let editing, !rows.contains(where: { $0.id == editing.id && $0.canEdit }) { cancelEdit() }
                 if let last = rows.last, last.message.direction == .incoming, last.id != lastMarkedReadMessageId,
                     model.isAppActive
                 {
@@ -152,9 +159,45 @@ final class ChatViewModel {
 
     func send() {
         let text = draft
+        if let editing {
+            cancelEdit()
+            guard let id = editing.message.id else { return }
+            Task { await model.edit(messageId: id, text: text) }
+            return
+        }
         draft = ""
         let conversation = conversation
         Task { await model.send(text, to: conversation) }
+    }
+
+    // MARK: Editing and deleting
+
+    var isEditing: Bool { editing != nil }
+
+    /// Puts the text of the message in the composer; sending then replaces it instead of adding a message.
+    func beginEdit(_ row: MessageRow) {
+        guard row.canEdit else { return }
+        stopComposing()
+        if editing == nil { stashedDraft = draft }
+        editing = row
+        draft = row.message.body
+    }
+
+    /// Leaves the edit and gives back what was being typed before it started.
+    func cancelEdit() {
+        guard editing != nil else { return }
+        editing = nil
+        draft = stashedDraft
+        stashedDraft = ""
+    }
+
+    func retract(_ row: MessageRow) {
+        Task { await model.retract(row) }
+    }
+
+    func moderate(_ row: MessageRow) {
+        let conversation = conversation
+        Task { await model.moderate(row, in: conversation) }
     }
 
     func disappeared() {
@@ -223,7 +266,7 @@ final class ChatViewModel {
 
     /// Announces "typing" to the contact while the draft changes, and "paused" a few seconds after the last edit.
     func draftChanged() {
-        guard !model.isDemo else { return }
+        guard !model.isDemo, editing == nil else { return }
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             stopComposing()
             return

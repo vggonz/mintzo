@@ -303,6 +303,14 @@
     "No blocked contacts" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "No hay contactos bloqueados" } } } },
     "Blocked people can't reach you and don't see when you are online. They are not told." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Las personas bloqueadas no pueden contactar contigo ni ven cuándo estás en línea. No se les avisa." } } } },
     "Block an address" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Bloquear una dirección" } } } },
+    "Edit" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Editar" } } } },
+    "Editing message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Editando mensaje" } } } },
+    "Cancel editing" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Cancelar edición" } } } },
+    "Save changes" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardar cambios" } } } },
+    "Delete this message?" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "¿Eliminar este mensaje?" } } } },
+    "It disappears here at once. Contacts whose app supports it will no longer see it." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Desaparece aquí al instante. Los contactos cuya app lo admita dejarán de verlo." } } } },
+    "As a moderator you remove it for everyone in the group." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Como moderador, lo eliminas para todos los miembros del grupo." } } } },
+    "This message can't be edited." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Este mensaje no se puede editar." } } } },
     "You: %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Tú: %@" } } } }
   },
   "version" : "1.0"

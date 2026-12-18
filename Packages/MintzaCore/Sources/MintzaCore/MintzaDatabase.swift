@@ -241,6 +241,27 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v10_message_action") { db in
+            // Edits and deletions of sent messages that still have to reach the other side (XEP-0308, XEP-0424).
+            // `stanzaId` is the id of the stanza that carries the action, so a retry reuses it.
+            try db.create(table: "message_action") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("messageId", .integer).notNull().indexed().references("message", onDelete: .cascade)
+                t.column("kind", .text).notNull()
+                t.column("stanzaId", .text).notNull()
+                t.column("body", .text)
+                t.column("createdAt", .datetime).notNull()
+            }
+            // The corrections already applied, so a copy from the archive, a carbon or a reflection is recognised and
+            // does not turn into a message of its own (an encrypted one cannot even be decrypted twice).
+            try db.create(table: "message_correction") { t in
+                t.column("messageId", .integer).notNull().indexed().references("message", onDelete: .cascade)
+                t.column("stanzaId", .text).notNull().indexed()
+                t.column("serverId", .text).indexed()
+                t.column("senderJid", .text).notNull()
+            }
+        }
+
         return migrator
     }
 }

@@ -21,10 +21,17 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
     private static let mucUserNamespace = "http://jabber.org/protocol/muc#user"
     private static let reactionsNamespace = "urn:xmpp:reactions:0"
     private static let outOfBandNamespace = "jabber:x:oob"
+    private static let correctionNamespace = "urn:xmpp:message-correct:0"
+    private static let retractionNamespace = "urn:xmpp:message-retract:1"
+    private static let moderationNamespace = "urn:xmpp:message-moderate:1"
+    private static let fallbackNamespace = "urn:xmpp:fallback:0"
 
     let criteria = Criteria.name("message")
     // Chat states are advertised by ChatStateNotificationsModule.
-    let features = ["urn:xmpp:receipts", "urn:xmpp:chat-markers:0", "urn:xmpp:reactions:0"]
+    let features = [
+        "urn:xmpp:receipts", "urn:xmpp:chat-markers:0", "urn:xmpp:reactions:0", "urn:xmpp:message-correct:0",
+        "urn:xmpp:message-retract:1",
+    ]
 
     /// Called on Martin's queue for each message; it must only hand the work over.
     private let onInbound: @Sendable (InboundMessage, MessageOrigin) -> Void
@@ -167,7 +174,20 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             invitation: invitation(in: message),
             occupantId: message.element.findChild(name: "occupant-id", xmlns: "urn:xmpp:occupant-id:0")?.getAttribute("id"),
             reactions: reactions(in: message),
-            oobUrl: message.element.findChild(name: "x", xmlns: outOfBandNamespace)?.findChild(name: "url")?.value)
+            oobUrl: message.element.findChild(name: "x", xmlns: outOfBandNamespace)?.findChild(name: "url")?.value,
+            replaceId: message.element.findChild(name: "replace", xmlns: correctionNamespace)?.getAttribute("id")
+                .flatMap { $0.isEmpty ? nil : $0 },
+            retraction: retraction(in: message),
+            isTombstone: message.element.findChild(name: "retracted", xmlns: retractionNamespace) != nil)
+    }
+
+    /// XEP-0424 (and XEP-0425 for a room taking a message down): a request to take a message back.
+    private static func retraction(in message: Martin.Message) -> InboundRetraction? {
+        guard let element = message.element.findChild(name: "retract", xmlns: retractionNamespace),
+            let target = element.getAttribute("id"), !target.isEmpty
+        else { return nil }
+        return InboundRetraction(
+            targetId: target, isModeration: element.findChild(name: "moderated", xmlns: moderationNamespace) != nil)
     }
 
     /// XEP-0444: the full set of emojis one person has on one message.
@@ -239,29 +259,91 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
                 message.addChild(oob)
             }
         }
-        if item.kind == .groupchat {
-            // Receipts and markers would make every occupant answer; the room's reflection confirms delivery.
+        // In a room receipts and markers would make every occupant answer; the room's reflection confirms delivery.
+        if item.kind != .groupchat {
+            message.messageDelivery = .request
+            message.isMarkable = true
+            message.chatState = .active
+        }
+        return try await transmit(
+            message, to: item.conversationJid, kind: item.kind, encrypted: item.message.isEncrypted, members: members)
+    }
+
+    /// Writes a message to a person or a room, encrypting it first when asked to. It is never sent in the clear
+    /// when encryption was asked for. The result lists the members of a room it could not be encrypted for.
+    private func transmit(
+        _ message: Martin.Message, to conversation: String, kind: ConversationKind, encrypted: Bool, members: [String]
+    ) async throws -> [String] {
+        if kind == .groupchat {
             message.type = .groupchat
-            guard item.message.isEncrypted else {
+            guard encrypted else {
                 try await write(stanza: message)
                 return []
             }
             guard let omemo else { throw OMEMOSendFailure.unavailable }
-            let encrypted = try await omemo.encryptGroup(message, to: members)
-            try await write(stanza: encrypted.message)
-            return encrypted.uncovered
+            let result = try await omemo.encryptGroup(message, to: members)
+            try await write(stanza: result.message)
+            return result.uncovered
         }
         message.type = .chat
-        message.messageDelivery = .request
-        message.isMarkable = true
-        message.chatState = .active
-        if item.message.isEncrypted {
+        if encrypted {
             guard let omemo else { throw OMEMOSendFailure.unavailable }
-            try await write(stanza: try await omemo.encrypt(message, to: item.conversationJid))
+            try await write(stanza: try await omemo.encrypt(message, to: conversation))
         } else {
             try await write(stanza: message)
         }
         return []
+    }
+
+    /// Replaces the text of a message we sent (XEP-0308). The correction carries its own id and names the original's;
+    /// in an encrypted conversation it is encrypted too, and the reference stays readable next to the payload.
+    @discardableResult
+    func sendCorrection(_ pending: PendingMessageAction, members: [String] = []) async throws -> [String] {
+        let message = Martin.Message()
+        message.to = Martin.JID(pending.conversationJid)
+        message.id = pending.action.stanzaId
+        message.originId = pending.action.stanzaId
+        message.body = pending.action.body
+        let replace = Element(name: "replace", xmlns: Self.correctionNamespace)
+        replace.setAttribute("id", value: pending.targetStanzaId)
+        message.addChild(replace)
+        return try await transmit(
+            message, to: pending.conversationJid, kind: pending.conversationKind, encrypted: pending.targetIsEncrypted,
+            members: members)
+    }
+
+    /// Takes a message we sent back (XEP-0424). It names no content, so it travels in the clear like a reaction; the
+    /// body is only for clients that do not know the element (XEP-0428). A room knows the message by the id it gave it.
+    func sendRetraction(_ pending: PendingMessageAction) async throws {
+        let isRoom = pending.conversationKind == .groupchat
+        let message = Martin.Message()
+        message.to = Martin.JID(pending.conversationJid)
+        message.type = isRoom ? .groupchat : .chat
+        message.id = pending.action.stanzaId
+        let retract = Element(name: "retract", xmlns: Self.retractionNamespace)
+        retract.setAttribute("id", value: isRoom ? pending.targetServerId ?? pending.targetStanzaId : pending.targetStanzaId)
+        message.addChild(retract)
+        let fallback = Element(name: "fallback", xmlns: Self.fallbackNamespace)
+        fallback.setAttribute("for", value: Self.retractionNamespace)
+        message.addChild(fallback)
+        message.body = "/me retracted a previous message, but it's unsupported by your client."
+        message.hints = [.store]
+        try await write(stanza: message)
+    }
+
+    /// Asks a room to take down a message for everyone (XEP-0425). `stanzaId` is the id the room assigned to it.
+    func moderate(room: String, stanzaId: String, reason: String?) async throws {
+        let iq = Iq()
+        iq.type = .set
+        iq.to = Martin.JID(room)
+        let moderate = Element(name: "moderate", xmlns: Self.moderationNamespace)
+        moderate.setAttribute("id", value: stanzaId)
+        moderate.addChild(Element(name: "retract", xmlns: Self.retractionNamespace))
+        if let reason = reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            moderate.addChild(Element(name: "reason", cdata: reason))
+        }
+        iq.addChild(moderate)
+        try await write(iq: iq)
     }
 
     /// Sends the full set of reactions we have on a message (XEP-0444). The target is the message's `id` in a

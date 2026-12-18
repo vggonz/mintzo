@@ -10,16 +10,24 @@ struct ComposerView: View {
     var onRecord: () -> Void = {}
     var onSendRecording: () -> Void = {}
     var onCancelRecording: () -> Void = {}
+    /// The text of a message already sent is being changed: the field shows a banner and Send saves the change.
+    var isEditing = false
+    var onCancelEdit: () -> Void = {}
 
     private var canSend: Bool { isEnabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var showsMicrophone: Bool { recorder != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var showsMicrophone: Bool {
+        recorder != nil && !isEditing && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         Group {
             if let recorder, recorder.isRecording {
                 recordingBar(recorder)
             } else {
-                fieldBar
+                VStack(spacing: 6) {
+                    if isEditing { editBanner }
+                    fieldBar
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -27,6 +35,21 @@ struct ComposerView: View {
         .background(.bar)
         .opacity(isEnabled ? 1 : 0.5)
         .allowsHitTesting(isEnabled)
+    }
+
+    private var editBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "pencil")
+            Text("Editing message")
+            Spacer()
+            Button(action: onCancelEdit) {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .accessibilityLabel(Text("Cancel editing"))
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
     }
 
     private var fieldBar: some View {
@@ -37,6 +60,7 @@ struct ComposerView: View {
                     .frame(width: 36, height: 36)
                     .background(Color(uiColor: .tertiarySystemFill), in: Circle())
             }
+            .disabled(isEditing)
             .accessibilityLabel(Text("Attach"))
 
             TextField("Message", text: $text, axis: .vertical)
@@ -54,12 +78,12 @@ struct ComposerView: View {
                 .accessibilityLabel(Text("Record a voice message"))
             } else {
                 Button(action: onSend) {
-                    Image(systemName: "arrow.up.circle.fill")
+                    Image(systemName: isEditing ? "checkmark.circle.fill" : "arrow.up.circle.fill")
                         .font(.system(size: 36))
                         .symbolRenderingMode(.hierarchical)
                 }
                 .disabled(!canSend)
-                .accessibilityLabel(Text("Send"))
+                .accessibilityLabel(isEditing ? Text("Save changes") : Text("Send"))
             }
         }
     }

@@ -386,6 +386,98 @@ final class MessageInterpreterTests: XCTestCase {
             emojis: ["👍"], at: now)])
     }
 
+    // MARK: Corrections and retractions
+
+    func testACorrectionIsAMessageThatNamesTheOneItReplaces() throws {
+        var stanza = message(id: "m2", from: bob, to: me, body: "fixed")
+        stanza.replaceId = "m1"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertEqual(incoming.replaces, "m1")
+        XCTAssertEqual(incoming.stanzaId, "m2")
+    }
+
+    func testAnUnreadableCorrectionIsNotACorrection() throws {
+        var stanza = message(id: "m2", from: bob, to: me, body: "fallback")
+        stanza.replaceId = "m1"
+        stanza.encryption = "eu.siacs.conversations.axolotl"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertNil(incoming.replaces)
+        XCTAssertTrue(incoming.decryptionFailed)
+    }
+
+    func testARetractionFromTheContactIsNotAMessage() {
+        var stanza = message(id: "r1", from: bob, to: me, body: "retracted a message")
+        stanza.retraction = InboundRetraction(targetId: "m1")
+        XCTAssertEqual(
+            interpreter.interpret(stanza, origin: .live, now: now),
+            [.retraction(conversationJid: "bob@example.org", targetId: "m1", senderJid: "bob@example.org")])
+    }
+
+    func testARetractionFromOurOtherDeviceTargetsOurMessage() {
+        var stanza = message(id: "r1", from: me, to: bob, body: nil)
+        stanza.retraction = InboundRetraction(targetId: "m1")
+        XCTAssertEqual(
+            interpreter.interpret(stanza, origin: .carbonSent, now: now),
+            [.retraction(conversationJid: "bob@example.org", targetId: "m1", senderJid: "me@example.org")])
+    }
+
+    func testATombstoneKeepsThePlaceOfAMessageWithoutContentOrAcknowledgement() throws {
+        var stanza = message(from: bob, to: me, body: nil)
+        stanza.isTombstone = true
+        stanza.receiptRequested = true
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(interpreter.interpret(
+            stanza, origin: .archive(id: "A1", timestamp: now, isCatchUp: true), now: now)))
+        XCTAssertTrue(incoming.isRetracted)
+        XCTAssertEqual(incoming.body, "")
+        XCTAssertFalse(incoming.countsAsUnread)
+        XCTAssertNil(ack)
+    }
+
+    func testTheTombstoneOfACorrectionIsIgnored() {
+        var stanza = message(from: bob, to: me, body: nil)
+        stanza.isTombstone = true
+        stanza.replaceId = "m0"
+        XCTAssertTrue(interpreter.interpret(stanza, origin: .archive(id: "A1", timestamp: now, isCatchUp: false), now: now).isEmpty)
+    }
+
+    func testAGroupRetractionFromAnOccupantNamesTheRoomsId() {
+        var stanza = groupMessage("alice", body: nil, id: "r1")
+        stanza.retraction = InboundRetraction(targetId: "S9")
+        XCTAssertEqual(
+            interpreter.interpret(stanza, origin: .live, now: now, roomNicknames: [room.bareString: "me"]),
+            [.retraction(conversationJid: "team@rooms.example.org", targetId: "S9", senderJid: "team@rooms.example.org/alice")])
+    }
+
+    func testOwnGroupRetractionAndCorrectionAreNotAppliedFromTheLiveReflection() {
+        let nicknames = [room.bareString: "me"]
+        var retraction = groupMessage("me", body: nil)
+        retraction.retraction = InboundRetraction(targetId: "S9")
+        XCTAssertTrue(interpreter.interpret(retraction, origin: .live, now: now, roomNicknames: nicknames).isEmpty)
+        XCTAssertEqual(
+            interpreter.interpret(
+                retraction, origin: .archive(id: "A1", timestamp: now, isCatchUp: true), now: now, roomNicknames: nicknames),
+            [.retraction(conversationJid: "team@rooms.example.org", targetId: "S9", senderJid: "me@example.org")])
+
+        var correction = groupMessage("me", body: "fixed", id: "g2")
+        correction.replaceId = "g1"
+        XCTAssertTrue(interpreter.interpret(correction, origin: .live, now: now, roomNicknames: nicknames).isEmpty)
+    }
+
+    func testOnlyTheRoomItselfCanModerate() {
+        var fromRoom = groupMessage(nil, body: nil)
+        fromRoom.retraction = InboundRetraction(targetId: "S9", isModeration: true)
+        XCTAssertEqual(
+            interpreter.interpret(fromRoom, origin: .live, now: now, roomNicknames: [room.bareString: "me"]),
+            [.retraction(conversationJid: "team@rooms.example.org", targetId: "S9", senderJid: nil)])
+
+        var fromOccupant = groupMessage("alice", body: nil)
+        fromOccupant.retraction = InboundRetraction(targetId: "S9", isModeration: true)
+        XCTAssertEqual(
+            interpreter.interpret(fromOccupant, origin: .live, now: now, roomNicknames: [room.bareString: "me"]),
+            [.retraction(conversationJid: "team@rooms.example.org", targetId: "S9", senderJid: "team@rooms.example.org/alice")],
+            "an occupant claiming to moderate is just retracting, which only works on its own messages")
+    }
+
     // MARK: Files
 
     private let secretHex = String(repeating: "ab", count: 44)
