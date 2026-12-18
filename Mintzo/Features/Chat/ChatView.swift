@@ -15,11 +15,18 @@ struct ChatView: View {
     @State private var callFailure: CallManager.StartFailure?
     @State private var prependAnchor: (first: String, last: String?)?
     @State private var isNearBottom = true
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    /// A finger is on the conversation (scrolling it, or pulling the keyboard down).
+    @State private var isDragging = false
+    @FocusState private var composerFocused: Bool
+    @AppStorage(Preferences.reactionPaletteKey) private var reactionPaletteData = Data()
     @Environment(\.dismiss) private var dismiss
 
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
         var distanceFromBottom: CGFloat
+        /// What covers the end of the content: the composer, and the keyboard when it is up.
+        var bottomInset: CGFloat
     }
 
     private var lastEntryIsOutgoing: Bool {
@@ -53,28 +60,41 @@ struct ChatView: View {
                 .padding(.vertical, 8)
             }
             .defaultScrollAnchor(.bottom)
+            .scrollPosition($scrollPosition)
             .scrollDismissesKeyboard(.interactively)
+            .onScrollPhaseChange { _, phase in isDragging = phase == .interacting }
+            // Tapping the conversation takes the keyboard away. Simultaneous, so links, buttons and the long press on
+            // a bubble keep working.
+            .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
             // Stay hidden until the messages are read, so the chat opens already at its end instead of scrolling there.
             .opacity(viewModel.hasLoaded ? 1 : 0)
             .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
                 ScrollMetrics(
                     contentHeight: geometry.contentSize.height,
-                    distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
+                    distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY,
+                    bottomInset: geometry.contentInsets.bottom)
             } action: { old, new in
+                // The composer grew or the keyboard moved: someone at the end of the chat stays at the end instead of
+                // finding the last message under the field.
+                if abs(old.bottomInset - new.bottomInset) >= 1, isNearBottom, !isDragging, viewModel.scrollTarget == nil {
+                    scrollToEnd(animated: true)
+                    return
+                }
                 // Content growing (a new message, an image arriving) doesn't mean the reader moved away from the end.
                 if abs(old.contentHeight - new.contentHeight) < 1 { isNearBottom = new.distanceFromBottom < 200 }
             }
             .onChange(of: viewModel.entries.last?.id) { old, newValue in
                 // While a message is being brought into view, the end of the chat must not take the scroll back.
-                guard let newValue, viewModel.scrollTarget == nil else { return }
+                guard newValue != nil, viewModel.scrollTarget == nil else { return }
                 guard old != nil else {
                     // The chat has just been loaded: land on its newest message without a visible scroll.
-                    withTransaction(Transaction(animation: nil)) { proxy.scrollTo(newValue, anchor: .bottom) }
+                    scrollToEnd(animated: false)
+                    settleAtEnd()
                     return
                 }
                 // Someone reading older messages is not pulled away from them by a new arrival.
                 guard isNearBottom || lastEntryIsOutgoing else { return }
-                withAnimation { proxy.scrollTo(newValue, anchor: .bottom) }
+                scrollToEnd(animated: true)
             }
             .onChange(of: viewModel.scrollTarget) { scrollToTarget(proxy) }
             .onChange(of: viewModel.entries.count) { _, _ in
@@ -98,9 +118,13 @@ struct ChatView: View {
                 }
                 ComposerView(
                     text: $viewModel.draft,
+                    isFocused: $composerFocused,
                     isEnabled: viewModel.canCompose,
                     recorder: viewModel.recorder,
-                    onAttach: { showsAttachments = true },
+                    onAttach: {
+                        composerFocused = false
+                        showsAttachments = true
+                    },
                     onSend: { viewModel.send() },
                     onRecord: { viewModel.startRecording() },
                     onSendRecording: { viewModel.finishRecording() },
@@ -115,15 +139,10 @@ struct ChatView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) { titleView }
-            if !viewModel.isGroup, viewModel.model.calls != nil {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { startCall(.video) } label: { Image(systemName: "video") }
-                        .accessibilityLabel(Text("Video call"))
-                    Button { startCall(.audio) } label: { Image(systemName: "phone") }
-                        .accessibilityLabel(Text("Voice call"))
-                }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !viewModel.isGroup, viewModel.model.calls != nil { callMenu }
+                optionsMenu
             }
-            ToolbarItem(placement: .topBarTrailing) { optionsMenu }
         }
         .callFailureAlert($callFailure)
         .confirmationDialog("Block this contact?", isPresented: $confirmsBlock, titleVisibility: .visible) {
@@ -173,7 +192,6 @@ struct ChatView: View {
         }
         .sheet(isPresented: $showsAttachments) {
             AttachmentSheet { viewModel.attach($0) }
-                .presentationDetents([.height(240)])
         }
         .task(id: viewModel.visibleLimit) { await viewModel.observe() }
         .task {
@@ -232,11 +250,34 @@ struct ChatView: View {
             item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
             peerName: conversation.displayTitle,
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
+            reactionEmojis: ReactionPalette(encoded: reactionPaletteData).emojis,
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
             onEdit: onEdit, onDelete: onDelete, onReply: onReply,
             onShowReplied: { id in Task { await viewModel.reveal(messageId: id) } }
         ) { emoji in
             viewModel.react(emoji, to: row)
+        }
+    }
+
+    /// Scrolls to the very end of the conversation, past the composer. Unlike scrolling to the last row, this counts
+    /// what covers the end of the content and doesn't depend on how tall the rows not yet drawn are guessed to be.
+    private func scrollToEnd(animated: Bool) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.25)) { scrollPosition.scrollTo(edge: .bottom) }
+        } else {
+            withTransaction(Transaction(animation: nil)) { scrollPosition.scrollTo(edge: .bottom) }
+        }
+    }
+
+    /// Rows are measured as they come into view, so the first jump to the end can fall short; this corrects it unless
+    /// the reader has already moved.
+    private func settleAtEnd() {
+        Task { @MainActor in
+            for delay in [80, 250] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard viewModel.scrollTarget == nil, isNearBottom, !isDragging else { return }
+                scrollToEnd(animated: false)
+            }
         }
     }
 
@@ -273,6 +314,17 @@ struct ChatView: View {
         .padding(.vertical, 8)
     }
 
+    /// One button for both kinds of call, so the title keeps the room it needs.
+    private var callMenu: some View {
+        Menu {
+            Button { startCall(.audio) } label: { Label("Voice call", systemImage: "phone") }
+            Button { startCall(.video) } label: { Label("Video call", systemImage: "video") }
+        } label: {
+            Image(systemName: "phone")
+        }
+        .accessibilityLabel(Text("Call"))
+    }
+
     private var titleView: some View {
         Button {
             if viewModel.isGroup { showsGroupInfo = true } else { showsContactProfile = true }
@@ -281,6 +333,8 @@ struct ChatView: View {
                 Text(verbatim: viewModel.conversation.displayTitle)
                     .font(.headline)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text(verbatim: subtitle)
                     .font(.caption)
                     .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)

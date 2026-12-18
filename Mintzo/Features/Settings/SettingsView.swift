@@ -110,6 +110,12 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink("Reaction emojis") { ReactionEmojisView() }
+                } header: {
+                    Text("Chats")
+                }
+
+                Section {
                     Toggle("Show message previews", isOn: $showsPreviews)
                     Text("Notifications appear while Mintzo is open. Push notifications in the background need a paid Apple developer account and will be added later.")
                         .font(.subheadline)

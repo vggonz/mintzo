@@ -13,6 +13,7 @@ final class AppModel {
     /// `nil` in demo mode.
     let session: XMPPAccountSession?
 
+    /// The conversations and contacts as they are shown: people the roster doesn't name carry the name they publish.
     private(set) var conversations: [ConversationListItem] = []
     private(set) var contacts: [Contact] = []
     /// Pending invitations to groups.
@@ -25,6 +26,9 @@ final class AppModel {
     private(set) var isAppActive = true
 
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var storedConversations: [ConversationListItem] = []
+    @ObservationIgnored private var storedContacts: [Contact] = []
+    @ObservationIgnored private var publishedNames: [PeerNameRecord] = []
     @ObservationIgnored private let notifications: LocalNotifications?
     /// Files shared in conversations: where they are on this device and the downloads in progress.
     let attachments: AttachmentCoordinator
@@ -90,10 +94,18 @@ final class AppModel {
         guard observationTasks.isEmpty else { return }
         observationTasks = [
             observe(store.conversationListStream(accountId: accountId)) {
-                $0.conversations = $1
+                $0.storedConversations = $1
+                $0.applyNames()
                 $0.updateBadge()
             },
-            observe(store.contactsStream(accountId: accountId)) { $0.contacts = $1 },
+            observe(store.contactsStream(accountId: accountId)) {
+                $0.storedContacts = $1
+                $0.applyNames()
+            },
+            observe(store.peerNamesStream(accountId: accountId)) {
+                $0.publishedNames = $1
+                $0.applyNames()
+            },
             observe(store.invitationsStream(accountId: accountId)) { $0.invitations = $1 },
         ]
         avatars.start(store: store, accountId: accountId)
@@ -156,6 +168,16 @@ final class AppModel {
     private func updateBadge() {
         guard !isDemo else { return }
         notifications?.setBadge(unreadTotal)
+    }
+
+    /// Roster names win; for contacts without one, and for the conversations with them, the name they publish is shown.
+    /// Nothing here is written back to the roster.
+    private func applyNames() {
+        let directory = PeerDirectory(contacts: storedContacts, published: publishedNames)
+        let resolvedContacts = directory.resolving(storedContacts)
+        if resolvedContacts != contacts { contacts = resolvedContacts }
+        let resolvedConversations = directory.resolving(storedConversations)
+        if resolvedConversations != conversations { conversations = resolvedConversations }
     }
 
     private func handleIncoming(_ notice: IncomingNotice) {

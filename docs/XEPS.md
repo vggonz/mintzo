@@ -54,6 +54,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
 | 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | 🟨 used by avatars, bookmarks and OMEMO; awaiting device test |
 | 0166 | Jingle | Martin (RTP only) | 9 | 🟨 compiled; awaiting device test |
+| 0172 | User Nickname (contact names; PEP `nick` + `nick+notify`, vCard fallback) | Custom (`MintzoNickModule`, `PeerNameService`) | 4 | 🟨 written; awaiting a CI build and device test |
 | 0184 | Message Delivery Receipts | Martin | 4 | 🟨 awaiting device test |
 | 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | 🟨 written; awaiting a CI build and a device test (block from a chat or a contact, list in Settings) |
 | 0198 | Stream Management | Martin | 3 | 🟨 awaiting device test |

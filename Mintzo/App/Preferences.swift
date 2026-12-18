@@ -8,6 +8,8 @@ enum Preferences {
     static let omemoByDefaultKey = "omemoByDefault"
     static let notificationPreviewsKey = "notificationPreviews"
     static let sharesLocalTimeKey = "shareLocalTime"
+    /// The reaction palette as saved by `ReactionPalette.encoded` (read with `ReactionPalette(encoded:)`).
+    static let reactionPaletteKey = "reactionPalette"
     private static let ownStatusKey = "ownStatus"
 
     static var sendsReadMarkers: Bool { bool(readMarkersKey) }

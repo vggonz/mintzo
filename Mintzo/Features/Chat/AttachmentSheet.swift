@@ -22,35 +22,44 @@ struct AttachmentSheet: View {
     @State private var showsDocuments = false
 
     private let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+    /// The sheet is exactly as tall as its choices, whatever the text size.
+    @State private var contentHeight: CGFloat = 300
 
     var body: some View {
-        VStack(spacing: 20) {
-            Text("Attach").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 16) {
+        Grid(horizontalSpacing: 12, verticalSpacing: 24) {
+            GridRow {
                 PhotosPicker(selection: $libraryItem, matching: .any(of: [.images, .videos])) {
-                    tile(title: "Photos", symbol: "photo.on.rectangle")
+                    tile(title: "Photos", symbol: "photo.on.rectangle", color: .indigo)
                 }
                 Button { showsCamera = true } label: {
-                    tile(title: "Camera", symbol: "camera")
+                    tile(title: "Camera", symbol: "camera.fill", color: .pink)
                 }
                 .disabled(!hasCamera)
+                .opacity(hasCamera ? 1 : 0.4)
                 Button { showsDocuments = true } label: {
-                    tile(title: "Files", symbol: "doc")
+                    tile(title: "Files", symbol: "doc.fill", color: .blue)
                 }
+            }
+            GridRow {
                 Button {
                     choose(.voice)
                 } label: {
-                    tile(title: "Voice message", symbol: "mic")
+                    tile(title: "Voice message", symbol: "mic.fill", color: .orange)
                 }
                 Button {
                     choose(.location)
                 } label: {
-                    tile(title: "Location", symbol: "location")
+                    tile(title: "Location", symbol: "location.fill", color: .green)
                 }
             }
-            .buttonStyle(.plain)
         }
-        .padding()
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .padding(.top, 32)
+        .padding(.bottom, 28)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        .presentationDetents([.height(contentHeight)])
+        .presentationDragIndicator(.visible)
         .onChange(of: libraryItem) { _, item in
             if let item { choose(.library(item)) }
         }
@@ -74,14 +83,20 @@ struct AttachmentSheet: View {
         dismiss()
     }
 
-    private func tile(title: LocalizedStringKey, symbol: String) -> some View {
-        VStack(spacing: 6) {
+    private func tile(title: LocalizedStringKey, symbol: String, color: Color) -> some View {
+        VStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.title2)
-                .frame(width: 56, height: 56)
-                .background(Color(uiColor: .tertiarySystemFill), in: Circle())
-            Text(title).font(.caption).multilineTextAlignment(.center)
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 76, height: 76)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .multilineTextAlignment(.center)
+                .lineLimit(2, reservesSpace: true)
         }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
         .foregroundStyle(.primary)
     }
 }

@@ -9,6 +9,8 @@ struct MessageBubbleView: View {
     /// The other side of a one-to-one chat, named in "/me" actions.
     var peerName = ""
     var allowsReactions = true
+    /// The emojis offered in the long-press menu.
+    var reactionEmojis = ReactionPalette.defaultEmojis
     /// Called for a failed message; the flag asks to send it without encryption.
     var onRetry: ((_ unencrypted: Bool) -> Void)?
     /// Present when the message can be edited or deleted (taken back, or taken down by a moderator).
@@ -101,7 +103,7 @@ struct MessageBubbleView: View {
         .contextMenu {
             if allowsReactions {
                 ControlGroup {
-                    ForEach(Theme.quickReactions, id: \.self) { emoji in
+                    ForEach(reactionEmojis, id: \.self) { emoji in
                         Button {
                             onReact(emoji)
                         } label: {

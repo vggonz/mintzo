@@ -12,8 +12,6 @@ enum Theme {
         Color(hue: Double($0) / Double(AvatarStyle.paletteSize), saturation: 0.55, brightness: 0.75)
     }
 
-    static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
-
     static let incomingBubble = Color(uiColor: .secondarySystemBackground)
     static let outgoingBubble = Color.accentColor
 

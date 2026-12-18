@@ -64,6 +64,8 @@ public final class XMPPAccountSession {
     public let calls: CallSignaling
     /// The pictures of contacts (XEP-0084) and ours.
     let avatars: AvatarService
+    /// The names contacts publish for themselves, for the ones the roster doesn't name.
+    let peerNames: PeerNameService
     /// `nil` only if the Signal library could not be set up; the app then has no end-to-end encryption.
     let omemo: OMEMOService?
     /// Our OMEMO keys are published, so contacts can encrypt to us.
@@ -129,7 +131,10 @@ public final class XMPPAccountSession {
         modules.register(MintzoBookmarksModule())
         modules.register(HttpFileUploadModule())
         modules.register(MintzoTimeModule())
-        modules.register(MintzoVCardModule())
+        let nickModule = MintzoNickModule()
+        modules.register(nickModule)
+        let vcardModule = MintzoVCardModule()
+        modules.register(vcardModule)
         modules.register(MintzoRegistrationModule())
         modules.register(MintzoArchivePrefsModule())
         // Calls: the gate reads what Jingle hides, so it comes first; the features must be registered before connecting.
@@ -171,6 +176,8 @@ public final class XMPPAccountSession {
         self.calls = calls
         self.avatars = AvatarService(
             accountId: accountId, ownJid: jid, store: store, module: avatarModule, files: avatarFiles)
+        self.peerNames = PeerNameService(
+            accountId: accountId, ownJid: jid, store: store, nicks: nickModule, vcards: vcardModule)
         self.endpoints = selector
         self.presenceStore = presenceStore
         calls.attach(client: client, presence: presenceStore, capabilities: capabilitiesCache, gate: callGate)
@@ -182,6 +189,7 @@ public final class XMPPAccountSession {
         rooms.log = { [weak self] text in self?.record(text) }
         calls.log = { [weak self] text in Task { @MainActor [weak self] in self?.record(text) } }
         avatars.log = { [weak self] text in self?.record(text) }
+        peerNames.log = { [weak self] text in self?.record(text) }
         observeClient()
     }
 
@@ -223,6 +231,7 @@ public final class XMPPAccountSession {
         pathMonitor.cancel()
         rooms.stop()
         avatars.stop()
+        peerNames.stop()
         await closeStream()
         transport.stop()
         cancellables.removeAll()
@@ -319,6 +328,7 @@ public final class XMPPAccountSession {
         transport.streamStarted(resumed: resumed)
         rooms.streamStarted(resumed: resumed)
         avatars.streamStarted()
+        peerNames.streamStarted()
     }
 
     private func didDisconnect(reason: XMPPClient.State.DisconnectionReason) {
@@ -326,6 +336,7 @@ public final class XMPPAccountSession {
         transport.streamEnded()
         rooms.streamEnded()
         avatars.streamEnded()
+        peerNames.streamEnded()
         let failure = Self.failure(from: reason)
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(attemptStarted))
         record("Disconnected: \(Self.describe(reason)) (\(elapsed) s after the attempt started)")

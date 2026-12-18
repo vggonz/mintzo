@@ -277,6 +277,17 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v13_peer_name") { db in
+            // The name people publish for themselves (XEP-0172 nickname, vCard), for contacts the roster doesn't name.
+            try db.create(table: "peer_name") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("jid", .text).notNull()
+                t.column("name", .text).notNull()
+                t.column("updatedAt", .datetime).notNull()
+                t.primaryKey(["accountId", "jid"])
+            }
+        }
+
         return migrator
     }
 }

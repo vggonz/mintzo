@@ -8,6 +8,8 @@ struct ComposerReply: Equatable {
 
 struct ComposerView: View {
     @Binding var text: String
+    /// Whether the field has the keyboard, so the chat can take it away when the conversation is tapped.
+    var isFocused: FocusState<Bool>.Binding
     var isEnabled = true
     /// Present when the chat can send voice messages: the microphone takes the place of Send while the field is empty.
     var recorder: VoiceRecorder?
@@ -91,6 +93,7 @@ struct ComposerView: View {
             .accessibilityLabel(Text("Attach"))
 
             TextField("Message", text: $text, axis: .vertical)
+                .focused(isFocused)
                 .lineLimit(1...5)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
