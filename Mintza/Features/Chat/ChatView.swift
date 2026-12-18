@@ -9,6 +9,7 @@ struct ChatView: View {
     @State private var showsAttachments = false
     @State private var showsEncryptionDetails = false
     @State private var showsGroupInfo = false
+    @State private var showsContactProfile = false
     @State private var confirmsBlock = false
     @State private var deletion: PendingDeletion?
     @State private var callFailure: CallManager.StartFailure?
@@ -199,6 +200,16 @@ struct ChatView: View {
                     }
             }
         }
+        .sheet(isPresented: $showsContactProfile) {
+            NavigationStack {
+                ContactProfileView(model: viewModel.model, jid: viewModel.conversation.jid)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showsContactProfile = false }
+                        }
+                    }
+            }
+        }
         .onChange(of: viewModel.draft) { viewModel.draftChanged() }
         .onAppear { viewModel.model.chatDidAppear(jid: viewModel.conversation.jid) }
         .onDisappear {
@@ -264,7 +275,7 @@ struct ChatView: View {
 
     private var titleView: some View {
         Button {
-            if viewModel.isGroup { showsGroupInfo = true }
+            if viewModel.isGroup { showsGroupInfo = true } else { showsContactProfile = true }
         } label: {
             VStack(spacing: 0) {
                 Text(verbatim: viewModel.conversation.displayTitle)
@@ -277,12 +288,12 @@ struct ChatView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(!viewModel.isGroup)
     }
 
     private var subtitle: String {
         let conversation = viewModel.conversation
         if viewModel.isPeerTyping { return String(localized: "typing…") }
+        if conversation.kind == .chat, let line = viewModel.model.presence(of: conversation.jid)?.summary { return line }
         if conversation.omemoEnabled && viewModel.model.supportsEncryption { return String(localized: "Encrypted (OMEMO)") }
         if conversation.kind == .groupchat {
             switch viewModel.roomInfo?.phase {
@@ -303,6 +314,8 @@ struct ChatView: View {
         Menu {
             if viewModel.isGroup {
                 Button { showsGroupInfo = true } label: { Label("Group info", systemImage: "info.circle") }
+            } else {
+                Button { showsContactProfile = true } label: { Label("Contact info", systemImage: "person.crop.circle") }
             }
             if viewModel.conversation.isPinned {
                 Button { viewModel.togglePinned() } label: { Label("Unpin", systemImage: "pin.slash") }

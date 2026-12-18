@@ -6,6 +6,7 @@ struct ContactsView: View {
     @State private var searchText = ""
     @State private var showsAddContact = false
     @State private var contactToRemove: Contact?
+    @State private var contactToInspect: Contact?
 
     private var filtered: [Contact] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -29,6 +30,11 @@ struct ContactsView: View {
                     ForEach(filtered) { contact in
                         NavigationLink(value: contact.jid) {
                             contactRow(contact)
+                        }
+                        .contextMenu {
+                            Button { contactToInspect = contact } label: {
+                                Label("Contact info", systemImage: "person.crop.circle")
+                            }
                         }
                         .swipeActions(edge: .leading) {
                             if model.supportsBlocking && !model.isDemo {
@@ -81,6 +87,16 @@ struct ContactsView: View {
             .sheet(isPresented: $showsAddContact) {
                 AddContactSheet(model: model)
             }
+            .sheet(item: $contactToInspect) { contact in
+                NavigationStack {
+                    ContactProfileView(model: model, jid: contact.jid, name: contact.displayName)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { contactToInspect = nil }
+                            }
+                        }
+                }
+            }
             .confirmationDialog(
                 "Remove this contact?", isPresented: Binding(
                     get: { contactToRemove != nil }, set: { if !$0 { contactToRemove = nil } }),
@@ -96,13 +112,17 @@ struct ContactsView: View {
     }
 
     private func contactRow(_ contact: Contact) -> some View {
-        HStack(spacing: 12) {
+        let presence = model.presence(of: contact.jid)
+        return HStack(spacing: 12) {
             AvatarView(
                 name: contact.displayName, seed: contact.jid, size: 44,
-                isOnline: model.onlineJids.contains(contact.jid))
+                isOnline: model.onlineJids.contains(contact.jid), availability: presence?.availability)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: contact.displayName).font(.headline)
                 Text(verbatim: contact.jid).font(.subheadline).foregroundStyle(.secondary)
+                if let line = presence?.summary {
+                    Text(verbatim: line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 if contact.ask {
                     Text("Waiting for approval").font(.caption).foregroundStyle(.orange)
                 }

@@ -105,6 +105,24 @@ final class AppLaunch {
 
     func signOut() async {
         guard case .ready(let model) = phase, let session = model.session else { return }
+        await endSession(of: model, session: session, suggesting: model.myJid)
+    }
+
+    /// Removes the account from the server, then from this device. Nothing local changes when the server refuses.
+    func deleteAccount() async -> AccountFailure? {
+        guard case .ready(let model) = phase, let session = model.session else { return .notOffered }
+        do {
+            try await session.deleteAccountOnServer()
+        } catch let failure as AccountFailure {
+            return failure
+        } catch {
+            return .other(error.localizedDescription)
+        }
+        await endSession(of: model, session: session, suggesting: "")
+        return nil
+    }
+
+    private func endSession(of model: AppModel, session: XMPPAccountSession, suggesting address: String) async {
         isSigningOut = true
         grace.cancel()
         isCallActive = false
@@ -115,7 +133,8 @@ final class AppLaunch {
         await sweepAttachmentFiles(olderThan: 0)
         if let avatarFiles { try? FileManager.default.removeItem(at: avatarFiles.directory) }
         avatarFiles = try? Self.openAvatarFiles()
-        suggestedAddress = model.myJid
+        suggestedAddress = address
+        Preferences.ownStatus = OwnStatus()
         isSigningOut = false
         phase = .needsLogin
     }

@@ -7,6 +7,8 @@ struct AvatarView: View {
     let seed: String
     var size: CGFloat = 48
     var isOnline: Bool?
+    /// Tints the online dot: green, orange for away and red for do not disturb.
+    var availability: Availability?
     @Environment(AvatarStore.self) private var avatars: AvatarStore?
 
     var body: some View {
@@ -16,7 +18,7 @@ struct AvatarView: View {
             .overlay(alignment: .bottomTrailing) {
                 if let isOnline {
                     Circle()
-                        .fill(isOnline ? Color.green : Color.gray)
+                        .fill(isOnline ? (availability?.color ?? Color.green) : Color.gray)
                         .frame(width: size * 0.26, height: size * 0.26)
                         .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
                 }

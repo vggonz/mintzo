@@ -129,12 +129,29 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 
 - **Drafts:** text typed and not sent is stored in `conversation.draft` (migration `v12_draft`) shortly after the user pauses and when the chat is left, so it survives navigation and restarts. The chat list shows it as "Draft: …". While a message is being edited the composer holds that message's text, so the draft kept is the one typed before the edit.
 
+## Status, profile and account management (MintzaCore + MintzaXMPP + app)
+
+- **Own status:** `OwnStatus` (availability + message, `Profile.swift`) is kept in `Preferences.ownStatus` and replayed on every connect by `AppModel.applyProfileSettings()`; `XMPPAccountSession.setOwnStatus` hands it to Martin's `PresenceModule`, which stores it for reconnects. Contacts' presence is `ContactPresence` (availability + status message) and drives the dot colour of `AvatarView`, the line under each contact and the subtitle of a chat.
+- **vCards (XEP-0054 / 0292):** `MintzaVCardModule` reads anyone's card and edits ours. It tries the server's own format first (vcard-temp, which every server and client speaks, or vCard 4) and rewrites our own card from the stored one so fields Mintza doesn't show (photo, postal address…) survive. `ContactCard` (pure Swift) holds the fields the app edits and validates the birthday (`YYYY-MM-DD`).
+- **Entity time (XEP-0202):** `MintzaTimeModule` asks a contact's full JID for its time and answers requests only when *Share my local time* is on (off by default; `Preferences.sharesLocalTime`). `EntityTime` turns the answer into an offset and a local clock shown in *Contact info*.
+- **In-band registration (XEP-0077):** `MintzaRegistrationModule` parses both the legacy fields and data forms into a `RegistrationForm` (`Registration.swift`) and builds the submission. `AccountRegistrar` runs the sign-up before an account exists (an unauthenticated connection to the domain) and reports `AccountFailure` for what the server refuses; forms that need a CAPTCHA or an out-of-band step are shown as unsupported. The same module changes the password and unregisters the signed-in account (`XMPPAccountSession+Profile`); after a password change the Keychain item is updated, and deleting the account also removes the local data like sign-out does.
+- **Archive preferences (XEP-0313 §6):** `ArchivePolicy` (everything, contacts only, nothing) is read and written through the `<prefs/>` IQ, offered only when the server advertises MAM.
+- **UI:** Settings → *Status*, *Manage account*, *Message archive* and *Share my local time*; Profile → *Personal details*; Contacts → *Contact info* (also from the chat title); the sign-in screen has *Create an account*.
+
+## Group administration (MintzaCore + MintzaXMPP + app)
+
+- **Room settings (XEP-0045 §10):** `RoomService.settings(of:)` reads the owner's configuration form into `RoomSettings` (name, description and the flags the room offers: members-only, listed, persistent, who sees addresses, who can invite or change the subject, moderated) and `saveSettings(_:replacing:in:)` sends only what changed. A flag the form doesn't contain is `nil` and its toggle is not shown.
+- **Encryption guard:** `RoomSettings.breaksEncryption(comparedTo:)` is true when a change makes the room unusable for OMEMO (open to anyone, or addresses hidden from everybody); the settings screen warns and asks for confirmation before saving.
+- **Members (§9):** `RoomService.members(of:)` returns owners, admins, members and banned people (`RoomMember`); `setAffiliation(_:of:reason:in:)` changes one. `RoomRank` encodes who may change whom: owners anyone, admins only people below admin and never grant admin or owner. The IQs are raw `Element`s in `MintzaMucModule` because Martin's `RoomAffiliation` has no reason field.
+- **Occupants and the room:** moderators and admins can remove (kick) an occupant, and also ban one when the room shows its address; owners can delete the room (`destroy`), which also leaves it locally.
+- **UI:** Group info → *Group settings* (owners), *Manage members* (admins and owners), swipe actions on occupants, and *Delete group for everyone* (confirmation). Everything shown depends on `RoomInfo.rank`, `canConfigure`, `canManageMembers` and `canRemoveOccupants`; the server remains the authority.
+
 ## App start-up and accounts (Mintza/App)
 
 `AppLaunch` decides what the user sees: `launching` → `needsLogin` (sign-in form) → `ready(AppModel)` (live account or demo). On launch it opens `Application Support/Mintza/mintza.sqlite` and, if an account has a password in the Keychain, connects automatically.
 
 - **Sign-in** connects once without retrying so the form can report the exact failure; only after success is the password saved in the Keychain (`CredentialVault`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) and the account kept in the database. If the Keychain write fails the session still works and the user is warned.
-- **Sign-out** closes the stream, deletes the Keychain item and removes the account (chats and contacts cascade).
+- **Sign-out** closes the stream, deletes the Keychain item and removes the account (chats and contacts cascade). *Delete account* does the same after unregistering from the server.
 - **Demo mode** (`AppModel.session == nil`) uses an in-memory database seeded by `DemoSeeder`, with simulated delivery. It is reachable from the sign-in screen.
 
 ## UI shell (Mintza/)

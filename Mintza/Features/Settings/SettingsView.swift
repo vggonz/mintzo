@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.readMarkersKey) private var sendsReadMarkers = true
     @AppStorage(Preferences.typingStateKey) private var sendsTypingState = true
     @AppStorage(Preferences.notificationPreviewsKey) private var showsPreviews = true
+    @AppStorage(Preferences.sharesLocalTimeKey) private var sharesLocalTime = false
     @State private var confirmsSignOut = false
 
     private var appVersion: String {
@@ -51,12 +52,26 @@ struct SettingsView: View {
                             Text(verbatim: model.connectionStatus.label).font(.subheadline)
                         }
                         .accessibilityElement(children: .combine)
+                        if model.canSetStatus {
+                            NavigationLink { StatusView(model: model) } label: {
+                                LabeledContent("Status") {
+                                    HStack(spacing: 6) {
+                                        Circle().fill(model.ownStatus.availability.color).frame(width: 9, height: 9)
+                                        Text(verbatim: model.ownStatus.statusText ?? model.ownStatus.availability.localizedText)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                        }
                         NavigationLink("Server features") { ServerFeaturesView(model: model) }
                         if model.supportsBlocking {
                             NavigationLink("Blocked contacts") { BlockedContactsView(model: model) }
                         }
                         if model.supportsEncryption {
                             NavigationLink("Encryption keys") { EncryptionDetailsView(model: model, jid: model.myJid) }
+                        }
+                        if model.supportsAccountManagement {
+                            NavigationLink("Manage account") { ManageAccountView(model: model, launch: launch) }
                         }
                         Button("Sign out", role: .destructive) { confirmsSignOut = true }
                             .disabled(launch.isSigningOut)
@@ -73,6 +88,12 @@ struct SettingsView: View {
                     Toggle("Use OMEMO by default", isOn: $omemoByDefault)
                     Toggle("Send read receipts", isOn: $sendsReadMarkers)
                     Toggle("Send typing notifications", isOn: $sendsTypingState)
+                    if !model.isDemo {
+                        Toggle("Share my local time", isOn: $sharesLocalTime)
+                    }
+                    if model.canSetArchivePolicy {
+                        NavigationLink("Message archive") { ArchiveSettingsView(model: model) }
+                    }
                 } header: {
                     Text("Privacy")
                 } footer: {
@@ -82,6 +103,9 @@ struct SettingsView: View {
                             Text("OMEMO couldn't be set up on this device, so messages are protected only by the connection to your server.")
                         }
                         Text("Read receipts and typing notifications are only sent to contacts you share presence with.")
+                        if !model.isDemo {
+                            Text("Sharing your local time lets contacts see what time it is for you.")
+                        }
                     }
                 }
 
@@ -105,6 +129,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .onChange(of: sendsReadMarkers) { model.applyPrivacy() }
             .onChange(of: sendsTypingState) { model.applyPrivacy() }
+            .onChange(of: sharesLocalTime) { model.applyTimeSharing() }
             .confirmationDialog("Sign out of \(model.myJid)?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await launch.signOut() } }
             } message: {

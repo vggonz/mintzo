@@ -86,6 +86,9 @@ public struct ServerCapabilities: Sendable, Equatable {
     public var supportsStreamManagement: Bool { features.contains("urn:xmpp:sm:3") }
     public var supportsPush: Bool { features.contains("urn:xmpp:push:0") }
     public var supportsBlocking: Bool { features.contains("urn:xmpp:blocking") }
+    /// In-band registration (XEP-0077): changing the password and deleting the account.
+    public var supportsRegistration: Bool { features.contains("jabber:iq:register") }
+    public var supportsVCard: Bool { !features.isDisjoint(with: ["vcard-temp", "urn:ietf:params:xml:ns:vcard-4.0"]) }
     /// XEP-0402 servers advertise the `#compat` variants (what Conversations checks) rather than the bare namespace.
     public var supportsBookmarks: Bool {
         !features.isDisjoint(with: ["urn:xmpp:bookmarks:1", "urn:xmpp:bookmarks:1#compat", "urn:xmpp:bookmarks:1#compat-pep"])
@@ -101,6 +104,8 @@ public struct ServerCapabilities: Sendable, Equatable {
             Entry(xep: "XEP-0357", title: "Push notifications", isAvailable: supportsPush),
             Entry(xep: "XEP-0191", title: "Blocking", isAvailable: supportsBlocking),
             Entry(xep: "XEP-0402", title: "Bookmarks", isAvailable: supportsBookmarks),
+            Entry(xep: "XEP-0077", title: "Account management", isAvailable: supportsRegistration),
+            Entry(xep: "XEP-0054", title: "Profiles (vCard)", isAvailable: supportsVCard),
         ]
     }
 

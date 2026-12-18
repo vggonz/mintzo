@@ -15,8 +15,17 @@ struct GroupInfoView: View {
     @State private var showsInvite = false
     @State private var showsJoinSettings = false
     @State private var confirmsLeaving = false
+    @State private var confirmsDeleting = false
+    @State private var pendingRemoval: OccupantRemoval?
     @State private var isWorking = false
     @State private var errorText: String?
+
+    private struct OccupantRemoval: Identifiable {
+        let occupant: RoomOccupant
+        /// Whether the person is also kept out for good, rather than removed for now.
+        let isBan: Bool
+        var id: String { occupant.nickname + (isBan ? "-ban" : "") }
+    }
 
     private var info: RoomInfo { model.roomInfo(for: conversation.jid) ?? RoomInfo() }
     private var isLive: Bool { model.rooms != nil }
@@ -49,6 +58,28 @@ struct GroupInfoView: View {
             Button("Leave group", role: .destructive, action: leave)
         } message: {
             Text("You will stop receiving its messages, and they are removed from this device.")
+        }
+        .confirmationDialog("Delete this group for everyone?", isPresented: $confirmsDeleting, titleVisibility: .visible) {
+            Button("Delete group", role: .destructive, action: deleteGroup)
+        } message: {
+            Text("The group closes for all its members and nobody can join it again. This can't be undone.")
+        }
+        .confirmationDialog(
+            Text(verbatim: removalTitle(pendingRemoval)),
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            titleVisibility: .visible, presenting: pendingRemoval
+        ) { removal in
+            Button(role: .destructive) {
+                remove(removal)
+            } label: {
+                Text(verbatim: removalButton(removal))
+            }
+        } message: { removal in
+            if removal.isBan {
+                Text("They are removed from the group and can't come back until an owner or admin lifts the ban.")
+            } else {
+                Text("They are removed from the group now, but can join again.")
+            }
         }
         .sheet(isPresented: $showsInvite) {
             InviteToGroupSheet(model: model, room: conversation.jid)
@@ -129,6 +160,20 @@ struct GroupInfoView: View {
                 Button { showsJoinSettings = true } label: {
                     Label("Nickname and password", systemImage: "person.text.rectangle")
                 }
+                if info.canConfigure {
+                    NavigationLink {
+                        GroupSettingsView(model: model, room: conversation.jid)
+                    } label: {
+                        Label("Group settings", systemImage: "gearshape")
+                    }
+                }
+                if info.canManageMembers {
+                    NavigationLink {
+                        GroupMembersView(model: model, room: conversation.jid)
+                    } label: {
+                        Label("Manage members", systemImage: "person.2.badge.gearshape")
+                    }
+                }
             }
         }
     }
@@ -158,6 +203,20 @@ struct GroupInfoView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        if canRemove(occupant) {
+                            Button { pendingRemoval = OccupantRemoval(occupant: occupant, isBan: false) } label: {
+                                Label("Remove", systemImage: "person.badge.minus")
+                            }
+                            .tint(.orange)
+                        }
+                        if canBan(occupant) {
+                            Button { pendingRemoval = OccupantRemoval(occupant: occupant, isBan: true) } label: {
+                                Label("Ban", systemImage: "hand.raised")
+                            }
+                            .tint(.red)
                         }
                     }
                 }
@@ -190,6 +249,68 @@ struct GroupInfoView: View {
                 Label("Leave group", systemImage: "rectangle.portrait.and.arrow.right")
             }
             .disabled(isWorking)
+            if info.canConfigure {
+                Button(role: .destructive) { confirmsDeleting = true } label: {
+                    Label("Delete group for everyone", systemImage: "trash")
+                }
+                .disabled(isWorking)
+            }
+        }
+    }
+
+    private func canRemove(_ occupant: RoomOccupant) -> Bool {
+        info.canRemoveOccupants && occupant.nickname != info.nickname && info.rank.mayRemove(occupant.affiliation.rank)
+    }
+
+    /// Banning needs the person's address, which only some rooms show.
+    private func canBan(_ occupant: RoomOccupant) -> Bool {
+        occupant.realJid != nil && occupant.nickname != info.nickname && info.canManageMembers
+            && info.rank.mayChange(occupant.affiliation.rank)
+    }
+
+    private func removalTitle(_ removal: OccupantRemoval?) -> String {
+        removal?.isBan == true ? String(localized: "Ban this person?") : String(localized: "Remove this person?")
+    }
+
+    private func removalButton(_ removal: OccupantRemoval) -> String {
+        removal.isBan
+            ? String(localized: "Ban \(removal.occupant.nickname)")
+            : String(localized: "Remove \(removal.occupant.nickname)")
+    }
+
+    private func remove(_ removal: OccupantRemoval) {
+        guard let rooms = model.rooms else { return }
+        let jid = conversation.jid
+        isWorking = true
+        errorText = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                if removal.isBan, let address = removal.occupant.realJid {
+                    try await rooms.setAffiliation(.outcast, of: address, in: jid)
+                } else {
+                    try await rooms.remove(nickname: removal.occupant.nickname, from: jid)
+                }
+            } catch {
+                errorText = groupErrorText(error)
+            }
+        }
+    }
+
+    private func deleteGroup() {
+        guard let rooms = model.rooms else { return }
+        let jid = conversation.jid
+        isWorking = true
+        errorText = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await rooms.destroy(room: jid)
+                dismiss()
+                onLeft()
+            } catch {
+                errorText = groupErrorText(error)
+            }
         }
     }
 

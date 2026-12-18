@@ -8,6 +8,7 @@ struct LoginView: View {
     @State private var password = ""
     @State private var isSigningIn = false
     @State private var error: AppLaunch.SignInError?
+    @State private var showsRegistration = false
     @FocusState private var focus: Field?
 
     private enum Field { case address, password }
@@ -53,6 +54,10 @@ struct LoginView: View {
                 .controlSize(.large)
                 .disabled(isSigningIn)
 
+                Button("Create an account") { showsRegistration = true }
+                    .font(.subheadline)
+                    .disabled(isSigningIn)
+
                 VStack(spacing: 14) {
                     Text("Your password is stored only in this device's Keychain.")
                         .font(.footnote)
@@ -69,6 +74,13 @@ struct LoginView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $showsRegistration) {
+            RegisterAccountView { newAddress, newPassword in
+                if let newAddress { address = newAddress }
+                if let newPassword { password = newPassword }
+                if newAddress != nil, newPassword != nil { signIn() }
+            }
+        }
         .onAppear {
             if address.isEmpty { address = launch.suggestedAddress }
             focus = address.isEmpty ? .address : .password

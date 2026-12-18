@@ -9,7 +9,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Client State Indication | 0352 | Martin | 🟨 awaiting device test |
 | Message Carbons | 0280 | Martin | 🟨 awaiting device test |
 | Message Archive Management (MAM) | 0313 | Martin | 🟨 awaiting device test (catch-up + load earlier) |
-| Disco / Caps / PEP | 0030 / 0115 / 0163 | Martin | 🟨 disco + caps awaiting device test; PEP ⬜ |
+| Disco / Caps / PEP | 0030 / 0115 / 0163 | Martin | 🟨 awaiting device test |
 | Ping / Software Version | 0199 / 0092 | Martin | 🟨 awaiting device test |
 | Stable IDs | 0359 | Martin | 🟨 awaiting device test (origin-id sent, stanza-id read) |
 | Chat states | 0085 | Martin | 🟨 awaiting device test |
@@ -31,6 +31,13 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Message actions | Corrections 0308, retraction 0424 (v1) + fallback 0428, moderation 0425 | Custom (`MintzaMessageModule`, `RoomService.moderate`) | 🟨 written; awaiting device test |
 | Replies | 0461 + fallback 0428 | Custom (`MintzaMessageModule`, `Replies.swift`) | 🟨 written; awaiting device test |
 | Search and links | Local FTS5 index; no XEP | `ChatStore.search`, `MessageText.links` | 🟨 written; awaiting device test |
+| Own status | RFC 6121 `show` + `status` (availability and status message, replayed after a reconnect) | Martin (`PresenceModule`) + `OwnStatus` | 🟨 written; awaiting a CI build and device test |
+| Contact status | RFC 6121 presence shown in the chat list, chat header and contact info | `ContactPresence` | 🟨 written; awaiting a CI build and device test |
+| vCard profile | 0054 `vcard-temp` and 0292 vCard 4 (own card editor, contact info) | Custom (`MintzaVCardModule`, `ContactCard`) | 🟨 written; awaiting a CI build and device test |
+| Entity time | 0202 (shown in contact info; answers only when "Share my local time" is on, off by default) | Custom (`MintzaTimeModule`, `EntityTime`) | 🟨 written; awaiting a CI build and device test |
+| Account registration | 0077 In-Band Registration: sign up (simple and data forms), change password, delete account | Custom (`MintzaRegistrationModule`, `AccountRegistrar`) | 🟨 written; awaiting a CI build and device test (CAPTCHA and out-of-band forms are not supported) |
+| Archive preferences | 0313 §6 default archiving policy (everything, contacts only, nothing) | Custom (`XMPPAccountSession+Profile`) | 🟨 written; awaiting a CI build and device test (only when the server offers it) |
+| Group administration | 0045 §9 affiliations (owner, admin, member, ban), §10 room configuration, kick, destroy | Custom (`RoomService+Admin`, `MintzaMucModule`, `RoomSettings`) | 🟨 written; awaiting a CI build and device test (what is offered depends on the room's owner and server) |
 | Optional | OMEMO 2 | — | ⬜ |
 
 ## Conversations parity
@@ -41,11 +48,11 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | XEP / feature | Description | Source | Phase | Status |
 |---|---|---|---|---|
 | 0030 | Service Discovery | Martin | 3 | 🟨 awaiting device test |
-| 0045 | Multi-User Chat | Martin | 5 | ⬜ |
-| 0048 / 0402 | Bookmarks (legacy `storage:bookmarks` and PEP Native Bookmarks) | Martin (`PEPBookmarksModule`) | 5 | ⬜ |
+| 0045 | Multi-User Chat | Martin + `RoomService` | 5 | 🟨 compiled; awaiting device test |
+| 0048 / 0402 | Bookmarks (legacy `storage:bookmarks` and PEP Native Bookmarks) | Martin (`PEPBookmarksModule`) + `MintzaBookmarksModule` | 5 | 🟨 compiled; awaiting device test |
 | 0084 | User Avatar (vCard4 0292 as fallback) | Martin (`PEPUserAvatarModule`) + `AvatarService` | 4 | 🟨 compiled; awaiting device test |
 | 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
-| 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | ⬜ |
+| 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | 🟨 used by avatars, bookmarks and OMEMO; awaiting device test |
 | 0166 | Jingle | Martin (RTP only) | 9 | 🟨 compiled; awaiting device test |
 | 0184 | Message Delivery Receipts | Martin | 4 | 🟨 awaiting device test |
 | 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | 🟨 written; awaiting a CI build and a device test (block from a chat or a contact, list in Settings) |
@@ -53,7 +60,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0234 | Jingle File Transfer | **Custom** (not in Martin) | 9b | ⬜ |
 | 0237 | Roster Versioning | Martin; the version is kept per session only (Martin treats the answer as the whole roster and the store is rebuilt on every launch, so a persisted version would show an empty roster) | 4 | ✅ by design |
 | 0245 | Message Text Formatting (`/me`) | UI rendering only (`MessageText.action`) | 4 | 🟨 awaiting device test |
-| 0249 | Direct MUC Invitations | Martin | 5 | ⬜ |
+| 0249 | Direct MUC Invitations | Martin | 5 | 🟨 compiled; awaiting device test |
 | 0260 | Jingle SOCKS5 Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |
 | 0261 | Jingle In-Band Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |
 | 0280 | Message Carbons | Martin | 4 | 🟨 awaiting device test |

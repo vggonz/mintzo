@@ -33,14 +33,14 @@ public final class RoomService {
 
     @ObservationIgnored var log: (String) -> Void = { _ in }
 
-    private let accountId: Int64
-    private let store: MintzaCore.ChatStore
-    private let client: XMPPClient
+    let accountId: Int64
+    let store: MintzaCore.ChatStore
+    let client: XMPPClient
     private let transport: ChatTransport
     private let bookmarks: MintzaBookmarksModule
     private let directory: RoomDirectory
     private let defaultNickname: String
-    @ObservationIgnored private var recipientCache: [String: (members: [String], date: Date)] = [:]
+    @ObservationIgnored var recipientCache: [String: (members: [String], date: Date)] = [:]
     @ObservationIgnored private var observers: [String: [AnyCancellable]] = [:]
     @ObservationIgnored private var joinTasks: [String: Task<RoomJoinOutcome, Error>] = [:]
     @ObservationIgnored private var bookmarkObserver: AnyCancellable?
@@ -69,7 +69,7 @@ public final class RoomService {
         observers.removeAll()
     }
 
-    private var isConnected: Bool {
+    var isConnected: Bool {
         if case .connected = client.state { return true }
         return false
     }
@@ -265,7 +265,7 @@ public final class RoomService {
         if changed || !record.isBookmarked { publishBookmark(record) }
     }
 
-    private func publishBookmark(_ record: RoomRecord) {
+    func publishBookmark(_ record: RoomRecord) {
         let bookmark = RoomBookmark(
             jid: record.jid, name: record.name, nickname: record.nickname, password: record.password, autojoin: true)
         Task { [weak self] in
@@ -431,7 +431,7 @@ public final class RoomService {
         try await store.deleteRoom(accountId: accountId, jid: room, deleteHistory: true)
     }
 
-    private func leaveSilently(_ room: String) {
+    func leaveSilently(_ room: String) {
         stopObserving(room)
         if let martinRoom = client.module(.muc).roomManager.room(for: client, with: BareJID(room)) {
             closeMartinRoom(martinRoom)
@@ -574,7 +574,7 @@ public final class RoomService {
 
     // MARK: Helpers
 
-    private func update(_ room: String, _ change: (inout RoomInfo) -> Void) {
+    func update(_ room: String, _ change: (inout RoomInfo) -> Void) {
         var info = infos[room] ?? RoomInfo()
         change(&info)
         if infos[room] != info { infos[room] = info }
@@ -726,7 +726,7 @@ extension RoomService {
         }
     }
 
-    fileprivate nonisolated static func fetchConfiguration(_ muc: MucModule, room: Martin.JID) async throws -> RoomConfig {
+    nonisolated static func fetchConfiguration(_ muc: MucModule, room: Martin.JID) async throws -> RoomConfig {
         try await withCheckedThrowingContinuation { continuation in
             muc.roomConfiguration(roomJid: room, completionHandler: { (result: Result<RoomConfig, XMPPError>) in
                 continuation.resume(with: result)
@@ -734,7 +734,7 @@ extension RoomService {
         }
     }
 
-    fileprivate nonisolated static func submit(_ muc: MucModule, room: Martin.JID, configuration: RoomConfig) async throws {
+    nonisolated static func submit(_ muc: MucModule, room: Martin.JID, configuration: RoomConfig) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             muc.setRoomConfiguration(roomJid: room, configuration: configuration, completionHandler: { (result: Result<Void, XMPPError>) in
                 continuation.resume(with: result)

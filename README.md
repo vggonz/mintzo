@@ -17,6 +17,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | 1:1 chats (history, receipts, read markers, typing, carbons, contacts, local notifications) | In progress (written; awaiting a CI build and a device check) |
 | OMEMO for 1:1 chats and groups (on by default, trust and QR verification) | In progress (written; awaiting a CI build and a device check) |
 | Groups, reactions, files, profile pictures | In progress (compiled; awaiting a device check) |
+| Status, vCard profile, account management, group administration, mute durations | In progress (written; awaiting a CI build and a device check) |
 | Voice and video calls (Jingle + WebRTC + CallKit, call log) | In progress (compiled; awaiting a device check) |
 | Push notifications | Prepared; blocked until a paid developer account |
 
@@ -26,7 +27,9 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 |---|---|
 | 1:1 chats | RFC 6120/6121, XEP-0085, 0184, 0333, 0280, 0313, 0237, 0191, 0245, 0308, 0424, 0461 |
 | Group chats | XEP-0045, 0048/0402, 0249, 0421, 0425 |
-| Profiles and avatars | XEP-0084, 0163, 0292 |
+| Profiles and avatars | XEP-0084, 0163, 0292, 0054 (vCard), own status and presence of contacts, 0202 (local time, shared only if enabled) |
+| Accounts | XEP-0077 (create an account, change password, delete account), 0313 archive preferences |
+| Group administration | XEP-0045: room settings, owners / admins / members / bans, remove people, delete a group |
 | Message reactions | XEP-0444 |
 | Search and links | Full-text search across chats (local), tappable web links, drafts, location sharing (`geo:` URI) |
 | Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim), on by default in new conversations whenever the contact supports it; groups are encrypted when they are members-only and non-anonymous |

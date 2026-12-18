@@ -43,6 +43,10 @@ public final class XMPPAccountSession {
     public private(set) var capabilities: ServerCapabilities = .empty
     /// Bare addresses of contacts that currently have at least one available resource.
     public private(set) var onlineJids: Set<String> = []
+    /// What each online contact says about themselves (away, do not disturb, a status message).
+    public private(set) var contactPresence: [String: ContactPresence] = [:]
+    /// What we show to contacts; set it before connecting and it goes out with the first presence.
+    public internal(set) var ownStatus = OwnStatus()
     /// Short connection history for troubleshooting (state changes only, never stanzas or credentials).
     public private(set) var log: [LogEntry] = []
 
@@ -65,7 +69,7 @@ public final class XMPPAccountSession {
     /// Our OMEMO keys are published, so contacts can encrypt to us.
     public private(set) var omemoReady = false
     private let endpoints: EndpointSelector
-    private let presenceStore: DefaultPresenceStore
+    let presenceStore: DefaultPresenceStore
     private let policy: ReconnectPolicy
     private let logger = Logger(subsystem: "com.denibol.mintza", category: "session")
     private let pathMonitor = NWPathMonitor()
@@ -95,19 +99,7 @@ public final class XMPPAccountSession {
         client.connectionConfiguration.credentials = .password(password: password, authenticationName: nil, cache: nil)
         let selector = EndpointSelector()
         let domain = BareJID(jid).domain
-        client.connectionConfiguration.modifyConnectorOptions(type: SocketConnectorNetwork.Options.self) { options in
-            options.connectionTimeout = 10
-            options.dnsResolver = selector
-            // Martin's default connector is built on SecureTransport and cannot speak TLS 1.3.
-            options.networkProcessorProviders = [OpenSSLProcessorProvider(log: { selector.onEvent?($0) })]
-            // Start the socket right away instead of with the first write, so a failure is reported as one.
-            options.enableTcpFastOpen = false
-            options.sslCertificateValidation = .customValidator { trust in
-                let trusted = ServerTrust.isTrusted(trust, domain: domain)
-                selector.onEvent?("Server certificate \(trusted ? "accepted" : "rejected")")
-                return trusted
-            }
-        }
+        ConnectorSetup.configure(client, domain: domain, selector: selector)
 
         let modules = client.modulesManager
         modules.register(AuthModule())
@@ -136,6 +128,9 @@ public final class XMPPAccountSession {
         modules.register(MintzaMucModule(roomManager: RoomManagerBase(store: MintzaRoomStore())))
         modules.register(MintzaBookmarksModule())
         modules.register(HttpFileUploadModule())
+        modules.register(MintzaTimeModule())
+        modules.register(MintzaVCardModule())
+        modules.register(MintzaRegistrationModule())
         // Calls: the gate reads what Jingle hides, so it comes first; the features must be registered before connecting.
         let callGate = CallSignalGate()
         modules.register(callGate)
@@ -566,10 +561,13 @@ public final class XMPPAccountSession {
     private func applyPresence(_ event: BestPresenceEvent) {
         let contact = event.jid.stringValue
         guard contact != jid else { return }
-        if event.presence == nil {
-            onlineJids.remove(contact)
-        } else {
+        if let presence = event.presence {
             onlineJids.insert(contact)
+            contactPresence[contact] = ContactPresence(
+                availability: Availability(show: presence.show?.rawValue), status: presence.status)
+        } else {
+            onlineJids.remove(contact)
+            contactPresence[contact] = nil
         }
     }
 
@@ -581,7 +579,7 @@ public final class XMPPAccountSession {
         if log.count > 300 { log.removeFirst(log.count - 300) }
     }
 
-    private static func failure(from reason: XMPPClient.State.DisconnectionReason) -> ConnectionFailure {
+    static func failure(from reason: XMPPClient.State.DisconnectionReason) -> ConnectionFailure {
         switch reason {
         case .none: return .connectionLost
         case .timeout: return .timeout

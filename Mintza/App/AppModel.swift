@@ -111,6 +111,7 @@ final class AppModel {
         notifications.onOpenChat = { [weak self] in self?.pendingChatJid = $0 }
         notifications.activate()
         applyPrivacy()
+        applyProfileSettings()
     }
 
     func stopObserving() {

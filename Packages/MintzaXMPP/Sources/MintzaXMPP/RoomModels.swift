@@ -1,4 +1,5 @@
 import Foundation
+import MintzaCore
 
 /// Where we stand in a room (XEP-0045) during this connection.
 public enum RoomPhase: Sendable, Equatable {
@@ -41,6 +42,32 @@ public enum RoomAffiliation: String, Sendable, Equatable {
     case outcast
 
     public var canInvite: Bool { self != .none && self != .outcast }
+
+    public var rank: RoomRank {
+        switch self {
+        case .owner: .owner
+        case .admin: .admin
+        case .member: .member
+        case .none: .none
+        case .outcast: .banned
+        }
+    }
+}
+
+/// A person the room remembers by address, whether or not they are in it now.
+public struct RoomMember: Sendable, Equatable, Identifiable {
+    public var jid: String
+    public var affiliation: RoomAffiliation
+    /// The nickname the person last used, when the room says.
+    public var nickname: String?
+
+    public var id: String { jid }
+
+    public init(jid: String, affiliation: RoomAffiliation, nickname: String? = nil) {
+        self.jid = jid
+        self.affiliation = affiliation
+        self.nickname = nickname
+    }
 }
 
 /// A person currently in a room.
@@ -109,6 +136,18 @@ public struct RoomInfo: Sendable, Equatable {
     public var canModerate: Bool {
         isJoined && features.supportsModeration && me?.role == .moderator
     }
+
+    /// Our standing in the room, from our own entry in the occupant list.
+    public var rank: RoomRank { me?.affiliation.rank ?? RoomRank.none }
+
+    /// Whether we may change the room's settings or close it: only its owners may.
+    public var canConfigure: Bool { isJoined && rank == .owner }
+
+    /// Whether we may add, promote or ban people: owners and admins may.
+    public var canManageMembers: Bool { isJoined && rank >= .admin }
+
+    /// Whether we may remove somebody from the room for now: moderators may.
+    public var canRemoveOccupants: Bool { isJoined && me?.role == .moderator }
 
     /// Whether this occupant list lets us invite people. Open rooms accept anyone's invitation; members-only
     /// rooms accept those of members.

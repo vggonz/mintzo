@@ -27,6 +27,14 @@ struct ProfileView: View {
                 .listRowBackground(Color.clear)
             }
 
+            if model.supportsProfiles {
+                Section {
+                    NavigationLink("Personal details") { ProfileDetailsView(model: model) }
+                } footer: {
+                    Text("Optional information your contacts can see, such as your name and email.")
+                }
+            }
+
             Section {
                 PhotosPicker(selection: $item, matching: .images, photoLibrary: .shared()) {
                     Label(hasPicture ? "Choose another photo" : "Choose a photo", systemImage: "photo.on.rectangle")

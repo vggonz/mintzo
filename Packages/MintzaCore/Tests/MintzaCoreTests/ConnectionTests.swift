@@ -87,7 +87,10 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(byXep["XEP-0313"], true)
         XCTAssertEqual(byXep["XEP-0357"], false)
         XCTAssertEqual(byXep["XEP-0191"], false)
-        XCTAssertEqual(caps.summary.count, 7)
+        XCTAssertEqual(caps.summary.count, 9)
+        XCTAssertTrue(ServerCapabilities(features: ["jabber:iq:register", "vcard-temp"]).supportsRegistration)
+        XCTAssertTrue(ServerCapabilities(features: ["urn:ietf:params:xml:ns:vcard-4.0"]).supportsVCard)
+        XCTAssertFalse(caps.supportsVCard)
     }
 
     func testBookmarksAreDetectedThroughCompatFeatures() {
