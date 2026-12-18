@@ -167,12 +167,104 @@ final class MessageInterpreterTests: XCTestCase {
         XCTAssertTrue(interpreter.interpret(bounce, origin: .carbonReceived, now: now).isEmpty)
     }
 
-    func testGroupAndHeadlineTrafficIsIgnored() {
-        XCTAssertTrue(interpreter.interpret(message(from: bob, to: me, type: "groupchat"), origin: .live, now: now).isEmpty)
+    func testHeadlineAndGroupRelatedTrafficIsIgnored() {
         XCTAssertTrue(interpreter.interpret(message(from: bob, to: me, type: "headline"), origin: .live, now: now).isEmpty)
-        var invite = message(from: bob, to: me)
-        invite.isGroupRelated = true
-        XCTAssertTrue(interpreter.interpret(invite, origin: .live, now: now).isEmpty)
+        var mediated = message(from: bob, to: me)
+        mediated.isGroupRelated = true
+        XCTAssertTrue(interpreter.interpret(mediated, origin: .live, now: now).isEmpty)
+    }
+
+    private let room = JID("team@rooms.example.org")!
+    private func groupMessage(_ nick: String?, body: String? = "hello all", id: String? = "g1") -> InboundMessage {
+        InboundMessage(
+            id: id, type: "groupchat", from: nick.flatMap { room.with(resource: $0) } ?? room, to: me, body: body)
+    }
+
+    func testGroupMessageFromAnotherOccupant() throws {
+        var stanza = groupMessage("alice")
+        stanza.stanzaIds = [room.bareString: "S1"]
+        let events = interpreter.interpret(stanza, origin: .live, now: now, roomNicknames: [room.bareString: "me"])
+        let (incoming, ack) = try XCTUnwrap(incomingMessage(events))
+        XCTAssertEqual(incoming.kind, .groupchat)
+        XCTAssertEqual(incoming.conversationJid, "team@rooms.example.org")
+        XCTAssertEqual(incoming.senderJid, "team@rooms.example.org/alice")
+        XCTAssertEqual(incoming.senderNick, "alice")
+        XCTAssertEqual(incoming.direction, .incoming)
+        XCTAssertEqual(incoming.serverId, "S1")
+        XCTAssertTrue(incoming.countsAsUnread)
+        XCTAssertNil(ack, "groups get no receipts or markers")
+    }
+
+    func testReflectedOwnGroupMessageIsOutgoingAndKeepsOurStanzaId() throws {
+        var stanza = groupMessage("me", id: "server-rewritten")
+        stanza.originId = "mine-1"
+        let events = interpreter.interpret(stanza, origin: .live, now: now, roomNicknames: [room.bareString: "me"])
+        let (incoming, _) = try XCTUnwrap(incomingMessage(events))
+        XCTAssertEqual(incoming.direction, .outgoing)
+        XCTAssertEqual(incoming.senderJid, "me@example.org")
+        XCTAssertEqual(incoming.stanzaId, "mine-1")
+        XCTAssertFalse(incoming.countsAsUnread)
+    }
+
+    func testOwnNicknameIsOnlyKnownPerRoom() throws {
+        let events = interpreter.interpret(
+            groupMessage("me"), origin: .live, now: now, roomNicknames: ["other@rooms.example.org": "me"])
+        XCTAssertEqual(try XCTUnwrap(incomingMessage(events)).0.direction, .incoming)
+    }
+
+    func testGroupArchiveMessageUsesArchiveIdAndIsNotUnread() throws {
+        let stamp = now.addingTimeInterval(-7200)
+        let origin = MessageOrigin.archive(id: "R5", timestamp: stamp, isCatchUp: false)
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(groupMessage("alice"), origin: origin, now: now)))
+        XCTAssertEqual(incoming.serverId, "R5")
+        XCTAssertEqual(incoming.sentAt, stamp)
+        XCTAssertFalse(incoming.countsAsUnread)
+    }
+
+    func testGroupMessageWithoutNicknameIsNotAPerson() {
+        XCTAssertTrue(interpreter.interpret(groupMessage(nil), origin: .live, now: now).isEmpty)
+    }
+
+    func testRoomSubjectIsAnEventNotAMessage() {
+        var stanza = groupMessage("alice", body: nil)
+        stanza.subject = "Release planning"
+        XCTAssertEqual(
+            interpreter.interpret(stanza, origin: .live, now: now),
+            [.roomSubject(roomJid: "team@rooms.example.org", subject: "Release planning")])
+        stanza.subject = ""
+        XCTAssertEqual(
+            interpreter.interpret(stanza, origin: .live, now: now),
+            [.roomSubject(roomJid: "team@rooms.example.org", subject: nil)])
+        stanza.subject = "Old"
+        XCTAssertTrue(interpreter.interpret(stanza, origin: .archive(id: "x", timestamp: nil, isCatchUp: false), now: now).isEmpty)
+    }
+
+    func testEncryptedGroupMessageIsUnreadableForNow() throws {
+        var stanza = groupMessage("alice", body: "I sent you an OMEMO encrypted message")
+        stanza.encryption = "eu.siacs.conversations.axolotl"
+        let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(stanza, origin: .live, now: now)))
+        XCTAssertTrue(incoming.decryptionFailed)
+        XCTAssertEqual(incoming.body, "")
+    }
+
+    func testInvitations() {
+        var direct = InboundMessage(id: "i1", type: nil, from: bob, to: me)
+        direct.invitation = InboundInvitation(
+            roomJid: "Team@Rooms.Example.org", inviter: "bob@example.org/laptop", reason: "join us", password: "")
+        XCTAssertEqual(
+            interpreter.interpret(direct, origin: .live, now: now),
+            [.invitation(RoomInvitation(
+                accountId: 1, roomJid: "team@rooms.example.org", inviter: "bob@example.org", reason: "join us",
+                password: nil, receivedAt: now))])
+        XCTAssertTrue(interpreter.interpret(direct, origin: .archive(id: "a", timestamp: nil, isCatchUp: true), now: now).isEmpty)
+
+        var ours = direct
+        ours.invitation?.inviter = "me@example.org/phone"
+        XCTAssertTrue(interpreter.interpret(ours, origin: .live, now: now).isEmpty)
+
+        var notARoom = direct
+        notARoom.invitation?.roomJid = "example.org"
+        XCTAssertTrue(interpreter.interpret(notARoom, origin: .live, now: now).isEmpty)
     }
 
     func testBlankBodyIsNotAMessage() {

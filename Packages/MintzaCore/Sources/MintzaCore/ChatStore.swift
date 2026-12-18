@@ -472,7 +472,7 @@ public struct ChatStore: Sendable {
 
     // MARK: Internals
 
-    private static func upsertConversation(
+    static func upsertConversation(
         _ db: Database, accountId: Int64, jid: String, kind: ConversationKind, title: String?
     ) throws -> Conversation {
         if var existing = try Conversation

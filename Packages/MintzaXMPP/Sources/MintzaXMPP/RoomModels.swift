@@ -1,0 +1,141 @@
+import Foundation
+
+/// Where we stand in a room (XEP-0045) during this connection.
+public enum RoomPhase: Sendable, Equatable {
+    /// Not in the room: never joined on this connection, left, or removed.
+    case idle
+    case joining
+    case joined
+    /// The server refused or the room went away.
+    case failed(RoomJoinFailure)
+}
+
+/// Why joining a room did not work. The UI maps each case to text and, where it helps, to a way forward.
+public enum RoomJoinFailure: Sendable, Equatable {
+    /// Another occupant already uses the nickname.
+    case nicknameConflict
+    /// The room needs a password, or the one given is wrong.
+    case passwordRequired
+    case banned
+    case membersOnly
+    case roomFull
+    case notFound
+    case timeout
+    case offline
+    case destroyed
+    case other(String)
+}
+
+public enum RoomRole: String, Sendable, Equatable {
+    case moderator
+    case participant
+    case visitor
+    case none
+}
+
+public enum RoomAffiliation: String, Sendable, Equatable {
+    case owner
+    case admin
+    case member
+    case none
+    case outcast
+
+    public var canInvite: Bool { self != .none && self != .outcast }
+}
+
+/// A person currently in a room.
+public struct RoomOccupant: Sendable, Equatable, Identifiable {
+    public var nickname: String
+    public var role: RoomRole
+    public var affiliation: RoomAffiliation
+    /// The person's own address, which only rooms that are not anonymous reveal (and only to some roles).
+    public var realJid: String?
+
+    public var id: String { nickname }
+}
+
+/// What the room says about itself (service discovery, XEP-0030) and which of our features it can serve.
+public struct RoomFeatures: Sendable, Equatable {
+    public var name: String?
+    /// The archive protocol the room speaks (XEP-0313), if any.
+    public var archiveVersion: String?
+    public var isMembersOnly = false
+    public var isNonAnonymous = false
+    public var isPasswordProtected = false
+    public var isPersistent = false
+
+    public var supportsArchive: Bool { archiveVersion != nil }
+
+    public init(
+        name: String? = nil, archiveVersion: String? = nil, isMembersOnly: Bool = false, isNonAnonymous: Bool = false,
+        isPasswordProtected: Bool = false, isPersistent: Bool = false
+    ) {
+        self.name = name
+        self.archiveVersion = archiveVersion
+        self.isMembersOnly = isMembersOnly
+        self.isNonAnonymous = isNonAnonymous
+        self.isPasswordProtected = isPasswordProtected
+        self.isPersistent = isPersistent
+    }
+}
+
+/// Live state of one room: whether we are in it, who else is, and what it offers.
+public struct RoomInfo: Sendable, Equatable {
+    public var phase: RoomPhase = .idle
+    public var nickname: String?
+    public var occupants: [RoomOccupant] = []
+    public var features = RoomFeatures()
+
+    public init() {}
+
+    public var isJoined: Bool { phase == .joined }
+
+    /// Our own entry in the occupant list.
+    public var me: RoomOccupant? {
+        guard let nickname else { return nil }
+        return occupants.first { $0.nickname == nickname }
+    }
+
+    /// Whether this occupant list lets us invite people. Open rooms accept anyone's invitation; members-only
+    /// rooms accept those of members.
+    public var canInvite: Bool {
+        guard isJoined else { return false }
+        return features.isMembersOnly ? (me?.affiliation.canInvite ?? false) : true
+    }
+}
+
+public enum RoomJoinOutcome: Sendable, Equatable {
+    case joined
+    /// The room did not exist and now does, locked until its owner configures it.
+    case created
+}
+
+/// A server component that hosts rooms.
+public struct MUCService: Sendable, Equatable {
+    public var jid: String
+    public var name: String?
+}
+
+public enum RoomError: LocalizedError, Equatable {
+    case invalidAddress
+    case invalidNickname
+    case offline
+    case noRoomService
+    case notJoined
+    case joinFailed(RoomJoinFailure)
+    case notAllowed
+    case failed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidAddress: return "This is not a valid group address."
+        case .invalidNickname: return "Choose a nickname."
+        case .offline: return "You are offline."
+        case .noRoomService: return "The server does not offer group chats."
+        case .notJoined: return "You are not in this group."
+        case .joinFailed(let failure): return "Could not join the group (\(failure))."
+        case .notAllowed: return "You are not allowed to do this in this group."
+        case .failed(let message): return message
+        }
+    }
+}

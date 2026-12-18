@@ -44,13 +44,20 @@ public struct InboundMessage: Sendable, Equatable {
     public var encryption: String?
     /// The content arrived end-to-end encrypted and `body` is the decrypted text.
     public var isDecrypted: Bool
+    /// The text of a `<subject/>` (XEP-0045 §8.1); empty when the room's subject was cleared. `nil` if there is none.
+    public var subject: String?
+    /// An invitation to a room (XEP-0249 direct or XEP-0045 mediated).
+    public var invitation: InboundInvitation?
+    /// XEP-0421 `occupant-id`: a stable pseudonym of the sender in a room, assigned by the room.
+    public var occupantId: String?
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
         originId: String? = nil, stanzaIds: [String: String] = [:], delay: Date? = nil,
         receiptRequested: Bool = false, receiptReceivedId: String? = nil, marker: ChatMarkerKind? = nil,
         markerId: String? = nil, isMarkable: Bool = false, chatState: ChatStateKind? = nil,
-        isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false
+        isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false,
+        subject: String? = nil, invitation: InboundInvitation? = nil, occupantId: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -69,6 +76,25 @@ public struct InboundMessage: Sendable, Equatable {
         self.isGroupRelated = isGroupRelated
         self.encryption = encryption
         self.isDecrypted = isDecrypted
+        self.subject = subject
+        self.invitation = invitation
+        self.occupantId = occupantId
+    }
+}
+
+/// An invitation to join a room, as found in a message.
+public struct InboundInvitation: Sendable, Equatable {
+    public var roomJid: String
+    /// Who invited us, when the message says so.
+    public var inviter: String?
+    public var reason: String?
+    public var password: String?
+
+    public init(roomJid: String, inviter: String? = nil, reason: String? = nil, password: String? = nil) {
+        self.roomJid = roomJid
+        self.inviter = inviter
+        self.reason = reason
+        self.password = password
     }
 }
 
@@ -114,6 +140,9 @@ public enum InboundEvent: Sendable, Equatable {
     /// The server or the peer's server rejected one of our messages.
     case failed(conversationJid: String, stanzaId: String)
     case chatState(peer: String, state: ChatStateKind)
+    /// A room announced its subject (`nil`: it was cleared).
+    case roomSubject(roomJid: String, subject: String?)
+    case invitation(RoomInvitation)
 }
 
 /// Turns what arrived in a `<message/>` into domain events. Pure, so the rules are covered by Linux tests.
@@ -126,13 +155,86 @@ public struct MessageInterpreter: Sendable {
         self.me = me.bare
     }
 
-    public func interpret(_ message: InboundMessage, origin: MessageOrigin, now: Date = Date()) -> [InboundEvent] {
+    /// `roomNicknames` maps the address of each room we are in to our nickname there; it tells our own messages
+    /// (reflected by the room) from everybody else's.
+    public func interpret(
+        _ message: InboundMessage, origin: MessageOrigin, now: Date = Date(), roomNicknames: [String: String] = [:]
+    ) -> [InboundEvent] {
+        if let invitation = message.invitation { return interpretInvitation(invitation, origin: origin, now: now) }
+        if message.type == "groupchat" {
+            return interpretGroupMessage(message, origin: origin, now: now, roomNicknames: roomNicknames)
+        }
         if message.isGroupRelated { return [] }
         switch message.type {
-        case "groupchat", "headline": return []
+        case "headline": return []
         case "error": return interpretError(message, origin: origin)
         default: return interpretConversation(message, origin: origin, now: now)
         }
+    }
+
+    private func interpretInvitation(_ invitation: InboundInvitation, origin: MessageOrigin, now: Date) -> [InboundEvent] {
+        switch origin {
+        case .live, .carbonReceived: break
+        case .carbonSent, .archive: return []
+        }
+        guard let room = JID(invitation.roomJid)?.bare, room.local != nil else { return [] }
+        let inviter = invitation.inviter.flatMap { JID($0)?.bare }
+        guard inviter != me else { return [] }
+        return [.invitation(RoomInvitation(
+            accountId: accountId, roomJid: room.bareString, inviter: inviter?.bareString,
+            reason: invitation.reason?.isEmpty == false ? invitation.reason : nil,
+            password: invitation.password?.isEmpty == false ? invitation.password : nil, receivedAt: now))]
+    }
+
+    private func interpretGroupMessage(
+        _ message: InboundMessage, origin: MessageOrigin, now: Date, roomNicknames: [String: String]
+    ) -> [InboundEvent] {
+        guard let from = message.from else { return [] }
+        let room = from.bare.bareString
+        var events: [InboundEvent] = []
+
+        if let subject = message.subject {
+            // The subject also arrives as the last message of the history sent on joining; archives only hold old ones.
+            if origin == .live { events.append(.roomSubject(roomJid: room, subject: subject.isEmpty ? nil : subject)) }
+            return events
+        }
+        // Messages without a nickname come from the room itself (notices about its configuration), not from a person.
+        guard let nick = from.resource else { return [] }
+
+        let unreadable = message.encryption != nil
+        let body = message.body ?? ""
+        guard unreadable || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+
+        let isMine = roomNicknames[room] == nick
+        let archiveId: String?
+        let archiveTimestamp: Date?
+        let isNew: Bool
+        if case .archive(let id, let timestamp, let isCatchUp) = origin {
+            archiveId = id
+            archiveTimestamp = timestamp
+            isNew = isCatchUp
+        } else {
+            archiveId = nil
+            archiveTimestamp = nil
+            isNew = true
+        }
+
+        events.append(.message(IncomingMessage(
+            accountId: accountId,
+            conversationJid: room,
+            kind: .groupchat,
+            stanzaId: (isMine ? message.originId ?? message.id : message.id ?? message.originId) ?? UUID().uuidString,
+            serverId: archiveId ?? message.stanzaIds[room],
+            senderJid: isMine ? me.bareString : from.description,
+            senderNick: nick,
+            direction: isMine ? .outgoing : .incoming,
+            body: unreadable ? "" : body,
+            sentAt: message.delay ?? archiveTimestamp ?? now,
+            isEncrypted: unreadable || message.isDecrypted,
+            countsAsUnread: !isMine && isNew,
+            isMarkable: false,
+            decryptionFailed: unreadable), acknowledgement: nil))
+        return events
     }
 
     private func interpretError(_ message: InboundMessage, origin: MessageOrigin) -> [InboundEvent] {

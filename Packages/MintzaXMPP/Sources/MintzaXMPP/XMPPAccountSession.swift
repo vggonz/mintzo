@@ -52,6 +52,8 @@ public final class XMPPAccountSession {
     let client: XMPPClient
     let store: MintzaCore.ChatStore
     let transport: ChatTransport
+    /// Group chats (XEP-0045) and the bookmarks that keep them in step across devices.
+    public let rooms: RoomService
     /// `nil` only if the Signal library could not be set up; the app then has no end-to-end encryption.
     let omemo: OMEMOService?
     /// Our OMEMO keys are published, so contacts can encrypt to us.
@@ -121,6 +123,8 @@ public final class XMPPAccountSession {
         modules.register(MessageArchiveManagementModule())
         // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
         modules.register(PubSubModule())
+        modules.register(MucModule(roomManager: DefaultRoomManager(store: DefaultRoomStore())))
+        modules.register(MintzaBookmarksModule())
         let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store)
         if let omemo { modules.register(omemo.module) }
         let me = MintzaCore.JID(jid) ?? MintzaCore.JID(local: nil, domain: domain)!
@@ -129,6 +133,9 @@ public final class XMPPAccountSession {
         self.client = client
         self.store = store
         self.transport = transport
+        self.rooms = RoomService(
+            accountId: accountId, ownJid: jid, store: store, client: client, transport: transport,
+            bookmarks: client.module(MintzaBookmarksModule.IDENTIFIER))
         self.omemo = omemo
         self.endpoints = selector
         self.presenceStore = presenceStore
@@ -137,6 +144,7 @@ public final class XMPPAccountSession {
             Task { @MainActor [weak self] in self?.record(text) }
         }
         transport.log = { [weak self] text in self?.record(text) }
+        rooms.log = { [weak self] text in self?.record(text) }
         observeClient()
     }
 
@@ -176,6 +184,7 @@ public final class XMPPAccountSession {
         livenessTask?.cancel()
         resolveSignIn(.other("Cancelled"))
         pathMonitor.cancel()
+        rooms.stop()
         await closeStream()
         transport.stop()
         cancellables.removeAll()
@@ -270,11 +279,13 @@ public final class XMPPAccountSession {
         resolveSignIn(nil)
         applyClientState()
         transport.streamStarted(resumed: resumed)
+        rooms.streamStarted(resumed: resumed)
     }
 
     private func didDisconnect(reason: XMPPClient.State.DisconnectionReason) {
         livenessTask?.cancel()
         transport.streamEnded()
+        rooms.streamEnded()
         let failure = Self.failure(from: reason)
         let elapsed = String(format: "%.1f", Date().timeIntervalSince(attemptStarted))
         record("Disconnected: \(Self.describe(reason)) (\(elapsed) s after the attempt started)")

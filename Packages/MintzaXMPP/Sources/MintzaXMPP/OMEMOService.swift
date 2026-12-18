@@ -51,6 +51,13 @@ final class OMEMOService: @unchecked Sendable {
     private var statusCache: [String: (status: OMEMOPeerStatus, date: Date)] = [:]
     private var ownDevicesRefreshedAt = Date.distantPast
 
+    /// MartinOMEMO postpones repairing broken sessions and republishing keys while history is replayed.
+    func archiveSyncStarted() { module.mamSyncStarted(for: nil) }
+
+    func archiveSyncFinished() {
+        DispatchQueue.global().async { self.module.mamSyncFinished(for: nil) }
+    }
+
     init?(accountId: Int64, ownJid: String, chat: MintzaCore.ChatStore) {
         let keys = OMEMOStore(database: chat.database, accountId: accountId, ownJid: ownJid)
         let storage = MintzaSignalStorage(keys: keys)

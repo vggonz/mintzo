@@ -2,8 +2,9 @@ import Foundation
 import Martin
 import MintzaCore
 
-/// Reads and writes one-to-one messages and what goes with them: delivery receipts (XEP-0184), chat markers
-/// (XEP-0333), chat states (XEP-0085) and message carbons (XEP-0280).
+/// Reads and writes one-to-one and room messages and what goes with them: delivery receipts (XEP-0184), chat markers
+/// (XEP-0333), chat states (XEP-0085), message carbons (XEP-0280), room subjects, invitations (XEP-0045, XEP-0249)
+/// and occupant ids (XEP-0421).
 ///
 /// Martin's own message, carbons and receipts modules are deliberately not used: they open a conversation
 /// object for every sender, answer receipt requests from anyone, and accept carbons without checking
@@ -16,6 +17,8 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
     private static let carbonsNamespace = "urn:xmpp:carbons:2"
     private static let forwardNamespace = "urn:xmpp:forward:0"
     private static let archiveNamespaces = ["urn:xmpp:mam:1", "urn:xmpp:mam:2"]
+    private static let directInvitationNamespace = "jabber:x:conference"
+    private static let mucUserNamespace = "http://jabber.org/protocol/muc#user"
 
     let criteria = Criteria.name("message")
     // Chat states are advertised by ChatStateNotificationsModule.
@@ -71,7 +74,8 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         _ message: Martin.Message, origin: MessageOrigin, omemo: OMEMOService?,
         to handler: @Sendable (InboundMessage, MessageOrigin) -> Void
     ) {
-        guard OMEMOService.isOMEMO(message) else {
+        // Room messages are never decrypted here: the OMEMO sender logic assumes a one-to-one address.
+        guard OMEMOService.isOMEMO(message), message.type != .groupchat else {
             handler(inbound(from: message), origin)
             return
         }
@@ -105,8 +109,11 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         var stanzaIds: [String: String] = [:]
         for (by, id) in message.stanzaId ?? [:] { stanzaIds[by.description] = id }
 
-        let isGroupRelated = message.element.findChild(name: "x", xmlns: "jabber:x:conference") != nil
-            || message.element.findChild(name: "x", xmlns: "http://jabber.org/protocol/muc#user") != nil
+        let isGroupRelated = message.element.findChild(name: "x", xmlns: Self.directInvitationNamespace) != nil
+            || message.element.findChild(name: "x", xmlns: Self.mucUserNamespace) != nil
+
+        var subject = message.subject
+        if subject == nil, message.element.findChild(name: "subject") != nil { subject = "" }
 
         return InboundMessage(
             id: message.id,
@@ -124,7 +131,29 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             isMarkable: message.isMarkable,
             chatState: message.chatState.flatMap { ChatStateKind(rawValue: $0.rawValue) },
             isGroupRelated: isGroupRelated,
-            encryption: encryptionProtocol(of: message))
+            encryption: encryptionProtocol(of: message),
+            subject: subject,
+            invitation: invitation(in: message),
+            occupantId: message.element.findChild(name: "occupant-id", xmlns: "urn:xmpp:occupant-id:0")?.getAttribute("id"))
+    }
+
+    /// A direct invitation (XEP-0249) comes from the person inviting; a mediated one (XEP-0045 §7.8.2) from the room.
+    private static func invitation(in message: Martin.Message) -> InboundInvitation? {
+        if let direct = message.element.findChild(name: "x", xmlns: directInvitationNamespace),
+            let room = direct.getAttribute("jid"), !room.isEmpty
+        {
+            return InboundInvitation(
+                roomJid: room, inviter: message.from?.bareJid.description,
+                reason: direct.getAttribute("reason"), password: direct.getAttribute("password"))
+        }
+        if let user = message.element.findChild(name: "x", xmlns: mucUserNamespace),
+            let invite = user.findChild(name: "invite"), let room = message.from?.bareJid
+        {
+            return InboundInvitation(
+                roomJid: room.description, inviter: invite.getAttribute("from"),
+                reason: invite.findChild(name: "reason")?.value, password: user.findChild(name: "password")?.value)
+        }
+        return nil
     }
 
     /// The end-to-end encryption protocol that carries the content of a message, or `nil` for plaintext and for
@@ -151,11 +180,17 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
     /// An encrypted message is never sent in the clear: when it cannot be encrypted this throws instead.
     func send(_ item: OutgoingItem) async throws {
         let message = Martin.Message()
-        message.type = .chat
         message.to = Martin.JID(item.conversationJid)
         message.id = item.message.stanzaId
         message.originId = item.message.stanzaId
         message.body = item.message.body
+        if item.kind == .groupchat {
+            // Receipts and markers would make every occupant answer; the room's reflection confirms delivery.
+            message.type = .groupchat
+            try await write(stanza: message)
+            return
+        }
+        message.type = .chat
         message.messageDelivery = .request
         message.isMarkable = true
         message.chatState = .active

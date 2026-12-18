@@ -180,6 +180,29 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v6_rooms") { db in
+            try db.create(table: "room") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("jid", .text).notNull()
+                t.column("nickname", .text).notNull()
+                t.column("password", .text)
+                t.column("name", .text)
+                t.column("autojoin", .boolean).notNull().defaults(to: true)
+                t.column("isBookmarked", .boolean).notNull().defaults(to: false)
+                t.column("createdAt", .datetime).notNull()
+                t.primaryKey(["accountId", "jid"])
+            }
+            try db.create(table: "room_invitation") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("roomJid", .text).notNull()
+                t.column("inviter", .text)
+                t.column("reason", .text)
+                t.column("password", .text)
+                t.column("receivedAt", .datetime).notNull()
+                t.primaryKey(["accountId", "roomJid"])
+            }
+        }
+
         return migrator
     }
 }

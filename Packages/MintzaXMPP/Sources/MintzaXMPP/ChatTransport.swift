@@ -23,6 +23,8 @@ public struct IncomingNotice: Sendable, Equatable {
     public var body: String
     /// Encrypted content that could not be read, so there is no text to show.
     public var isUnreadable: Bool
+    /// Who wrote it, for messages in a room.
+    public var senderNick: String?
 }
 
 /// Work for the inbound pipeline. Everything goes through one queue so database writes keep the order of the stream.
@@ -31,32 +33,33 @@ private enum PipelineItem: Sendable {
     case setAnchor(String)
 }
 
-/// Whether the messages of a running archive query are news or old history; read from Martin's queue.
+/// The archive queries in flight, with what to expect from each; read from Martin's queue.
 private final class QueryRegistry: @unchecked Sendable {
-    private let lock = NSLock()
-    private var catchUp: [String: Bool] = [:]
-
-    func register(_ id: String, isCatchUp: Bool) {
-        lock.lock()
-        catchUp[id] = isCatchUp
-        lock.unlock()
+    struct Entry {
+        /// The messages are news (we were away) rather than old history.
+        var isCatchUp: Bool
+        /// The only entity whose results are accepted: our own account or the room that was asked.
+        var source: String
     }
 
-    func isCatchUp(_ id: String) -> Bool? {
-        lock.lock()
-        defer { lock.unlock() }
-        return catchUp[id]
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    func register(_ id: String, source: String, isCatchUp: Bool) {
+        lock.withLock { entries[id] = Entry(isCatchUp: isCatchUp, source: source.lowercased()) }
+    }
+
+    func entry(_ id: String) -> Entry? {
+        lock.withLock { entries[id] }
     }
 
     func remove(_ id: String) {
-        lock.lock()
-        catchUp[id] = nil
-        lock.unlock()
+        lock.withLock { entries[id] = nil }
     }
 }
 
-/// One-to-one messaging of an account: stores what arrives, sends what the user wrote, and keeps both
-/// sides informed (receipts, read markers, typing). Also keeps the local history in step with the server archive.
+/// Messaging of an account, one-to-one and in rooms: stores what arrives, sends what the user wrote, and keeps both
+/// sides informed (receipts, read markers, typing). Also keeps the local history in step with the server archives.
 @MainActor
 @Observable
 final class ChatTransport {
@@ -87,6 +90,14 @@ final class ChatTransport {
     @ObservationIgnored private var needsArchiveSync = false
     @ObservationIgnored private var loadingEarlier: Set<String> = []
     @ObservationIgnored private var archiveReaders = 0
+    /// Our nickname in each room we are in or are joining, by room address. Messages from other rooms are dropped.
+    @ObservationIgnored private var roomNicknames: [String: String] = [:]
+    @ObservationIgnored private var roomNicknamesLoaded = false
+    @ObservationIgnored private var joinedRooms: Set<String> = []
+    /// The archive protocol of each room that keeps one.
+    @ObservationIgnored private var roomArchives: [String: MessageArchiveManagementModule.Version] = [:]
+    @ObservationIgnored private var syncingRooms: Set<String> = []
+    @ObservationIgnored private var accountArchiveSource = ""
 
     init(accountId: Int64, me: MintzaCore.JID, store: MintzaCore.ChatStore, client: XMPPClient, omemo: OMEMOService?) {
         self.accountId = accountId
@@ -126,12 +137,14 @@ final class ChatTransport {
     // MARK: Stream lifecycle
 
     func streamStarted(resumed: Bool) {
-        flushOutbox()
         if !resumed {
+            // A new session leaves every room; they are joined again after this.
+            joinedRooms.removeAll()
             lastSentState.removeAll()
             needsArchiveSync = true
             Task { [weak self] in await self?.enableCarbons() }
         }
+        flushOutbox()
         startArchiveSyncIfReady()
     }
 
@@ -139,6 +152,38 @@ final class ChatTransport {
         tracker.removeAll()
         typingJids = []
         expiryTask?.cancel()
+    }
+
+    // MARK: Rooms
+
+    /// Records our nickname in a room. Must happen before the join request goes out, so that the history and the
+    /// reflection of our own messages are recognised as ours.
+    func setRoomNickname(_ nickname: String, for room: String) {
+        roomNicknames[room] = nickname
+    }
+
+    func roomNickname(of room: String) -> String? {
+        roomNicknames[room]
+    }
+
+    /// The room accepted us: queued messages go out and its archive is read.
+    func roomJoined(_ room: String, archive: MessageArchiveManagementModule.Version?) {
+        joinedRooms.insert(room)
+        roomArchives[room] = archive
+        flushOutbox()
+        Task { [weak self] in await self?.syncRoomArchive(room) }
+    }
+
+    /// We are no longer in the room, but it stays known; its messages wait in the outbox.
+    func roomLeft(_ room: String) {
+        joinedRooms.remove(room)
+    }
+
+    /// Forgets a room altogether.
+    func removeRoom(_ room: String) {
+        joinedRooms.remove(room)
+        roomNicknames[room] = nil
+        roomArchives[room] = nil
     }
 
     private func enableCarbons() async {
@@ -160,10 +205,29 @@ final class ChatTransport {
                 log("Could not save the archive position: \(error.localizedDescription)")
             }
         case .stanza(let message, let origin):
-            for event in interpreter.interpret(message, origin: origin) {
+            var nicknames: [String: String] = [:]
+            if message.type == "groupchat" {
+                // Anyone can claim to be a room; only those we joined are believed.
+                nicknames = await knownRoomNicknames()
+                guard let room = message.from?.bare.bareString, nicknames[room] != nil else { return }
+            }
+            for event in interpreter.interpret(message, origin: origin, roomNicknames: nicknames) {
                 await apply(event, origin: origin)
             }
         }
+    }
+
+    private func knownRoomNicknames() async -> [String: String] {
+        if !roomNicknamesLoaded {
+            do {
+                let stored = try await store.roomNicknames(accountId: accountId)
+                roomNicknames.merge(stored) { current, _ in current }
+                roomNicknamesLoaded = true
+            } catch {
+                log("Could not read the rooms: \(error.localizedDescription)")
+            }
+        }
+        return roomNicknames
     }
 
     private func apply(_ event: InboundEvent, origin: MessageOrigin) async {
@@ -175,10 +239,17 @@ final class ChatTransport {
                 if case .inserted = result { isNew = true }
                 // Catch-up copies are acknowledged only once, when they are new; live ones always, as the sender may be retrying.
                 if let acknowledgement, isNew || origin == .live { await acknowledge(acknowledgement) }
-                if isNew, origin == .live, incoming.countsAsUnread {
+                // The history a room replays on joining arrives as live messages, but is not news.
+                let isFresh = incoming.kind != .groupchat || abs(incoming.sentAt.timeIntervalSinceNow) < 120
+                if isNew, origin == .live, incoming.countsAsUnread, isFresh {
                     onIncomingMessage?(IncomingNotice(
-                        conversationJid: incoming.conversationJid, body: incoming.body, isUnreadable: incoming.decryptionFailed))
+                        conversationJid: incoming.conversationJid, body: incoming.body, isUnreadable: incoming.decryptionFailed,
+                        senderNick: incoming.senderNick))
                 }
+            case .roomSubject(let room, let subject):
+                try await store.setRoomSubject(accountId: accountId, jid: room, subject)
+            case .invitation(let invitation):
+                try await store.saveInvitation(invitation)
             case .delivered(let jid, let id):
                 try await store.applyDeliveryStatus(accountId: accountId, conversationJid: jid, stanzaId: id, status: .delivered)
             case .displayed(let jid, let id):
@@ -275,11 +346,23 @@ final class ChatTransport {
                 log("Could not read the outbox: \(error.localizedDescription)")
                 return
             }
-            for item in items where item.kind == .chat {
+            for item in items {
                 guard isConnected else { return }
+                if item.kind == .groupchat {
+                    // A message for a room we are not in stays queued; joining the room flushes it.
+                    guard joinedRooms.contains(item.conversationJid) else { continue }
+                    guard !item.message.isEncrypted else {
+                        _ = try? await store.updateStatus(
+                            conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .failed,
+                            error: OMEMOSendFailure.unavailable.code)
+                        continue
+                    }
+                } else if item.kind != .chat {
+                    continue
+                }
                 do {
                     try await messageModule.send(item)
-                    lastSentState[item.conversationJid] = .active
+                    if item.kind == .chat { lastSentState[item.conversationJid] = .active }
                     try await store.updateStatus(
                         conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .sent)
                 } catch let failure as OMEMOSendFailure {
@@ -311,7 +394,8 @@ final class ChatTransport {
 
     private func observeArchive(me: String) {
         let mam = client.module(.mam)
-        Self.archiveSubscription(mam: mam, me: me, queries: queries, omemo: omemo, pipeline: pipeline).store(in: &cancellables)
+        Self.archiveSubscription(mam: mam, queries: queries, omemo: omemo, pipeline: pipeline).store(in: &cancellables)
+        accountArchiveSource = me
         // Archive support is learned from service discovery, shortly after the stream starts.
         mam.$availableVersions
             .receive(on: DispatchQueue.main)
@@ -323,13 +407,13 @@ final class ChatTransport {
 
     /// Runs on Martin's queue, hence not tied to the main actor.
     private nonisolated static func archiveSubscription(
-        mam: MessageArchiveManagementModule, me: String, queries: QueryRegistry, omemo: OMEMOService?,
+        mam: MessageArchiveManagementModule, queries: QueryRegistry, omemo: OMEMOService?,
         pipeline: AsyncStream<PipelineItem>.Continuation
     ) -> AnyCancellable {
         mam.archivedMessagesPublisher.sink { received in
-            // Only our own archive; anything else (a room, a component) is not a conversation of ours.
-            guard received.source.description.lowercased() == me, let isCatchUp = queries.isCatchUp(received.query.id) else { return }
-            let origin = MessageOrigin.archive(id: received.messageId, timestamp: received.timestamp, isCatchUp: isCatchUp)
+            // Only the archive that was asked (ours, or one room's); anything else is not a conversation of ours.
+            guard let entry = queries.entry(received.query.id), received.source.description.lowercased() == entry.source else { return }
+            let origin = MessageOrigin.archive(id: received.messageId, timestamp: received.timestamp, isCatchUp: entry.isCatchUp)
             MintzaMessageModule.deliver(received.message, origin: origin, omemo: omemo) { message, origin in
                 pipeline.yield(.stanza(message, origin))
             }
@@ -364,13 +448,13 @@ final class ChatTransport {
         let pageSize = 100
         guard var cursor = try await store.archiveAnchor(accountId: accountId) else {
             // First run: the newest messages are history, not news.
-            let page = try await queryArchive(with: nil, rsm: RSM.Query(lastItems: pageSize), isCatchUp: false)
+            let page = try await queryArchive(rsm: RSM.Query(lastItems: pageSize), isCatchUp: false)
             if let last = page.rsm?.last { pipeline.yield(.setAnchor(last)) }
             return
         }
         // The position moves only with archive pages, never with live messages, so a dropped connection cannot skip a gap.
         for _ in 0..<50 {
-            let page = try await queryArchive(with: nil, rsm: RSM.Query(after: cursor, max: pageSize), isCatchUp: true)
+            let page = try await queryArchive(rsm: RSM.Query(after: cursor, max: pageSize), isCatchUp: true)
             guard let last = page.rsm?.last else { return }
             pipeline.yield(.setAnchor(last))
             cursor = last
@@ -378,9 +462,13 @@ final class ChatTransport {
         }
     }
 
-    /// Fetches one page of older messages exchanged with `peer`. Returns whether there may be more.
+    /// Fetches one page of older messages exchanged with `peer`, or of a room's history. Returns whether there may be more.
     func loadEarlier(with peer: String) async -> Bool {
-        guard isConnected, client.module(.mam).isAvailable, loadingEarlier.insert(peer).inserted else { return false }
+        let isRoom = roomNicknames[peer] != nil
+        let hasRoomArchive = roomArchives[peer] != nil
+        guard isConnected, isRoom ? hasRoomArchive : client.module(.mam).isAvailable,
+            loadingEarlier.insert(peer).inserted
+        else { return false }
         defer { loadingEarlier.remove(peer) }
         do {
             let pageSize = 50
@@ -390,7 +478,7 @@ final class ChatTransport {
             } else {
                 rsm = RSM.Query(lastItems: pageSize)
             }
-            let page = try await queryArchive(with: peer, rsm: rsm, isCatchUp: false)
+            let page = try await queryArchive(with: isRoom ? nil : peer, room: isRoom ? peer : nil, rsm: rsm, isCatchUp: false)
             return !page.complete
         } catch {
             log("Could not load earlier messages: \(error.localizedDescription)")
@@ -398,33 +486,75 @@ final class ChatTransport {
         }
     }
 
-    private func queryArchive(with peer: String?, rsm: RSM.Query, isCatchUp: Bool) async throws -> MessageArchiveManagementModule.QueryResult {
+    // MARK: Room archives
+
+    /// Brings a room's history up to date after joining. Rooms without an archive rely on the history the room sends itself.
+    private func syncRoomArchive(_ room: String) async {
+        guard roomArchives[room] != nil, syncingRooms.insert(room).inserted else { return }
+        defer { syncingRooms.remove(room) }
+        do {
+            do {
+                try await catchUpRoom(room)
+            } catch XMPPError.item_not_found {
+                log("The position in \(room) is gone; loading its latest messages")
+                _ = try await queryArchive(room: room, rsm: RSM.Query(lastItems: 50), isCatchUp: false)
+            }
+        } catch {
+            log("Could not load the history of \(room): \(error.localizedDescription)")
+        }
+    }
+
+    private func catchUpRoom(_ room: String) async throws {
+        let pageSize = 100
+        guard var cursor = try await store.newestArchiveId(accountId: accountId, conversationJid: room) else {
+            // Nothing stored yet: what the room has is history, not news.
+            _ = try await queryArchive(room: room, rsm: RSM.Query(lastItems: 50), isCatchUp: false)
+            return
+        }
+        for _ in 0..<20 {
+            let page = try await queryArchive(room: room, rsm: RSM.Query(after: cursor, max: pageSize), isCatchUp: true)
+            guard let last = page.rsm?.last else { return }
+            cursor = last
+            if page.complete { return }
+        }
+    }
+
+    /// Queries our own archive, or a room's when `room` is given.
+    private func queryArchive(
+        with peer: String? = nil, room: String? = nil, rsm: RSM.Query, isCatchUp: Bool
+    ) async throws -> MessageArchiveManagementModule.QueryResult {
         let mam = client.module(.mam)
-        guard let version = mam.availableVersions.first else { throw XMPPError.feature_not_implemented }
+        let version: MessageArchiveManagementModule.Version
+        if let room {
+            guard let roomVersion = roomArchives[room] else { throw XMPPError.feature_not_implemented }
+            version = roomVersion
+        } else {
+            guard let accountVersion = mam.availableVersions.first else { throw XMPPError.feature_not_implemented }
+            version = accountVersion
+        }
         let form = MAMQueryForm(version: version)
         if let peer { form.with = Martin.JID(peer) }
         let queryId = UUID().uuidString
-        queries.register(queryId, isCatchUp: isCatchUp)
+        queries.register(queryId, source: room ?? accountArchiveSource, isCatchUp: isCatchUp)
         // While history is replayed OMEMO postpones key republishing and session repair until the end.
-        if archiveReaders == 0 { omemo?.module.mamSyncStarted(for: nil) }
+        if archiveReaders == 0 { omemo?.archiveSyncStarted() }
         archiveReaders += 1
         defer {
             queries.remove(queryId)
             archiveReaders -= 1
-            if archiveReaders == 0, let module = omemo?.module {
-                DispatchQueue.global().async { module.mamSyncFinished(for: nil) }
-            }
+            if archiveReaders == 0 { omemo?.archiveSyncFinished() }
         }
-        return try await Self.runQuery(mam: mam, version: version, form: form, queryId: queryId, rsm: rsm)
+        return try await Self.runQuery(
+            mam: mam, version: version, component: room.map { Martin.JID($0) }, form: form, queryId: queryId, rsm: rsm)
     }
 
     /// Martin calls the completion handler on its own queue, so the closure must not be tied to the main actor.
     private nonisolated static func runQuery(
-        mam: MessageArchiveManagementModule, version: MessageArchiveManagementModule.Version,
+        mam: MessageArchiveManagementModule, version: MessageArchiveManagementModule.Version, component: Martin.JID?,
         form: MAMQueryForm, queryId: String, rsm: RSM.Query
     ) async throws -> MessageArchiveManagementModule.QueryResult {
         try await withCheckedThrowingContinuation { continuation in
-            mam.queryItems(version: version, query: form, queryId: queryId, rsm: rsm) { result in
+            mam.queryItems(version: version, componentJid: component, query: form, queryId: queryId, rsm: rsm) { result in
                 continuation.resume(with: result)
             }
         }
