@@ -203,6 +203,22 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v7_call_log") { db in
+            try db.create(table: "call_log") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("sid", .text).notNull()
+                t.column("peerJid", .text).notNull()
+                t.column("direction", .text).notNull()
+                t.column("media", .text).notNull()
+                t.column("outcome", .text).notNull()
+                t.column("startedAt", .datetime).notNull()
+                t.column("connectedAt", .datetime)
+                t.column("endedAt", .datetime).notNull()
+                t.primaryKey(["accountId", "sid"])
+            }
+            try db.create(index: "call_log_by_end", on: "call_log", columns: ["accountId", "endedAt"])
+        }
+
         return migrator
     }
 }

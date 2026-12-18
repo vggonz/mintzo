@@ -54,6 +54,8 @@ public final class XMPPAccountSession {
     let transport: ChatTransport
     /// Group chats (XEP-0045) and the bookmarks that keep them in step across devices.
     public let rooms: RoomService
+    /// Voice and video call signaling (Jingle).
+    public let calls: CallSignaling
     /// `nil` only if the Signal library could not be set up; the app then has no end-to-end encryption.
     let omemo: OMEMOService?
     /// Our OMEMO keys are published, so contacts can encrypt to us.
@@ -118,7 +120,8 @@ public final class XMPPAccountSession {
         modules.register(ClientStateIndicationModule())
         let presenceStore = DefaultPresenceStore()
         modules.register(PresenceModule(store: presenceStore))
-        modules.register(CapabilitiesModule(cache: DefaultCapabilitiesCache(), additionalFeatures: []))
+        let capabilitiesCache = DefaultCapabilitiesCache()
+        modules.register(CapabilitiesModule(cache: capabilitiesCache, additionalFeatures: []))
         modules.register(ChatStateNotificationsModule())
         modules.register(MessageArchiveManagementModule())
         // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
@@ -126,6 +129,20 @@ public final class XMPPAccountSession {
         modules.register(MintzaMucModule(roomManager: RoomManagerBase(store: MintzaRoomStore())))
         modules.register(MintzaBookmarksModule())
         modules.register(HttpFileUploadModule())
+        // Calls: the gate reads what Jingle hides, so it comes first; the features must be registered before connecting.
+        let callGate = CallSignalGate()
+        modules.register(callGate)
+        let calls = CallSignaling()
+        let jingle = JingleModule(sessionManager: calls)
+        jingle.supportsMessageInitiation = true
+        jingle.register(
+            transport: Jingle.Transport.ICEUDPTransport.self,
+            features: [Jingle.Transport.ICEUDPTransport.XMLNS, "urn:xmpp:jingle:apps:dtls:0"])
+        jingle.register(
+            description: Jingle.RTP.Description.self,
+            features: ["urn:xmpp:jingle:apps:rtp:1", "urn:xmpp:jingle:apps:rtp:audio", "urn:xmpp:jingle:apps:rtp:video"])
+        modules.register(jingle)
+        modules.register(ExternalServiceDiscoveryModule())
         let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store)
         if let omemo { modules.register(omemo.module) }
         let me = MintzaCore.JID(jid) ?? MintzaCore.JID(local: nil, domain: domain)!
@@ -140,14 +157,17 @@ public final class XMPPAccountSession {
             accountId: accountId, ownJid: jid, store: store, client: client, transport: transport,
             bookmarks: client.module(MintzaBookmarksModule.IDENTIFIER))
         self.omemo = omemo
+        self.calls = calls
         self.endpoints = selector
         self.presenceStore = presenceStore
+        calls.attach(client: client, presence: presenceStore, capabilities: capabilitiesCache, gate: callGate)
 
         selector.onEvent = { [weak self] text in
             Task { @MainActor [weak self] in self?.record(text) }
         }
         transport.log = { [weak self] text in self?.record(text) }
         rooms.log = { [weak self] text in self?.record(text) }
+        calls.log = { [weak self] text in Task { @MainActor [weak self] in self?.record(text) } }
         observeClient()
     }
 

@@ -1,3 +1,4 @@
+import MintzaCalls
 import MintzaCore
 import SwiftUI
 
@@ -18,7 +19,7 @@ struct RootView: View {
             .badge(model.unreadTotal)
 
             Tab("Calls", systemImage: "phone.fill", value: AppTab.calls) {
-                CallsView()
+                CallsView(model: model)
             }
 
             Tab("Contacts", systemImage: "person.2.fill", value: AppTab.contacts) {
@@ -31,6 +32,11 @@ struct RootView: View {
         }
         .onChange(of: model.pendingChatJid) { _, jid in
             if jid != nil { selection = .chats }
+        }
+        .fullScreenCover(item: Binding(get: { model.calls?.current }, set: { _ in })) { session in
+            if let calls = model.calls {
+                CallView(model: model, manager: calls, session: session)
+            }
         }
         .alert(
             "Something went wrong",

@@ -1,4 +1,5 @@
 import Foundation
+import MintzaCalls
 import MintzaCore
 import MintzaXMPP
 import Observation
@@ -27,6 +28,8 @@ final class AppModel {
     @ObservationIgnored private let notifications: LocalNotifications?
     /// Files shared in conversations: where they are on this device and the downloads in progress.
     let attachments: AttachmentCoordinator
+    /// Voice and video calls; `nil` in demo mode.
+    private(set) var calls: CallManager?
 
     init(
         store: ChatStore, account: Account, session: XMPPAccountSession?, attachments: AttachmentCoordinator,
@@ -37,6 +40,17 @@ final class AppModel {
         self.session = session
         self.attachments = attachments
         self.notifications = notifications
+        if let session {
+            calls = CallManager(
+                accountId: account.id ?? 0, signaling: session.calls, store: store,
+                displayName: { [weak self] in self?.displayName(for: $0) ?? $0 })
+        }
+    }
+
+    func displayName(for jid: String) -> String {
+        conversations.first { $0.conversation.jid == jid }?.conversation.displayTitle
+            ?? contacts.first { $0.jid == jid }?.displayName
+            ?? jid
     }
 
     var isDemo: Bool { session == nil }
@@ -81,6 +95,15 @@ final class AppModel {
         ]
         guard let session, let notifications else { return }
         session.onIncomingMessage = { [weak self] in self?.handleIncoming($0) }
+        calls?.onMissedCall = { [weak self] in self?.notifyMissedCall($0) }
+        calls?.onFailedCall = { [weak self] record in
+            // Wait for the call screen to go away; an alert can't be shown over it.
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let self else { return }
+                errorMessage = String(localized: "The call with \(displayName(for: record.peerJid)) couldn't be connected or was interrupted.")
+            }
+        }
         notifications.onOpenChat = { [weak self] in self?.pendingChatJid = $0 }
         notifications.activate()
         applyPrivacy()
@@ -90,6 +113,10 @@ final class AppModel {
         observationTasks.forEach { $0.cancel() }
         observationTasks = []
         session?.onIncomingMessage = nil
+        calls?.onMissedCall = nil
+        calls?.onFailedCall = nil
+        calls?.onActivityChange = nil
+        calls?.hangUp()
         notifications?.onOpenChat = nil
         notifications?.setBadge(0)
     }
@@ -137,6 +164,11 @@ final class AppModel {
             : notice.body.isEmpty ? Self.attachmentSummary(notice.attachmentKind) : notice.body
         let body = notice.senderNick.map { "\($0): \(text)" } ?? text
         notifications?.post(title: title, body: body, jid: notice.conversationJid)
+    }
+
+    private func notifyMissedCall(_ record: CallRecord) {
+        let body = record.media == .video ? String(localized: "Missed video call") : String(localized: "Missed call")
+        notifications?.post(title: displayName(for: record.peerJid), body: body, jid: record.peerJid)
     }
 
     private func observe<Value: Sendable>(

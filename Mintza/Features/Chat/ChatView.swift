@@ -1,3 +1,4 @@
+import MintzaCalls
 import MintzaCore
 import MintzaXMPP
 import SwiftUI
@@ -7,6 +8,7 @@ struct ChatView: View {
     @State private var showsAttachments = false
     @State private var showsEncryptionDetails = false
     @State private var showsGroupInfo = false
+    @State private var callFailure: CallManager.StartFailure?
     @State private var prependAnchor: (first: String, last: String?)?
     @Environment(\.dismiss) private var dismiss
 
@@ -75,8 +77,17 @@ struct ChatView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) { titleView }
+            if !viewModel.isGroup, viewModel.model.calls != nil {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { startCall(.video) } label: { Image(systemName: "video") }
+                        .accessibilityLabel(Text("Video call"))
+                    Button { startCall(.audio) } label: { Image(systemName: "phone") }
+                        .accessibilityLabel(Text("Voice call"))
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) { optionsMenu }
         }
+        .callFailureAlert($callFailure)
         .sheet(isPresented: $showsAttachments) {
             AttachmentSheet { viewModel.attach($0) }
                 .presentationDetents([.height(240)])
@@ -109,6 +120,12 @@ struct ChatView: View {
             viewModel.disappeared()
             viewModel.model.chatDidDisappear(jid: viewModel.conversation.jid)
         }
+    }
+
+    private func startCall(_ media: CallMediaKind) {
+        guard let calls = viewModel.model.calls else { return }
+        let jid = viewModel.conversation.jid
+        Task { callFailure = await calls.startCall(to: jid, media: media) }
     }
 
     private var loadEarlierButton: some View {

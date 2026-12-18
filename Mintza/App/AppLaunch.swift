@@ -32,6 +32,8 @@ final class AppLaunch {
     @ObservationIgnored private var attachmentFiles: AttachmentFiles?
     @ObservationIgnored private let grace = BackgroundGrace()
     @ObservationIgnored private let notifications = LocalNotifications()
+    @ObservationIgnored private var isCallActive = false
+    @ObservationIgnored private var isInBackground = false
 
     // MARK: Start-up
 
@@ -102,6 +104,7 @@ final class AppLaunch {
         guard case .ready(let model) = phase, let session = model.session else { return }
         isSigningOut = true
         grace.cancel()
+        isCallActive = false
         model.stopObserving()
         await session.stop()
         CredentialVault.delete(for: model.myJid)
@@ -139,15 +142,32 @@ final class AppLaunch {
         guard let session = model.session else { return }
         switch scenePhase {
         case .active:
+            isInBackground = false
             grace.cancel()
             session.resume()
             session.setAppActive(true)
         case .background:
+            isInBackground = true
+            // A call keeps the connection up (the audio background mode keeps the app running).
+            guard !isCallActive else { return }
             session.setAppActive(false)
             grace.begin { await session.suspend() }
         default:
             break
         }
+    }
+
+    /// A call started or ended. When the last one ends while the app is in the background, the usual grace period starts.
+    private func callActivityChanged(_ active: Bool, session: XMPPAccountSession) {
+        isCallActive = active
+        if active {
+            grace.cancel()
+            if isInBackground { session.setAppActive(true) }
+            return
+        }
+        guard isInBackground else { return }
+        session.setAppActive(false)
+        grace.begin { await session.suspend() }
     }
 
     // MARK: Helpers
@@ -162,6 +182,10 @@ final class AppLaunch {
             fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) })
         let model = AppModel(
             store: store, account: account, session: session, attachments: coordinator, notifications: notifications)
+        model.calls?.onActivityChange = { [weak self, weak session] active in
+            guard let self, let session else { return }
+            self.callActivityChanged(active, session: session)
+        }
         return (session, model)
     }
 
