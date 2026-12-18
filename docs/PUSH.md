@@ -246,7 +246,10 @@ do `groups.<domain>`.
 
    1. The option reaches the container only when it is *recreated*: `docker compose restart snikket_certs` keeps the old
       environment. Run `docker compose up -d snikket_certs` and check
-      `docker exec snikket-certs env | grep SNIKKET_CERTBOT_OPTIONS`.
+      `docker exec snikket-certs env | grep SNIKKET_CERTBOT_OPTIONS`. A forced run that prints only
+      `Certificate not yet due for renewal` means certbot never saw the extra name (with it, certbot says `Renewing an
+      existing certificate for push.<domain> and 3 more domains`): the variable is missing from the container, or was
+      added to a different `snikket.conf` than the one the compose file reads.
    2. The job runs once a day through anacron (at container start and then hourly checks), so a restart of the same
       container on the same day may do nothing. Force it:
       `docker exec snikket-certs /etc/cron.daily/certbot`; its output is certbot's own. Do not loop it: Let's Encrypt
