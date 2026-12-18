@@ -69,6 +69,10 @@ final class ChatTransport {
     private(set) var typingJids: Set<String> = []
     var privacy = ChatPrivacy()
     @ObservationIgnored var onIncomingMessage: (@MainActor (IncomingNotice) -> Void)?
+    /// Who should be able to read an encrypted message to a group (their bare addresses). Set once rooms exist.
+    @ObservationIgnored var groupRecipients: (@MainActor (String) async throws -> [String])?
+    /// Reports the members an encrypted group message could not be written for (empty when everyone is covered).
+    @ObservationIgnored var groupEncryptionGaps: (@MainActor (String, [String]) -> Void)?
 
     let messageModule: MintzaMessageModule
 
@@ -374,14 +378,24 @@ final class ChatTransport {
             for pending in items {
                 guard isConnected else { return }
                 var item = pending
+                var members: [String] = []
                 if item.kind == .groupchat {
                     // A message for a room we are not in stays queued; joining the room flushes it.
                     guard joinedRooms.contains(item.conversationJid) else { continue }
-                    guard !item.message.isEncrypted else {
-                        _ = try? await store.updateStatus(
-                            conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .failed,
-                            error: OMEMOSendFailure.unavailable.code)
-                        continue
+                    if item.message.isEncrypted {
+                        // Who can read it is settled before anything is uploaded, so an impossible message uploads nothing.
+                        do {
+                            guard let groupRecipients else { throw OMEMOSendFailure.unavailable }
+                            members = try await groupRecipients(item.conversationJid)
+                        } catch let failure as OMEMOSendFailure {
+                            log("An encrypted group message was not sent: \(failure.code)")
+                            await failMessage(item, code: failure.code)
+                            continue
+                        } catch {
+                            log("Could not list the members of a group: \(error.localizedDescription)")
+                            scheduleFlushRetry()
+                            return
+                        }
                     }
                 } else if item.kind != .chat {
                     continue
@@ -393,8 +407,11 @@ final class ChatTransport {
                     guard isConnected else { return }
                 }
                 do {
-                    try await messageModule.send(item)
+                    let uncovered = try await messageModule.send(item, members: members)
                     if item.kind == .chat { lastSentState[item.conversationJid] = .active }
+                    if item.kind == .groupchat, item.message.isEncrypted {
+                        groupEncryptionGaps?(item.conversationJid, uncovered)
+                    }
                     try await store.updateStatus(
                         conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .sent)
                 } catch let failure as OMEMOSendFailure {

@@ -38,7 +38,9 @@ public final class RoomService {
     private let client: XMPPClient
     private let transport: ChatTransport
     private let bookmarks: MintzaBookmarksModule
+    private let directory: RoomDirectory
     private let defaultNickname: String
+    @ObservationIgnored private var recipientCache: [String: (members: [String], date: Date)] = [:]
     @ObservationIgnored private var observers: [String: [AnyCancellable]] = [:]
     @ObservationIgnored private var joinTasks: [String: Task<RoomJoinOutcome, Error>] = [:]
     @ObservationIgnored private var bookmarkObserver: AnyCancellable?
@@ -47,13 +49,14 @@ public final class RoomService {
 
     init(
         accountId: Int64, ownJid: String, store: MintzaCore.ChatStore, client: XMPPClient, transport: ChatTransport,
-        bookmarks: MintzaBookmarksModule
+        bookmarks: MintzaBookmarksModule, directory: RoomDirectory
     ) {
         self.accountId = accountId
         self.store = store
         self.client = client
         self.transport = transport
         self.bookmarks = bookmarks
+        self.directory = directory
         self.defaultNickname = MintzaCore.JID(ownJid)?.local ?? ownJid
         bookmarkObserver = Self.observeBookmarks(client.module(.pubsub), own: BareJID(ownJid)) { [weak self] change in
             onMain { self?.bookmarkChanged(change) }
@@ -93,6 +96,7 @@ public final class RoomService {
 
     /// Brings the rooms of this device and the server's bookmarks together, then joins every room that should be joined.
     private func reconcile() async {
+        await directory.loadStored()
         do {
             let list = try await bookmarks.fetchAll()
             let result = try await store.syncBookmarks(
@@ -285,6 +289,11 @@ public final class RoomService {
     }
 
     private func discoverFeatures(_ room: String) async -> RoomFeatures {
+        await freshFeatures(of: room) ?? infos[room]?.features ?? RoomFeatures()
+    }
+
+    /// What the room says about itself now, or `nil` when it did not answer.
+    private func freshFeatures(of room: String) async -> RoomFeatures? {
         let known = infos[room]?.features ?? RoomFeatures()
         do {
             let result = try await Self.discover(client.module(.disco), room: Martin.JID(room), timeout: 8)
@@ -296,11 +305,68 @@ public final class RoomService {
             features.isNonAnonymous = advertised.contains("muc_nonanonymous")
             features.isPasswordProtected = advertised.contains("muc_passwordprotected")
             features.isPersistent = advertised.contains("muc_persistent")
+            features.isDiscovered = true
             return features
         } catch {
             log("Could not read the features of \(room): \(error.localizedDescription)")
-            return known
+            return nil
         }
+    }
+
+    /// Asks the room again what it is like, for example after it was configured. Returns whether it answered.
+    @discardableResult
+    func refreshFeatures(of room: String) async -> Bool {
+        guard isConnected, infos[room] != nil, let features = await freshFeatures(of: room), infos[room] != nil else {
+            return false
+        }
+        update(room) { $0.features = features }
+        recipientCache[room] = nil
+        return true
+    }
+
+    // MARK: Encryption
+
+    /// Whether messages to a room can be end-to-end encrypted. Everybody who may read them must be known by
+    /// address, so only rooms that are private (members only) and show who is in them (not anonymous) qualify.
+    public func encryptionSupport(of room: String) -> OMEMOPeerStatus {
+        let features = info(for: room).features
+        guard features.isDiscovered else { return .unknown }
+        return features.isMembersOnly && features.isNonAnonymous ? .available : .unavailable
+    }
+
+    /// The addresses of everybody who should be able to read an encrypted message to the room: its members, which
+    /// the server lists for people who are not present, and whoever is in the room now. Throws `OMEMOSendFailure`
+    /// when the room can never be encrypted for, and other errors when asking again later may work.
+    func omemoRecipients(of room: String) async throws -> [String] {
+        if encryptionSupport(of: room) == .unknown { await refreshFeatures(of: room) }
+        switch encryptionSupport(of: room) {
+        case .available: break
+        case .unavailable: throw OMEMOSendFailure.roomUnsupported
+        case .unknown: throw XMPPError.remote_server_timeout
+        }
+        if let cached = recipientCache[room], Date().timeIntervalSince(cached.date) < 30 { return cached.members }
+        let muc = client.module(.muc)
+        guard let martinRoom = muc.roomManager.room(for: client, with: BareJID(room)), martinRoom.state == .joined else {
+            throw RoomError.notJoined
+        }
+
+        async let owners = Self.listAffiliates(muc, room: martinRoom, affiliation: .owner, timeout: 8)
+        async let admins = Self.listAffiliates(muc, room: martinRoom, affiliation: .admin, timeout: 8)
+        async let plainMembers = Self.listAffiliates(muc, room: martinRoom, affiliation: .member, timeout: 8)
+        let lists = await [owners, admins, plainMembers]
+
+        var members = Set(info(for: room).occupants.compactMap(\.realJid).map(RoomDirectory.normalized))
+        for list in lists.compactMap({ $0 }) { members.formUnion(list.map(RoomDirectory.normalized)) }
+        directory.setMembers(members, of: room)
+        // A list the room would not give leaves people out; ask again next time instead of remembering the gap.
+        if !lists.contains(where: { $0 == nil }) { recipientCache[room] = (members.sorted(), Date()) }
+        else { log("The members of \(room) could not all be listed; encrypting for those present and known.") }
+        return members.sorted()
+    }
+
+    /// Records who the last encrypted message to a room could not be written for.
+    func setEncryptionGaps(_ gaps: [String], in room: String) {
+        update(room) { $0.encryptionGaps = gaps.sorted() }
     }
 
     // MARK: Observing Martin's room
@@ -317,7 +383,9 @@ public final class RoomService {
             .sink { [weak self] list in
                 onMain { self?.update(room) { $0.occupants = list } }
             }
-        observers[room] = [membership, occupants]
+        // Not moved to the main queue: the address behind a nickname must be known before the next message from it.
+        let addresses = Self.rememberAddresses(of: martinRoom, in: room, directory: directory)
+        observers[room] = [membership, occupants, addresses]
     }
 
     private func stopObserving(_ room: String) {
@@ -367,6 +435,8 @@ public final class RoomService {
             closeMartinRoom(martinRoom)
         }
         transport.removeRoom(room)
+        directory.forget(room: room)
+        recipientCache[room] = nil
         infos[room] = nil
     }
 
@@ -415,7 +485,16 @@ public final class RoomService {
             try await store.saveRoom(record)
             publishBookmark(record)
         }
-        update(room) { $0.features.name = name; $0.features.isMembersOnly = true; $0.features.isPersistent = true }
+        // Now that the room is configured it says what it really is; if it does not answer, assume what was asked for.
+        let discovered = await refreshFeatures(of: room)
+        update(room) {
+            $0.features.name = name
+            if !discovered {
+                $0.features.isMembersOnly = true
+                $0.features.isPersistent = true
+                $0.features.isDiscovered = false
+            }
+        }
         for member in members {
             do {
                 try await invite(member, to: room, reason: nil)
@@ -561,6 +640,39 @@ extension RoomService {
                     realJid: occupant.jid?.bareJid.description)
             }.sorted { $0.nickname.localizedCaseInsensitiveCompare($1.nickname) == .orderedAscending }
         }.eraseToAnyPublisher()
+    }
+
+    /// Keeps the directory of nicknames and addresses in step with the room. Not moved to another queue: the address
+    /// behind a nickname has to be known by the time the next message from it is read.
+    fileprivate nonisolated static func rememberAddresses(
+        of room: RoomProtocol, in address: String, directory: RoomDirectory
+    ) -> AnyCancellable {
+        room.occupantsPublisher.sink { list in
+            var addresses: [String: String] = [:]
+            for occupant in list {
+                if let jid = occupant.jid { addresses[occupant.nickname] = jid.bareJid.description }
+            }
+            directory.record(room: address, occupants: addresses)
+        }
+    }
+
+    /// The addresses the room lists under an affiliation, or `nil` when it would not say.
+    fileprivate nonisolated static func listAffiliates(
+        _ muc: MucModule, room: RoomProtocol, affiliation: MucAffiliation, timeout: TimeInterval
+    ) async -> [String]? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[String]?, Never>) in
+            let gate = OnceGate()
+            muc.getRoomAffiliations(from: room, with: affiliation) { result in
+                guard gate.claim() else { return }
+                switch result {
+                case .success(let list): continuation.resume(returning: list.map { $0.jid.bareJid.description })
+                case .failure: continuation.resume(returning: nil)
+                }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if gate.claim() { continuation.resume(returning: nil) }
+            }
+        }
     }
 
     /// Returns whether the room was created by this join.

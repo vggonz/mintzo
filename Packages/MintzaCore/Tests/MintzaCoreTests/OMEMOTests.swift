@@ -251,10 +251,15 @@ final class OMEMOChatTests: XCTestCase {
         XCTAssertFalse(after.omemoPinned, "an automatic choice can still be revised")
     }
 
-    func testAutomaticActivationLeavesGroupChatsAlone() async throws {
+    func testAutomaticActivationLeavesGroupChatsAloneUnlessAsked() async throws {
         let room = try await store.conversation(accountId: account.id!, jid: "room@conference.example.org", kind: .groupchat)
-        let changed = try await store.enableOMEMOIfUndecided(conversationId: room.id!)
-        XCTAssertFalse(changed)
+        let untouched = try await store.enableOMEMOIfUndecided(conversationId: room.id!)
+        XCTAssertFalse(untouched)
+        let changed = try await store.enableOMEMOIfUndecided(conversationId: room.id!, includingGroups: true)
+        XCTAssertTrue(changed)
+        try await store.setOMEMOEnabled(conversationId: room.id!, false)
+        let overridden = try await store.enableOMEMOIfUndecided(conversationId: room.id!, includingGroups: true)
+        XCTAssertFalse(overridden, "the user's choice for a room is kept too")
     }
 
     func testHasMessageMatchesByArchiveIdOrStanzaIdAndSender() async throws {

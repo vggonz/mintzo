@@ -93,7 +93,7 @@ struct ChatView: View {
                 .presentationDetents([.height(240)])
         }
         .task(id: viewModel.visibleLimit) { await viewModel.observe() }
-        .task(id: viewModel.model.connectionStatus == .connected) { await viewModel.resolveEncryption() }
+        .task(id: viewModel.encryptionKey) { await viewModel.resolveEncryption() }
         .sheet(isPresented: $showsEncryptionDetails) {
             NavigationStack {
                 EncryptionDetailsView(model: viewModel.model, jid: viewModel.conversation.jid)
@@ -200,14 +200,14 @@ struct ChatView: View {
             } else {
                 Button { viewModel.toggleMuted() } label: { Label("Mute for 8 hours", systemImage: "bell.slash") }
             }
-            if viewModel.model.supportsEncryption && !viewModel.isGroup {
+            if viewModel.model.supportsEncryption && (!viewModel.isGroup || viewModel.canToggleGroupEncryption) {
                 Toggle(isOn: Binding(
                     get: { viewModel.conversation.omemoEnabled },
                     set: { viewModel.setEncryption($0) }
                 )) {
                     Label("End-to-end encryption (OMEMO)", systemImage: "lock")
                 }
-                if !viewModel.model.isDemo {
+                if !viewModel.model.isDemo && !viewModel.isGroup {
                     Button { showsEncryptionDetails = true } label: {
                         Label("Encryption keys", systemImage: "key")
                     }

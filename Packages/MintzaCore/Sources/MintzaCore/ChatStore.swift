@@ -195,13 +195,17 @@ public struct ChatStore: Sendable {
         }
     }
 
-    /// Turns OMEMO on for a chat the user has not decided about. Returns whether it changed.
+    /// Turns OMEMO on for a chat the user has not decided about. Returns whether it changed. A group chat is only
+    /// switched on when the caller has checked that the room can be encrypted (`includingGroups`).
     @discardableResult
-    public func enableOMEMOIfUndecided(conversationId: Int64) async throws -> Bool {
+    public func enableOMEMOIfUndecided(conversationId: Int64, includingGroups: Bool = false) async throws -> Bool {
         try await database.writer.write { db in
             try db.execute(
-                sql: "UPDATE conversation SET omemoEnabled = 1 WHERE id = ? AND kind = 'chat' AND omemoPinned = 0 AND omemoEnabled = 0",
-                arguments: [conversationId])
+                sql: """
+                    UPDATE conversation SET omemoEnabled = 1
+                    WHERE id = ? AND (kind = 'chat' OR (? AND kind = 'groupchat')) AND omemoPinned = 0 AND omemoEnabled = 0
+                    """,
+                arguments: [conversationId, includingGroups])
             return db.changesCount > 0
         }
     }

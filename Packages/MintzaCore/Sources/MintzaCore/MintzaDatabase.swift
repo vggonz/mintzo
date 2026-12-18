@@ -230,6 +230,17 @@ public final class MintzaDatabase: Sendable {
             try db.create(index: "avatar_by_hash", on: "avatar", columns: ["hash"])
         }
 
+        migrator.registerMigration("v9_room_member") { db in
+            try db.create(table: "room_member") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("roomJid", .text).notNull()
+                t.column("nick", .text).notNull()
+                t.column("realJid", .text).notNull()
+                t.column("seenAt", .datetime).notNull()
+                t.primaryKey(["accountId", "roomJid", "nick"])
+            }
+        }
+
         return migrator
     }
 }

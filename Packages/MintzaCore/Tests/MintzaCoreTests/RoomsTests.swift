@@ -144,4 +144,27 @@ final class RoomsStoreTests: XCTestCase {
         pending = try await store.invitations(accountId: accountId)
         XCTAssertTrue(pending.isEmpty, "an invitation to a room we are already in is pointless")
     }
+
+    // MARK: Room members (for end-to-end encryption)
+
+    func testRoomMembersAreRememberedPerNickname() async throws {
+        let room = "team@rooms.example.org"
+        try await store.rememberRoomMembers(accountId: accountId, roomJid: room, members: ["alice": "alice@example.org"])
+        try await store.rememberRoomMembers(
+            accountId: accountId, roomJid: room, members: ["alice": "alice2@example.org", "bob": "bob@example.org"])
+        try await store.rememberRoomMembers(
+            accountId: accountId, roomJid: "other@rooms.example.org", members: ["carol": "carol@example.org"])
+        let members = try await store.roomMembers(accountId: accountId)
+        XCTAssertEqual(members[room], ["alice": "alice2@example.org", "bob": "bob@example.org"], "a nickname taken over is overwritten")
+        XCTAssertEqual(members["other@rooms.example.org"], ["carol": "carol@example.org"])
+    }
+
+    func testForgettingARoomForgetsItsMembers() async throws {
+        let room = "team@rooms.example.org"
+        try await store.saveRoom(RoomRecord(accountId: accountId, jid: room, nickname: "me"))
+        try await store.rememberRoomMembers(accountId: accountId, roomJid: room, members: ["alice": "alice@example.org"])
+        try await store.deleteRoom(accountId: accountId, jid: room, deleteHistory: false)
+        let members = try await store.roomMembers(accountId: accountId)
+        XCTAssertTrue(members.isEmpty)
+    }
 }

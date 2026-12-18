@@ -26,6 +26,29 @@ extension XMPPAccountSession {
         return peerStatus
     }
 
+    /// Whether a group can carry encrypted messages: only private groups that show who is in them. `unknown` until
+    /// the group has said what it is like.
+    public func groupEncryptionStatus(of room: String) -> OMEMOPeerStatus {
+        guard omemo != nil else { return .unavailable }
+        return rooms.encryptionSupport(of: room)
+    }
+
+    /// The same as `resolveEncryption`, for a group: switches encryption on for one the user has not decided about
+    /// when it allows it. Asks the group again when it has not been read yet.
+    @discardableResult
+    public func resolveGroupEncryption(conversationId: Int64, room: String) async -> OMEMOPeerStatus {
+        guard let omemo else { return .unavailable }
+        if rooms.encryptionSupport(of: room) == .unknown, rooms.info(for: room).isJoined {
+            await rooms.refreshFeatures(of: room)
+        }
+        let support = rooms.encryptionSupport(of: room)
+        if support == .available {
+            _ = await omemo.waitUntilReady(timeout: 5)
+            _ = try? await store.enableOMEMOIfUndecided(conversationId: conversationId, includingGroups: true)
+        }
+        return support
+    }
+
     /// The identity of this device.
     public func ownOMEMOIdentity() -> OMEMOIdentity? {
         omemo?.keys.identities(name: OMEMOAddress.bare(jid)).first { $0.isOwn }

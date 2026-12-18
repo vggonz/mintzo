@@ -23,6 +23,10 @@ public enum OMEMOSendFailure: Error, Equatable, Sendable {
     case untrusted
     /// Encryption did not produce a message anyone can read.
     case failed
+    /// The group cannot be end-to-end encrypted: it is open to anyone or hides who its members are.
+    case roomUnsupported
+    /// No other member of the group has a device that can be written to.
+    case roomNoKeys
 
     public var code: String {
         switch self {
@@ -30,6 +34,8 @@ public enum OMEMOSendFailure: Error, Equatable, Sendable {
         case .noKeys: return SendErrorCode.omemoNoKeys
         case .untrusted: return SendErrorCode.omemoUntrusted
         case .failed: return SendErrorCode.omemoFailed
+        case .roomUnsupported: return SendErrorCode.omemoRoomUnsupported
+        case .roomNoKeys: return SendErrorCode.omemoRoomNoKeys
         }
     }
 }
@@ -42,6 +48,7 @@ final class OMEMOService: @unchecked Sendable {
 
     let module: OMEMOModule
     let keys: OMEMOStore
+    let directory: RoomDirectory
     private let chat: MintzaCore.ChatStore
     private let accountId: Int64
     private let ownJid: String
@@ -49,6 +56,7 @@ final class OMEMOService: @unchecked Sendable {
     private let decryptLock = NSLock()
     private let stateLock = NSLock()
     private var statusCache: [String: (status: OMEMOPeerStatus, date: Date)] = [:]
+    private var memberDevices: [String: (devices: DeviceList, date: Date)] = [:]
     private var ownDevicesRefreshedAt = Date.distantPast
 
     /// MartinOMEMO postpones repairing broken sessions and republishing keys while history is replayed.
@@ -58,7 +66,7 @@ final class OMEMOService: @unchecked Sendable {
         DispatchQueue.global().async { self.module.mamSyncFinished(for: nil) }
     }
 
-    init?(accountId: Int64, ownJid: String, chat: MintzaCore.ChatStore) {
+    init?(accountId: Int64, ownJid: String, chat: MintzaCore.ChatStore, directory: RoomDirectory) {
         let keys = OMEMOStore(database: chat.database, accountId: accountId, ownJid: ownJid)
         let storage = MintzaSignalStorage(keys: keys)
         guard let context = SignalContext(withStorage: storage), keys.registrationId() != 0 else { return nil }
@@ -66,6 +74,7 @@ final class OMEMOService: @unchecked Sendable {
         self.chat = chat
         self.accountId = accountId
         self.ownJid = ownJid
+        self.directory = directory
         self.module = OMEMOModule(aesGCMEngine: MintzaAESGCMEngine(), signalContext: context, signalStorage: storage)
     }
 
@@ -113,7 +122,13 @@ final class OMEMOService: @unchecked Sendable {
         {
             return unreadable
         }
+        return decode(message, from: sender, serverId: serverId, unreadable: unreadable, hasPayload: hasPayload)
+    }
 
+    /// Runs the decryption with the lock held, mapping the outcome to what the app stores.
+    private func decode(
+        _ message: Martin.Message, from sender: BareJID, serverId: String?, unreadable: InboundMessage, hasPayload: Bool
+    ) -> InboundMessage? {
         switch module.decode(message: message, from: sender, serverMsgId: serverId) {
         case .successMessage(let decrypted, _):
             var readable = MintzaMessageModule.inbound(from: decrypted)
@@ -125,6 +140,64 @@ final class OMEMOService: @unchecked Sendable {
         case .failure:
             return hasPayload ? unreadable : nil
         }
+    }
+
+    /// The same for a message sent to a room. A room names the sender only by nickname, so the address of the person
+    /// behind it comes from the room directory; when it is unknown the message stays unreadable.
+    func inboundGroup(from message: Martin.Message, origin: MessageOrigin) -> InboundMessage? {
+        let encrypted = message.element.findChild(name: "encrypted", xmlns: OMEMOModule.XMLNS)
+        // Without a payload there is nothing to show, and a key exchange belongs in a one-to-one chat.
+        guard let encrypted, encrypted.findChild(name: "payload") != nil else { return nil }
+        let unreadable = MintzaMessageModule.inbound(from: message)
+        guard let room = message.from?.bareJid.description, let nickname = message.from?.resource,
+            let header = encrypted.findChild(name: "header"), let sid = UInt32(header.getAttribute("sid") ?? "")
+        else { return unreadable }
+        let roomJid = RoomDirectory.normalized(room)
+
+        let serverId: String?
+        if case .archive(let id, _, _) = origin {
+            serverId = id
+        } else {
+            serverId = unreadable.stanzaIds[roomJid] ?? unreadable.stanzaIds[room]
+        }
+        let ownDevice = UInt32(bitPattern: keys.registrationId())
+
+        decryptLock.lock()
+        defer { decryptLock.unlock() }
+
+        guard let senderJid = senderAddress(
+            of: nickname, in: roomJid, device: sid, key: Self.keyElement(in: header, for: ownDevice))
+        else { return unreadable }
+        let isOwn = senderJid == RoomDirectory.normalized(ownJid)
+        // What we sent ourselves comes back from the room without a key for this device.
+        if isOwn, sid == ownDevice { return unreadable }
+
+        // The store knows the message as written by us (from any device of ours) or by the occupant, depending on who it is.
+        let occupantJid = message.from?.description ?? room
+        let storedSenders = isOwn ? [RoomDirectory.normalized(ownJid), occupantJid] : [occupantJid]
+        let stanzaId = message.id ?? message.originId
+        if storedSenders.contains(where: {
+            chat.hasMessage(accountId: accountId, serverId: serverId, stanzaId: stanzaId, senderJid: $0)
+        }) {
+            return unreadable
+        }
+        return decode(message, from: BareJID(senderJid), serverId: serverId, unreadable: unreadable, hasPayload: true)
+    }
+
+    private static func keyElement(in header: Element, for device: UInt32) -> Element? {
+        header.getChildren(name: "key").first { $0.getAttribute("rid") == String(device) }
+    }
+
+    /// The address behind a nickname: what the directory saw, or else the one member of the room that is known to
+    /// have this device. The second way is only for messages that continue a session we already have: a message that
+    /// starts one could otherwise be passed off as coming from any member.
+    private func senderAddress(of nickname: String, in room: String, device sid: UInt32, key: Element?) -> String? {
+        if let known = directory.realJid(room: room, nickname: nickname) { return known }
+        guard let key, key.getAttribute("prekey") != "true", key.getAttribute("prekey") != "1" else { return nil }
+        let owners = directory.knownMembers(of: room).filter {
+            keys.containsSession(name: $0, deviceId: Int32(bitPattern: sid))
+        }
+        return owners.count == 1 ? owners.first : nil
     }
 
     // MARK: Contacts' devices
@@ -286,10 +359,92 @@ final class OMEMOService: @unchecked Sendable {
 
     /// libsignal skips devices whose session cannot encrypt without saying so; a message nobody can read must not be sent.
     private static func addressesAnyDevice(of message: Martin.Message, in devices: [Int32]) -> Bool {
-        guard let header = message.element.findChild(name: "encrypted", xmlns: OMEMOModule.XMLNS)?.findChild(name: "header") else {
-            return false
-        }
         let wanted = Set(devices.map { String($0) })
-        return header.getChildren(name: "key").contains { key in key.getAttribute("rid").map(wanted.contains) ?? false }
+        return recipientDevices(of: message).contains { wanted.contains($0) }
+    }
+
+    /// The devices an encrypted message carries a key for.
+    private static func recipientDevices(of message: Martin.Message) -> Set<String> {
+        guard let header = message.element.findChild(name: "encrypted", xmlns: OMEMOModule.XMLNS)?.findChild(name: "header") else {
+            return []
+        }
+        return Set(header.getChildren(name: "key").compactMap { $0.getAttribute("rid") })
+    }
+
+    // MARK: Encrypting for a group
+
+    /// An encrypted message for a room, and the members it could not be written for.
+    struct GroupEncryption {
+        var message: Martin.Message
+        /// Members without a usable device: they cannot read this message.
+        var uncovered: [String]
+    }
+
+    /// Turns `message` into an OMEMO message for every usable device of the other `members` of a group (and our other
+    /// devices). Throws `OMEMOSendFailure` when sending can never work, and other errors when trying again later may.
+    func encryptGroup(_ message: Martin.Message, to members: [String]) async throws -> GroupEncryption {
+        let own = RoomDirectory.normalized(ownJid)
+        let others = Set(members.map(RoomDirectory.normalized)).subtracting([own]).sorted()
+        guard !others.isEmpty else { throw OMEMOSendFailure.roomNoKeys }
+
+        // Everybody's devices at once: a slow server must not make the whole group wait once per member.
+        let lists = await withTaskGroup(of: (String, DeviceList).self) { group -> [String: DeviceList] in
+            for jid in others { group.addTask { (jid, await self.memberDeviceList(of: jid)) } }
+            var result: [String: DeviceList] = [:]
+            for await (jid, list) in group { result[jid] = list }
+            return result
+        }
+        var devices: [String: [Int32]] = [:]
+        var unanswered = false
+        for (jid, list) in lists {
+            switch list {
+            case .devices(let ids): devices[jid] = ids
+            case .none: break
+            case .failed: unanswered = true
+            }
+        }
+        if devices.isEmpty { throw unanswered ? XMPPError.remote_server_timeout : OMEMOSendFailure.roomNoKeys }
+
+        await withTaskGroup(of: Void.self) { group in
+            for (jid, ids) in devices { group.addTask { await self.prepareSessions(for: jid, devices: ids) } }
+        }
+        await prepareOwnDevices()
+
+        var addresses: [SignalAddress] = []
+        for (jid, ids) in devices {
+            let identities = keys.identities(name: jid)
+            for id in ids where keys.containsSession(name: jid, deviceId: id)
+                && identities.first(where: { $0.deviceId == id })?.status.canReceiveMessages == true
+            {
+                addresses.append(SignalAddress(name: jid, deviceId: id))
+            }
+        }
+        guard !addresses.isEmpty else { throw OMEMOSendFailure.roomNoKeys }
+
+        var outcome: EncryptionResult<Martin.Message, SignalError>?
+        module.encode(message: message, forAddresses: addresses) { outcome = $0 }
+        guard case .successMessage(let encoded, _) = outcome else { throw OMEMOSendFailure.failed }
+        let written = Self.recipientDevices(of: encoded)
+        let covered = Set(addresses.filter { written.contains(String($0.deviceId)) }.map(\.name))
+        guard !covered.isEmpty else { throw OMEMOSendFailure.failed }
+
+        let hint = Element(name: "encryption", xmlns: Self.encryptionHintNamespace)
+        hint.setAttribute("namespace", value: OMEMOModule.XMLNS)
+        hint.setAttribute("name", value: "OMEMO")
+        encoded.addChild(hint)
+        return GroupEncryption(message: encoded, uncovered: others.filter { !covered.contains($0) })
+    }
+
+    /// A member's device list, remembered for a short while: several messages in a row ask the same question.
+    private func memberDeviceList(of jid: String) async -> DeviceList {
+        let cached = stateLock.withLock { () -> DeviceList? in
+            guard let entry = memberDevices[jid], Date().timeIntervalSince(entry.date) < 30 else { return nil }
+            return entry.devices
+        }
+        if let cached { return cached }
+        let list = await fetchDeviceList(of: jid, timeout: 10)
+        if case .failed = list { return list }
+        stateLock.withLock { memberDevices[jid] = (list, Date()) }
+        return list
     }
 }

@@ -6,6 +6,10 @@ public enum SendErrorCode {
     public static let omemoNoKeys = "omemo.noKeys"
     public static let omemoUntrusted = "omemo.untrusted"
     public static let omemoFailed = "omemo.failed"
+    /// The group is open to anyone or hides who its members are, so it cannot be encrypted.
+    public static let omemoRoomUnsupported = "omemo.room.unsupported"
+    /// No other member of the group has encryption keys.
+    public static let omemoRoomNoKeys = "omemo.room.noKeys"
     /// The server has no file upload service.
     public static let uploadUnavailable = "upload.unavailable"
     /// The file is bigger than the server accepts.

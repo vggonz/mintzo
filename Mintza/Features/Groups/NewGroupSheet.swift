@@ -25,7 +25,7 @@ struct NewGroupSheet: View {
                 } header: {
                     Text("Name")
                 } footer: {
-                    Text("Only people you invite can join. Messages are protected on their way to the server, but groups are not end-to-end encrypted yet.")
+                    Text("Only people you invite can join, and members see each other's addresses. Messages are end-to-end encrypted (OMEMO) for members whose apps support it.")
                 }
 
                 if !model.contacts.isEmpty {

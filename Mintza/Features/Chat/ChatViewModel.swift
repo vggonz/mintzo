@@ -44,16 +44,57 @@ final class ChatViewModel {
         if case .failed = roomInfo?.phase { return false }
         return true
     }
+    /// The encryption switch of a group is offered when the group can be encrypted, or when it is on and has to be
+    /// switched off (the group changed).
+    var canToggleGroupEncryption: Bool {
+        peerEncryption == .available || conversation.omemoEnabled
+    }
     var isPeerTyping: Bool { model.typingJids.contains(conversation.jid) }
     /// Older messages are either still stored on the device or can be fetched from the server archive.
     var canLoadEarlier: Bool { loadedRows >= visibleLimit || (archiveHasMore && model.canLoadEarlier) }
 
-    /// A line above the composer when the contact cannot receive encrypted messages.
+    /// A line above the composer when the contact or group cannot receive encrypted messages, or when part of a
+    /// group would not be able to read them.
     var encryptionNotice: LocalizedStringKey? {
+        if isGroup {
+            if peerEncryption == .unavailable {
+                return conversation.omemoEnabled
+                    ? "This group can't be encrypted: it must be private and show who is in it. Turn encryption off in the menu to send messages."
+                    : "This group can't be encrypted: it must be private and show who is in it. Messages are sent unencrypted."
+            }
+            let unreachable = unreachableMemberNames
+            guard conversation.omemoEnabled, !unreachable.isEmpty else { return nil }
+            let names = unreachable.prefix(3).joined(separator: ", ")
+            return unreachable.count > 3
+                ? "\(names) and \(unreachable.count - 3) more can't read your encrypted messages. They have no OMEMO keys."
+                : "\(names) can't read your encrypted messages. They have no OMEMO keys."
+        }
         guard peerEncryption == .unavailable else { return nil }
         return conversation.omemoEnabled
             ? "This contact doesn't seem to support OMEMO. Turn encryption off in the menu to send messages."
             : "This contact doesn't support OMEMO. Messages are sent unencrypted."
+    }
+
+    /// Names of the group members the last encrypted message could not be written for.
+    private var unreachableMemberNames: [String] {
+        guard let info = roomInfo else { return [] }
+        return info.encryptionGaps.map { address in
+            info.occupants.first { $0.realJid == address }?.nickname ?? JID(address)?.local ?? address
+        }
+    }
+
+    /// Changes when something that decides whether encryption is possible becomes known: the connection, joining
+    /// a group, and the group telling what it is like.
+    struct EncryptionKey: Equatable {
+        var connected: Bool
+        var joined: Bool
+        var discovered: Bool
+    }
+
+    var encryptionKey: EncryptionKey {
+        EncryptionKey(
+            connected: model.connectionStatus == .connected, joined: roomInfo?.isJoined ?? false,
+            discovered: roomInfo?.features.isDiscovered ?? false)
     }
 
     /// Asks which encryption the contact supports and switches OMEMO on when the user hasn't chosen otherwise.

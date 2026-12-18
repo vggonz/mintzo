@@ -137,6 +137,7 @@ extension ChatStore {
     public func deleteRoom(accountId: Int64, jid: String, deleteHistory: Bool) async throws {
         try await database.writer.write { db in
             try db.execute(sql: "DELETE FROM room WHERE accountId = ? AND jid = ?", arguments: [accountId, jid])
+            try db.execute(sql: "DELETE FROM room_member WHERE accountId = ? AND roomJid = ?", arguments: [accountId, jid])
             if deleteHistory {
                 try db.execute(sql: "DELETE FROM conversation WHERE accountId = ? AND jid = ?", arguments: [accountId, jid])
             }
@@ -211,6 +212,7 @@ extension ChatStore {
             for jid in gone {
                 guard let room = existing[jid] else { continue }
                 try db.execute(sql: "DELETE FROM room WHERE accountId = ? AND jid = ?", arguments: [accountId, jid])
+                try db.execute(sql: "DELETE FROM room_member WHERE accountId = ? AND roomJid = ?", arguments: [accountId, jid])
                 result.removed.append(room)
             }
             return result

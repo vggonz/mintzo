@@ -134,6 +134,10 @@ struct MessageBubbleView: View {
             return "None of this contact's devices is trusted. Check the encryption keys."
         case SendErrorCode.omemoUnavailable:
             return "Encryption isn't available on this device."
+        case SendErrorCode.omemoRoomUnsupported:
+            return "This group can't be encrypted. Hold to try again or send without encryption."
+        case SendErrorCode.omemoRoomNoKeys:
+            return "No other member has encryption keys. Hold to try again or send without encryption."
         case SendErrorCode.omemoFailed:
             return "The message couldn't be encrypted."
         case SendErrorCode.uploadUnavailable:

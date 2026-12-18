@@ -103,8 +103,7 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         _ message: Martin.Message, origin: MessageOrigin, omemo: OMEMOService?,
         to handler: @Sendable (InboundMessage, MessageOrigin) -> Void
     ) {
-        // Room messages are never decrypted here: the OMEMO sender logic assumes a one-to-one address.
-        guard OMEMOService.isOMEMO(message), message.type != .groupchat else {
+        guard OMEMOService.isOMEMO(message) else {
             handler(inbound(from: message), origin)
             return
         }
@@ -113,7 +112,10 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             handler(inbound(from: message), origin)
             return
         }
-        if let decoded = omemo.inbound(from: message, origin: origin) { handler(decoded, origin) }
+        let decoded = message.type == .groupchat
+            ? omemo.inboundGroup(from: message, origin: origin)
+            : omemo.inbound(from: message, origin: origin)
+        if let decoded { handler(decoded, origin) }
     }
 
     /// Converts a stanza (live, forwarded in a carbon or taken out of an archive result) into library-free data.
@@ -218,7 +220,10 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
 
     /// Hands a stored message to the server. Success means the stanza was written, not that anyone received it.
     /// An encrypted message is never sent in the clear: when it cannot be encrypted this throws instead.
-    func send(_ item: OutgoingItem) async throws {
+    /// For an encrypted group message `members` are the people who should be able to read it; the result lists
+    /// those the message could not be encrypted for.
+    @discardableResult
+    func send(_ item: OutgoingItem, members: [String] = []) async throws -> [String] {
         let message = Martin.Message()
         message.to = Martin.JID(item.conversationJid)
         message.id = item.message.stanzaId
@@ -237,8 +242,14 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         if item.kind == .groupchat {
             // Receipts and markers would make every occupant answer; the room's reflection confirms delivery.
             message.type = .groupchat
-            try await write(stanza: message)
-            return
+            guard item.message.isEncrypted else {
+                try await write(stanza: message)
+                return []
+            }
+            guard let omemo else { throw OMEMOSendFailure.unavailable }
+            let encrypted = try await omemo.encryptGroup(message, to: members)
+            try await write(stanza: encrypted.message)
+            return encrypted.uncovered
         }
         message.type = .chat
         message.messageDelivery = .request
@@ -250,6 +261,7 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         } else {
             try await write(stanza: message)
         }
+        return []
     }
 
     /// Sends the full set of reactions we have on a message (XEP-0444). The target is the message's `id` in a

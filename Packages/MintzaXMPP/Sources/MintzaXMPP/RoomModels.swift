@@ -63,12 +63,14 @@ public struct RoomFeatures: Sendable, Equatable {
     public var isNonAnonymous = false
     public var isPasswordProtected = false
     public var isPersistent = false
+    /// The room answered service discovery, so the flags above are what it really says and not just a guess.
+    public var isDiscovered = false
 
     public var supportsArchive: Bool { archiveVersion != nil }
 
     public init(
         name: String? = nil, archiveVersion: String? = nil, isMembersOnly: Bool = false, isNonAnonymous: Bool = false,
-        isPasswordProtected: Bool = false, isPersistent: Bool = false
+        isPasswordProtected: Bool = false, isPersistent: Bool = false, isDiscovered: Bool = false
     ) {
         self.name = name
         self.archiveVersion = archiveVersion
@@ -76,6 +78,7 @@ public struct RoomFeatures: Sendable, Equatable {
         self.isNonAnonymous = isNonAnonymous
         self.isPasswordProtected = isPasswordProtected
         self.isPersistent = isPersistent
+        self.isDiscovered = isDiscovered
     }
 }
 
@@ -85,6 +88,8 @@ public struct RoomInfo: Sendable, Equatable {
     public var nickname: String?
     public var occupants: [RoomOccupant] = []
     public var features = RoomFeatures()
+    /// People the last encrypted message to this room could not be written for (addresses), who cannot read it.
+    public var encryptionGaps: [String] = []
 
     public init() {}
 

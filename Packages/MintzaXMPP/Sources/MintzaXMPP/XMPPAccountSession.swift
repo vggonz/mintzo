@@ -147,19 +147,27 @@ public final class XMPPAccountSession {
             features: ["urn:xmpp:jingle:apps:rtp:1", "urn:xmpp:jingle:apps:rtp:audio", "urn:xmpp:jingle:apps:rtp:video"])
         modules.register(jingle)
         modules.register(ExternalServiceDiscoveryModule())
-        let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store)
+        let directory = RoomDirectory(store: store, accountId: accountId)
+        let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store, directory: directory)
         if let omemo { modules.register(omemo.module) }
         let me = MintzaCore.JID(jid) ?? MintzaCore.JID(local: nil, domain: domain)!
         let transport = ChatTransport(
             accountId: accountId, me: me, store: store, client: client, omemo: omemo,
             transfer: FileTransfer(client: client, files: attachments))
         modules.register(transport.messageModule)
+        let rooms = RoomService(
+            accountId: accountId, ownJid: jid, store: store, client: client, transport: transport,
+            bookmarks: client.module(MintzaBookmarksModule.IDENTIFIER), directory: directory)
+        // Who may read an encrypted group message is the room's business; the transport asks when it sends one.
+        transport.groupRecipients = { [weak rooms] room in
+            guard let rooms else { throw OMEMOSendFailure.unavailable }
+            return try await rooms.omemoRecipients(of: room)
+        }
+        transport.groupEncryptionGaps = { [weak rooms] room, gaps in rooms?.setEncryptionGaps(gaps, in: room) }
         self.client = client
         self.store = store
         self.transport = transport
-        self.rooms = RoomService(
-            accountId: accountId, ownJid: jid, store: store, client: client, transport: transport,
-            bookmarks: client.module(MintzaBookmarksModule.IDENTIFIER))
+        self.rooms = rooms
         self.omemo = omemo
         self.calls = calls
         self.avatars = AvatarService(

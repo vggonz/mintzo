@@ -218,15 +218,20 @@ final class AppModel {
         await perform { try await store.setOMEMOEnabled(conversationId: conversationId, enabled) }
     }
 
-    /// What is known about whether the contact can receive OMEMO messages. For a chat the user has not decided
-    /// about, encryption is switched on as soon as the contact turns out to support it. `nil` when not applicable.
+    /// What is known about whether the contact (or a group) can receive OMEMO messages. For a conversation the user
+    /// has not decided about, encryption is switched on as soon as it turns out to be possible. `nil` when not applicable.
     @discardableResult
     func resolveEncryption(for conversation: Conversation) async -> OMEMOPeerStatus? {
-        guard let session, session.supportsOMEMO, conversation.kind == .chat, let id = conversation.id else { return nil }
-        if conversation.omemoEnabled || conversation.omemoPinned || !Preferences.usesOMEMOByDefault {
-            return await session.omemoStatus(of: conversation.jid)
+        guard let session, session.supportsOMEMO, let id = conversation.id else { return nil }
+        let decided = conversation.omemoEnabled || conversation.omemoPinned || !Preferences.usesOMEMOByDefault
+        switch conversation.kind {
+        case .chat:
+            if decided { return await session.omemoStatus(of: conversation.jid) }
+            return await session.resolveEncryption(conversationId: id, jid: conversation.jid)
+        case .groupchat:
+            if decided { return session.groupEncryptionStatus(of: conversation.jid) }
+            return await session.resolveGroupEncryption(conversationId: id, room: conversation.jid)
         }
-        return await session.resolveEncryption(conversationId: id, jid: conversation.jid)
     }
 
     func openConversation(jid: String, title: String?, kind: ConversationKind) async -> Conversation? {
