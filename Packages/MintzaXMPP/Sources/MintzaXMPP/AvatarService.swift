@@ -135,7 +135,7 @@ final class AvatarService {
 
         if !files.exists(key) {
             do {
-                let (_, data) = try await module.retrieveAvatar(from: BareJID(jid), itemId: image.id)
+                let data = try await download(itemId: image.id, of: jid)
                 guard data.count <= Self.maxBytes, Self.sha1(data) == key else {
                     log?("Ignored a picture of \(jid) that didn't match its identifier")
                     return
@@ -143,11 +143,37 @@ final class AvatarService {
                 try files.prepare()
                 try data.write(to: files.url(for: key), options: .atomic)
             } catch {
-                log?("Couldn't fetch the picture of \(jid)")
+                log?("Couldn't fetch the picture of \(jid): \(Self.reason(error))")
                 return
             }
         }
         await record(key, for: jid)
+    }
+
+    private enum PictureError: Error {
+        case unavailable
+        case missing
+        case notBase64
+    }
+
+    /// Reads a picture from the person's data node. Martin's own call turns every failure into "item not found" and
+    /// rejects base64 text that contains line breaks, which is how some clients (Android's default encoder) publish it.
+    private func download(itemId: String, of jid: String) async throws -> Data {
+        guard let pubsub = module.pubsubModule else { throw PictureError.unavailable }
+        let items = try await pubsub.retrieveItems(
+            from: BareJID(jid), for: PEPUserAvatarModule.DATA_XMLNS, limit: .items(withIds: [itemId]))
+        guard let text = items.items.first?.payload?.value else { throw PictureError.missing }
+        guard let data = Data(base64Encoded: text, options: .ignoreUnknownCharacters) else { throw PictureError.notBase64 }
+        return data
+    }
+
+    private nonisolated static func reason(_ error: Error) -> String {
+        guard let picture = error as? PictureError else { return error.localizedDescription }
+        switch picture {
+        case .unavailable: return "the server doesn't offer publish-subscribe"
+        case .missing: return "the picture is no longer on the server"
+        case .notBase64: return "the picture data is not valid base64"
+        }
     }
 
     /// Only our own account and our contacts may set a picture here, so an unknown sender can't fill the device.

@@ -94,6 +94,8 @@ public enum AccountFailure: Error, Sendable, Equatable {
     case notAllowed
     case needsRecentLogin
     case timedOut
+    /// The server never confirmed the request, so it is unknown whether it was carried out.
+    case unconfirmed
     /// The server couldn't be reached.
     case unreachable
     case certificateRejected

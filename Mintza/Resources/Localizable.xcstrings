@@ -143,7 +143,7 @@
     "Notifications appear while Mintza is open. Push notifications in the background need a paid Apple developer account and will be added later." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Las notificaciones aparecen mientras Mintza está abierta. Las notificaciones push en segundo plano requieren una cuenta de pago de desarrollador de Apple y se añadirán más adelante." } } } },
     "Nothing logged yet." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Todavía no hay nada registrado." } } } },
     "Offline" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Sin conexión" } } } },
-    "Only connection events are recorded, never messages or passwords." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Solo se registran eventos de conexión, nunca mensajes ni contraseñas." } } } },
+    "Only connection events are recorded, never messages or passwords. The log is kept in memory and starts empty each time the app is opened." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Solo se registran eventos de conexión, nunca mensajes ni contraseñas. El registro se guarda en memoria y empieza vacío cada vez que se abre la app." } } } },
     "OK" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Aceptar" } } } },
     "OMEMO couldn't be set up on this device, so messages are protected only by the connection to your server." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "No se ha podido activar OMEMO en este dispositivo, así que los mensajes solo están protegidos por la conexión con tu servidor." } } } },
     "This contact doesn't seem to support OMEMO. Turn encryption off in the menu to send messages." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Este contacto no parece admitir OMEMO. Desactiva el cifrado en el menú para enviar mensajes." } } } },
@@ -451,6 +451,9 @@
     "Contacts see this message next to your name. Leave it empty to show only your availability." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Tus contactos ven este mensaje junto a tu nombre. Déjalo vacío para mostrar solo tu disponibilidad." } } } },
     "Share my local time" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Compartir mi hora local" } } } },
     "Sharing your local time lets contacts see what time it is for you." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Al compartir tu hora local, tus contactos pueden ver qué hora es para ti." } } } },
+    "Clear connection log" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Borrar registro de conexión" } } } },
+    "Showing the latest %lld of %lld events. Sharing includes all of them." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Se muestran los últimos %1$lld de %2$lld eventos. Al compartir se incluyen todos." } } } },
+    "The server didn't confirm it. Nothing was removed from this device; check your connection and try again." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "El servidor no lo ha confirmado. No se ha borrado nada de este dispositivo; revisa tu conexión e inténtalo de nuevo." } } } },
     "You: %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Tú: %@" } } } }
   },
   "version" : "1.0"

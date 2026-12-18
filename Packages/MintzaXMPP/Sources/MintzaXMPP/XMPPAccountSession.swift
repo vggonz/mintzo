@@ -131,6 +131,7 @@ public final class XMPPAccountSession {
         modules.register(MintzaTimeModule())
         modules.register(MintzaVCardModule())
         modules.register(MintzaRegistrationModule())
+        modules.register(MintzaArchivePrefsModule())
         // Calls: the gate reads what Jingle hides, so it comes first; the features must be registered before connecting.
         let callGate = CallSignalGate()
         modules.register(callGate)
@@ -492,6 +493,10 @@ public final class XMPPAccountSession {
     public var logText: String {
         let lines = log.map { "\($0.date.formatted(.iso8601)) \($0.text)" }
         return (["Mintza connection log for \(jid)"] + lines).joined(separator: "\n")
+    }
+
+    public func clearLog() {
+        log.removeAll()
     }
 
     // MARK: Observation of Martin

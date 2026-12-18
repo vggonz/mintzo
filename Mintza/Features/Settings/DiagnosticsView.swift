@@ -9,6 +9,9 @@ struct DiagnosticsView: View {
     let session: XMPPAccountSession?
     @State private var checks: [Check] = []
 
+    /// How many of the newest log entries the list shows; sharing includes the whole log.
+    private static let shownEntries = 40
+
     struct Check: Identifiable {
         let id = UUID()
         let title: String
@@ -36,7 +39,7 @@ struct DiagnosticsView: View {
                     if session.log.isEmpty {
                         Text("Nothing logged yet.").foregroundStyle(.secondary)
                     }
-                    ForEach(session.log.reversed()) { entry in
+                    ForEach(session.log.suffix(Self.shownEntries).reversed()) { entry in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: entry.text).font(.footnote)
                             Text(verbatim: entry.date.formatted(date: .abbreviated, time: .standard))
@@ -48,13 +51,24 @@ struct DiagnosticsView: View {
                 } header: {
                     Text("Connection log")
                 } footer: {
-                    Text("Only connection events are recorded, never messages or passwords.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        if session.log.count > Self.shownEntries {
+                            Text("Showing the latest \(Self.shownEntries) of \(session.log.count) events. Sharing includes all of them.")
+                        }
+                        Text("Only connection events are recorded, never messages or passwords. The log is kept in memory and starts empty each time the app is opened.")
+                    }
                 }
 
                 Section {
                     ShareLink(item: session.logText) {
                         Label("Share connection log", systemImage: "square.and.arrow.up")
                     }
+                    Button(role: .destructive) {
+                        session.clearLog()
+                    } label: {
+                        Label("Clear connection log", systemImage: "trash")
+                    }
+                    .disabled(session.log.isEmpty)
                 }
             }
         }

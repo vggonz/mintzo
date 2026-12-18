@@ -11,6 +11,8 @@ extension AccountFailure {
         case .notAllowed: String(localized: "The server doesn't allow this.")
         case .needsRecentLogin: String(localized: "The server wants you to sign in again before doing this.")
         case .timedOut: String(localized: "The server didn't answer in time.")
+        case .unconfirmed:
+            String(localized: "The server didn't confirm it. Nothing was removed from this device; check your connection and try again.")
         case .unreachable: String(localized: "Couldn't reach the server. Check your connection.")
         case .certificateRejected: String(localized: "The server's certificate isn't trusted.")
         case .other(let text): String(localized: "The server reported an error: \(text)")

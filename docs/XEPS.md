@@ -36,7 +36,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | vCard profile | 0054 `vcard-temp` and 0292 vCard 4 (own card editor, contact info) | Custom (`MintzaVCardModule`, `ContactCard`) | 🟨 written; awaiting a CI build and device test |
 | Entity time | 0202 (shown in contact info; answers only when "Share my local time" is on, off by default) | Custom (`MintzaTimeModule`, `EntityTime`) | 🟨 written; awaiting a CI build and device test |
 | Account registration | 0077 In-Band Registration: sign up (simple and data forms), change password, delete account | Custom (`MintzaRegistrationModule`, `AccountRegistrar`) | 🟨 written; awaiting a CI build and device test (CAPTCHA and out-of-band forms are not supported) |
-| Archive preferences | 0313 §6 default archiving policy (everything, contacts only, nothing) | Custom (`XMPPAccountSession+Profile`) | 🟨 written; awaiting a CI build and device test (only when the server offers it) |
+| Archive preferences | 0313 §6 default archiving policy (everything, contacts only, nothing) | Custom (`MintzaArchivePrefsModule`, `XMPPAccountSession+Profile`) | 🟨 written; awaiting a CI build and device test (only when the server offers it) |
 | Group administration | 0045 §9 affiliations (owner, admin, member, ban), §10 room configuration, kick, destroy | Custom (`RoomService+Admin`, `MintzaMucModule`, `RoomSettings`) | 🟨 written; awaiting a CI build and device test (what is offered depends on the room's owner and server) |
 | Optional | OMEMO 2 | — | ⬜ |
 

@@ -75,15 +75,24 @@ extension XMPPAccountSession {
         client.connectionConfiguration.credentials = .password(password: newPassword, authenticationName: nil, cache: nil)
     }
 
-    /// Deletes the account on the server for good. The server closes the stream right after answering.
+    /// Deletes the account on the server for good. Local data may only go once the server has confirmed it.
+    ///
+    /// The server answers and then closes the stream. When the answer doesn't arrive (the stream closed first, or the
+    /// network dropped), the account is only taken as gone once signing in again is refused.
     public func deleteAccountOnServer() async throws {
         do {
             try await client.module(MintzaRegistrationModule.IDENTIFIER).unregister()
+            return
         } catch {
-            // The stream may close before the confirmation arrives, which means the account is gone.
-            if let failure = error as? XMPPError, failure.errorCondition == .remote_server_timeout { return }
-            throw AccountFailure.from(error)
+            guard let failure = error as? XMPPError, failure.errorCondition == .remote_server_timeout else {
+                throw AccountFailure.from(error)
+            }
         }
+        for _ in 0..<40 {
+            if case .failed(.authenticationFailed) = status { return }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        throw AccountFailure.unconfirmed
     }
 
     // MARK: Archive preferences
@@ -93,11 +102,10 @@ extension XMPPAccountSession {
 
     /// What the server archives of our conversations.
     public func archivePolicy() async throws -> ArchivePolicy {
-        let mam = client.module(.mam)
-        guard let version = mam.availableVersions.first else { throw AccountFailure.notOffered }
+        guard let namespace = client.module(.mam).availableVersions.first?.rawValue else { throw AccountFailure.notOffered }
         do {
-            let settings = try await mam.retrieveSettings(version: version)
-            return ArchivePolicy(xmppValue: settings.defaultValue.rawValue) ?? .always
+            let value = try await client.module(MintzaArchivePrefsModule.IDENTIFIER).defaultValue(namespace: namespace)
+            return ArchivePolicy(xmppValue: value) ?? .always
         } catch {
             throw AccountFailure.from(error)
         }
@@ -105,12 +113,9 @@ extension XMPPAccountSession {
 
     /// Changes the default and keeps the per-contact exceptions the server already has.
     public func setArchivePolicy(_ policy: ArchivePolicy) async throws {
-        let mam = client.module(.mam)
-        guard let version = mam.availableVersions.first else { throw AccountFailure.notOffered }
+        guard let namespace = client.module(.mam).availableVersions.first?.rawValue else { throw AccountFailure.notOffered }
         do {
-            var settings = try await mam.retrieveSettings(version: version)
-            settings.defaultValue = MessageArchiveManagementModule.DefaultValue(rawValue: policy.xmppValue) ?? .always
-            _ = try await mam.updateSettings(version: version, settings: settings)
+            try await client.module(MintzaArchivePrefsModule.IDENTIFIER).setDefault(policy.xmppValue, namespace: namespace)
         } catch {
             throw AccountFailure.from(error)
         }
