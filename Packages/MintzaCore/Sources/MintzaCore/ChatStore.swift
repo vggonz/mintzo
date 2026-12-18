@@ -461,6 +461,18 @@ public struct ChatStore: Sendable {
         }
     }
 
+    /// How many messages of the conversation are as new as the given one or newer: the number a window of the
+    /// newest messages must have to reach it. 0 when the message does not exist.
+    public func messageDepth(messageId: Int64) async throws -> Int {
+        try await database.writer.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM message AS newer JOIN message AS target ON target.id = ?
+                WHERE newer.conversationId = target.conversationId
+                  AND (newer.sentAt > target.sentAt OR (newer.sentAt = target.sentAt AND newer.id >= target.id))
+                """, arguments: [messageId]) ?? 0
+        }
+    }
+
     // MARK: Reactions (XEP-0444)
 
     /// Replaces the set of reactions by `senderKey` on the message (XEP-0444 semantics:

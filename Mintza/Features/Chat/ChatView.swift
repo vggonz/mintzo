@@ -5,6 +5,7 @@ import SwiftUI
 
 struct ChatView: View {
     @State private var viewModel: ChatViewModel
+    private let focusMessageId: Int64?
     @State private var showsAttachments = false
     @State private var showsEncryptionDetails = false
     @State private var showsGroupInfo = false
@@ -14,8 +15,10 @@ struct ChatView: View {
     @State private var prependAnchor: (first: String, last: String?)?
     @Environment(\.dismiss) private var dismiss
 
-    init(model: AppModel, conversation: Conversation) {
+    /// `focusMessageId` opens the chat scrolled to that message (a search hit).
+    init(model: AppModel, conversation: Conversation, focusMessageId: Int64? = nil) {
         _viewModel = State(initialValue: ChatViewModel(model: model, conversation: conversation))
+        self.focusMessageId = focusMessageId
     }
 
     var body: some View {
@@ -30,7 +33,7 @@ struct ChatView: View {
                         case .daySeparator(let day):
                             DaySeparatorView(day: day)
                         case .message(let item):
-                            bubble(for: item, proxy: proxy)
+                            bubble(for: item)
                         }
                     }
                 }
@@ -40,10 +43,13 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: viewModel.entries.last?.id) { _, newValue in
-                guard let newValue else { return }
+                // While a message is being brought into view, the end of the chat must not take the scroll back.
+                guard let newValue, viewModel.scrollTarget == nil else { return }
                 withAnimation { proxy.scrollTo(newValue, anchor: .bottom) }
             }
+            .onChange(of: viewModel.scrollTarget) { scrollToTarget(proxy) }
             .onChange(of: viewModel.entries.count) { _, _ in
+                scrollToTarget(proxy)
                 // Older messages were added above: keep the reader where they were.
                 guard let anchor = prependAnchor else { return }
                 prependAnchor = nil
@@ -117,6 +123,9 @@ struct ChatView: View {
                 .presentationDetents([.height(240)])
         }
         .task(id: viewModel.visibleLimit) { await viewModel.observe() }
+        .task {
+            if let focusMessageId { await viewModel.reveal(messageId: focusMessageId) }
+        }
         .task(id: viewModel.encryptionKey) { await viewModel.resolveEncryption() }
         .sheet(isPresented: $showsEncryptionDetails) {
             NavigationStack {
@@ -147,7 +156,7 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func bubble(for item: TimelineMessage, proxy: ScrollViewProxy) -> some View {
+    private func bubble(for item: TimelineMessage) -> some View {
         let row = item.row
         let conversation = viewModel.conversation
         let canEdit = row.id == viewModel.editableMessageId && viewModel.canCompose
@@ -162,10 +171,17 @@ struct ChatView: View {
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
             onEdit: onEdit, onDelete: onDelete, onReply: onReply,
-            onShowReplied: { id in withAnimation { proxy.scrollTo("msg-\(id)", anchor: .center) } }
+            onShowReplied: { id in Task { await viewModel.reveal(messageId: id) } }
         ) { emoji in
             viewModel.react(emoji, to: row)
         }
+    }
+
+    /// Scrolls to the message asked for, once it is among the messages shown.
+    private func scrollToTarget(_ proxy: ScrollViewProxy) {
+        guard let target = viewModel.scrollTarget, viewModel.entries.contains(where: { $0.id == "msg-\(target)" }) else { return }
+        viewModel.scrollTarget = nil
+        withAnimation { proxy.scrollTo("msg-\(target)", anchor: .center) }
     }
 
     private func startCall(_ media: CallMediaKind) {

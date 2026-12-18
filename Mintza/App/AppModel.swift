@@ -167,7 +167,8 @@ final class AppModel {
         let text = notice.isUnreadable
             ? String(localized: "Encrypted message")
             : notice.body.isEmpty ? Self.attachmentSummary(notice.attachmentKind) : notice.body
-        let body = notice.senderNick.map { "\($0): \(text)" } ?? text
+        let preview = notice.senderNick.map { "\($0): \(text)" } ?? text
+        let body = Preferences.showsNotificationPreviews ? preview : String(localized: "New message")
         notifications?.post(title: title, body: body, jid: notice.conversationJid)
     }
 
@@ -300,6 +301,11 @@ final class AppModel {
     }
 
     // MARK: Messaging
+
+    /// Messages of any conversation containing every word typed (the last as a prefix), newest first.
+    func searchMessages(_ text: String) async -> [Message] {
+        (try? await store.search(accountId: accountId, text: text, limit: 40)) ?? []
+    }
 
     func send(_ text: String, to conversation: Conversation, replyingTo reply: MessageRow? = nil) async {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -166,6 +166,19 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertTrue(none.isEmpty)
     }
 
+    func testMessageDepthCountsTheMessagesAsNewOrNewerInTheSameConversation() async throws {
+        let oldest = try await store.ingest(incoming("d1", at: 0)).message
+        _ = try await store.ingest(incoming("d2", at: 10))
+        let newest = try await store.ingest(incoming("d3", at: 20)).message
+        _ = try await store.ingest(incoming("other", at: 30, conversation: "carol@example.org", sender: "carol@example.org"))
+        let depthOfOldest = try await store.messageDepth(messageId: oldest.id!)
+        let depthOfNewest = try await store.messageDepth(messageId: newest.id!)
+        let depthOfUnknown = try await store.messageDepth(messageId: 9_999)
+        XCTAssertEqual(depthOfOldest, 3)
+        XCTAssertEqual(depthOfNewest, 1)
+        XCTAssertEqual(depthOfUnknown, 0)
+    }
+
     // MARK: Reactions
 
     func testReactionsReplaceSenderSetAndAggregate() async throws {

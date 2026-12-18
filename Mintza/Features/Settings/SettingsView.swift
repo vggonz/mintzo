@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.omemoByDefaultKey) private var omemoByDefault = true
     @AppStorage(Preferences.readMarkersKey) private var sendsReadMarkers = true
     @AppStorage(Preferences.typingStateKey) private var sendsTypingState = true
+    @AppStorage(Preferences.notificationPreviewsKey) private var showsPreviews = true
     @State private var confirmsSignOut = false
 
     private var appVersion: String {
@@ -85,6 +86,7 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Show message previews", isOn: $showsPreviews)
                     Text("Notifications appear while Mintza is open. Push notifications in the background need a paid Apple developer account and will be added later.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -95,6 +97,7 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Version", value: appVersion)
                     NavigationLink("Diagnostics") { DiagnosticsView(session: model.session) }
+                    NavigationLink("Open-source licenses") { LicensesView() }
                 } header: {
                     Text("About")
                 }

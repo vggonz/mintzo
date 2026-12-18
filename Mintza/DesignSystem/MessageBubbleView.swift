@@ -86,8 +86,7 @@ struct MessageBubbleView: View {
                     .italic()
                     .multilineTextAlignment(.leading)
             } else if !message.body.isEmpty {
-                Text(verbatim: message.body)
-                    .multilineTextAlignment(.leading)
+                LinkedText(text: message.body, tint: isOutgoing ? .white : .accentColor)
             }
             footer
         }

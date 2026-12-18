@@ -4,6 +4,9 @@ import SwiftUI
 struct ChatListView: View {
     let model: AppModel
     @State private var searchText = ""
+    @State private var messageHits: [Message] = []
+    /// The query `messageHits` answers; until it matches what is typed, "no results" is not claimed.
+    @State private var searchedQuery = ""
     @State private var path = NavigationPath()
     @State private var sheet: ListSheet?
     @State private var busyInvitation: String?
@@ -13,6 +16,12 @@ struct ChatListView: View {
         var id: Self { self }
     }
 
+    /// Opens a conversation scrolled to one of its messages.
+    private struct MessageRoute: Hashable {
+        let conversationId: Int64
+        let messageId: Int64
+    }
+
     /// Empty one-to-one conversations (opened but never used) stay out of the list.
     private var visible: [ConversationListItem] {
         model.conversations.filter { $0.conversation.lastMessageId != nil || $0.conversation.kind == .groupchat }
@@ -20,12 +29,20 @@ struct ChatListView: View {
 
     private var invitations: [RoomInvitation] { model.rooms == nil ? [] : model.invitations }
 
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var filtered: [ConversationListItem] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return visible }
         return visible.filter {
             $0.conversation.displayTitle.localizedCaseInsensitiveContains(query)
                 || ($0.lastBody?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    /// Messages found by the search, with the conversation each belongs to.
+    private var hits: [(message: Message, conversation: Conversation)] {
+        messageHits.compactMap { message in
+            model.conversations.first { $0.id == message.conversationId }.map { (message, $0.conversation) }
         }
     }
 
@@ -46,11 +63,35 @@ struct ChatListView: View {
                         row(for: item)
                     }
                 }
+                if !hits.isEmpty {
+                    Section("Messages") {
+                        ForEach(hits, id: \.message.id) { hit in
+                            NavigationLink(value: MessageRoute(
+                                conversationId: hit.conversation.id ?? 0, messageId: hit.message.id ?? 0)
+                            ) {
+                                MessageHitRow(message: hit.message, conversation: hit.conversation)
+                            }
+                        }
+                    }
+                }
             }
             .listStyle(.plain)
             .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner(model: model) }
             .navigationTitle("Chats")
-            .searchable(text: $searchText, prompt: Text("Search chats"))
+            .searchable(text: $searchText, prompt: Text("Search chats and messages"))
+            .task(id: query) {
+                guard !query.isEmpty else {
+                    messageHits = []
+                    searchedQuery = ""
+                    return
+                }
+                let text = query
+                // A new keystroke cancels this task, so only a pause in typing reaches the database.
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                messageHits = await model.searchMessages(text)
+                searchedQuery = text
+            }
             .toolbar {
                 if model.isDemo {
                     ToolbarItem(placement: .topBarLeading) { DemoBadge() }
@@ -60,6 +101,11 @@ struct ChatListView: View {
             .navigationDestination(for: Int64.self) { id in
                 if let item = model.conversations.first(where: { $0.id == id }) {
                     ChatView(model: model, conversation: item.conversation)
+                }
+            }
+            .navigationDestination(for: MessageRoute.self) { route in
+                if let item = model.conversations.first(where: { $0.id == route.conversationId }) {
+                    ChatView(model: model, conversation: item.conversation, focusMessageId: route.messageId)
                 }
             }
             .navigationDestination(for: ChatRoute.self) { route in
@@ -72,6 +118,8 @@ struct ChatListView: View {
                     ContentUnavailableView(
                         "No conversations yet", systemImage: "bubble.left.and.bubble.right",
                         description: Text("Tap the pencil to start a chat."))
+                } else if !query.isEmpty && searchedQuery == query && filtered.isEmpty && hits.isEmpty {
+                    ContentUnavailableView.search(text: query)
                 }
             }
             .sheet(item: $sheet) { sheet in

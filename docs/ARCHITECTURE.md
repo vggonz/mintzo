@@ -114,6 +114,12 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - **OMEMO:** the `<reply>` and `<fallback>` elements stay in the clear next to the encrypted payload (the quote text itself is inside it), like reactions.
 - **UI:** *Reply* in the context menu, a banner above the composer, and a quote block in the bubble that scrolls to the original when tapped. Replies apply to text messages: a file sent while a reply is pending is sent on its own, and editing a reply later sends a plain correction.
 
+## Search and links (MintzaCore + app)
+
+- **Message search:** the chat list's search field also looks in message bodies through the FTS5 index (`ChatStore.search`, all words, the last one as a prefix; retracted messages are excluded). A hit opens its conversation scrolled to the message: `ChatStore.messageDepth` says how many of the newest messages must be loaded to reach it, `ChatViewModel.reveal(messageId:)` raises the visible window to that and the view scrolls once the row is on screen. Tapping the quote of a reply uses the same path.
+- **Links:** `MessageText.links(in:)` finds words starting with `http://`, `https://` or `www.` (trailing punctuation and unbalanced closing parentheses are left out). Only web schemes are linked. The bubble renders them as an `AttributedString` with links, so a tap opens the system browser.
+- **Notification previews:** Settings → Notifications → *Show message previews* (on by default); when off a local notification only says "New message".
+
 ## App start-up and accounts (Mintza/App)
 
 `AppLaunch` decides what the user sees: `launching` → `needsLogin` (sign-in form) → `ready(AppModel)` (live account or demo). On launch it opens `Application Support/Mintza/mintza.sqlite` and, if an account has a password in the Keychain, connects automatically.

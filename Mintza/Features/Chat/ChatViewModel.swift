@@ -24,6 +24,8 @@ final class ChatViewModel {
     private(set) var editing: MessageRow?
     /// The message the next text answers, if any.
     private(set) var replyingTo: MessageRow?
+    /// A message the view should scroll to once it is on screen (a search hit, the message a reply answers).
+    var scrollTarget: Int64?
     /// The only message that offers Edit: the last one we sent.
     private(set) var editableMessageId: Int64?
 
@@ -195,6 +197,17 @@ final class ChatViewModel {
     }
 
     func cancelReply() { replyingTo = nil }
+
+    /// Makes sure the message is within the messages shown, then asks the view to scroll to it. The request lapses
+    /// when the message never shows up (it was deleted meanwhile).
+    func reveal(messageId: Int64) async {
+        let depth = (try? await model.store.messageDepth(messageId: messageId)) ?? 0
+        guard depth > 0 else { return }
+        if depth > visibleLimit { visibleLimit = depth + Self.pageSize }
+        scrollTarget = messageId
+        try? await Task.sleep(for: .seconds(3))
+        if scrollTarget == messageId { scrollTarget = nil }
+    }
 
     /// What the composer banner shows about the message being answered.
     var composerReply: ComposerReply? {
