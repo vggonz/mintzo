@@ -1,0 +1,90 @@
+name: Compile check
+
+# Compile-only check (no IPA) that runs on pushes to `check/**` branches. The result is
+# published to the orphan `ci-results` branch so it can be read with a plain `git fetch`
+# (see docs/CI-BUDGET.md). It never runs for main, tags or pull requests.
+on:
+  push:
+    branches: ["check/**"]
+
+concurrency:
+  group: compile-check
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  XCODEGEN_VERSION: "2.49.1"
+
+jobs:
+  compile:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Cache Swift packages
+        uses: actions/cache@v5
+        with:
+          path: .build/SourcePackages
+          key: spm-${{ runner.os }}-xcode-27-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
+          restore-keys: spm-${{ runner.os }}-xcode-27-
+
+      - name: Build (unsigned, device SDK)
+        id: build
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project Mintza.xcodeproj -scheme Mintza \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -clonedSourcePackagesDirPath .build/SourcePackages \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build/xcodebuild.log
+
+      - name: Publish result
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"
+          out="$RUNNER_TEMP/result"
+          {
+            echo "commit: $GITHUB_SHA"
+            echo "branch: $GITHUB_REF_NAME"
+            echo "outcome: $BUILD_OUTCOME"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "== errors =="
+            grep -E "error:" build/xcodebuild.log | sort -u | head -150 || true
+            echo
+            echo "== warnings in Mintza sources =="
+            grep -E "(Mintza|Packages/Mintza[A-Za-z]+)/.*warning:" build/xcodebuild.log | sort -u | head -100 || true
+          } > "$out/summary.txt"
+          gzip -c build/xcodebuild.log > "$out/xcodebuild.log.gz" || true
+          cd "$out"
+          git init -q
+          git checkout -q -b ci-results
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add .
+          git commit -q -m "Compile check result for $GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" ci-results
+
+      - name: Fail when the build failed
+        if: steps.build.outcome == 'failure'
+        run: exit 1
