@@ -1,0 +1,15 @@
+# Add this service to the Snikket docker-compose.yaml (or use it as an override file with
+# `docker compose -f docker-compose.yaml -f fpush/docker-compose.fpush.yml up -d`).
+# Copy this directory next to the Snikket compose file as ./fpush and put settings.json and the APNs .p12 in
+# ./fpush/config (readable by uid 10001 only, never committed).
+services:
+  fpush:
+    build: ./fpush
+    container_name: fpush
+    restart: unless-stopped
+    # Host networking: the XEP-0114 component link to Prosody (127.0.0.1:5347) is unencrypted and must stay on this machine.
+    network_mode: host
+    volumes:
+      - ./fpush/config:/config:ro
+    depends_on:
+      - snikket_server

@@ -76,8 +76,7 @@ Snikket's Prosody already owns the s2s port (5269) and runs with host networking
    `No certificate for host push.… found` and falls back to the certificate of the main domain.
    Users of **other servers** would need `push.chat.example.org` reachable over s2s: a DNS record and a certificate that
    covers the name (Snikket's covers its domain and the `groups.` and `share.` subdomains, and it sets
-   `s2s_secure_auth = true`). That part has not been tried; `SNIKKET_CERTBOT_OPTIONS` may allow an extra name, but that is
-   unverified and Snikket warns that such tweaks can break a setup.
+   `s2s_secure_auth = true`). See "Users of other servers" below; that part has not been tried.
 2. **Dedicated Prosody on another s2s port.** A second small stack (fpush plus a minimal Prosody with the same single
    `Component` entry) on its own domain, listening on a free port such as 5270, published with an
    `_xmpp-server._tcp` SRV record (`0 5 5270 host.example.org.`) and a router/firewall rule for that port. Its certificate
@@ -141,6 +140,50 @@ loopback component link, fpush at `9c69814`):
 
 Not covered: delivery by APNs (needs the `.p12` certificate, the bundle ID as topic and `sandbox` or `production`), the
 app waking up, and users of other servers reaching the component over s2s.
+
+## Final setup on a Snikket server (once there is a paid account)
+
+Nothing new has to be opened on the router for the users of the same server: the component link (port 5347) is
+unencrypted and only listens on `127.0.0.1`, and fpush's own traffic to APNs is outbound (HTTPS/HTTP2 to
+`api.push.apple.com`). **Never forward 5347.**
+
+1. **APNs credential (Linux is enough).** In the Apple developer portal register the App ID `com.denibol.mintzo` with
+   Push Notifications, then create an *Apple Push Notification service SSL (Sandbox & Production)* certificate for it
+   using a CSR made with `openssl req -new -newkey rsa:2048 -nodes -keyout apns.key -out apns.csr`. Convert the downloaded
+   file with `openssl x509 -inform der -in aps.cer -out aps.pem` and
+   `openssl pkcs12 -export -inkey apns.key -in aps.pem -out apns.p12`. The certificate expires after a year. `topic` must
+   be the bundle ID of the **signed** app, so check it against the build that is actually installed (the SideStore flow
+   may rewrite the bundle ID).
+2. **Prosody side** (as in the dry run): `push-component-secret` and `push.cfg.lua` in `snikket_data/prosody/`, then
+   `docker compose restart snikket_server`.
+3. **fpush container.** Copy [`deploy/fpush/`](../deploy/fpush) next to the Snikket compose file as `./fpush`. The
+   `Dockerfile` builds fpush from a pinned commit (the upstream one needs Nix); the compose fragment
+   ([`docker-compose.fpush.yml`](../deploy/fpush/docker-compose.fpush.yml)) adds the service with `network_mode: host`.
+   Put `settings.json` (from [`settings.example.json`](../deploy/fpush/settings.example.json): component secret, `.p12`
+   path and password, `topic`, `environment`) and `apns.p12` in `./fpush/config`, owned by uid 10001 with mode 600, and run
+   `docker compose up -d --build fpush`. Use `"environment": "sandbox"` for development-signed builds and `"production"`
+   for TestFlight/App Store. Tested without APNs: the image builds, runs as non-root, reads the config and keeps
+   reconnecting to the component port until Prosody is up, so start order does not matter.
+4. **Check.** `docker compose logs fpush` must show the component authenticated, and Prosody
+   `External component successfully authenticated`.
+
+### Users of other servers (not needed for accounts on this server)
+
+Only people whose Mintzo account lives on **another** server need this: their server must reach `push.<domain>` over s2s.
+
+- **DNS:** an `A`/`AAAA` record (or a `CNAME` to the main domain) for `push.<domain>`; s2s port 5269 is already forwarded
+  for Snikket. No SRV record is needed while the default port is used.
+- **Certificate.** Snikket's certificate manager (`certbot.cron` in `snikket-im/snikket-cert-manager`) runs
+  `certbot certonly --webroot … ${SNIKKET_CERTBOT_OPTIONS-} … --expand --domain <domain> --domain share.<domain>
+  --domain groups.<domain>`. Two ways to cover `push.<domain>` (neither tried):
+  - *Per-host certificate in the component* (safer): issue a certificate for `push.<domain>` alone (for example DNS-01,
+    so it does not depend on Snikket's web proxy) and point the component at it in `push.cfg.lua` with
+    `ssl = { key = "…", certificate = "…" }`. A failure in it cannot affect the main certificate; renewal and a Prosody
+    reload are manual or scripted.
+  - *Extend Snikket's certificate:* `SNIKKET_CERTBOT_OPTIONS="--cert-name <domain> --domain push.<domain>"` in
+    `snikket.conf`. `--cert-name` is needed because certbot would otherwise name the certificate after the first domain
+    it sees. The HTTP-01 challenge for `push.<domain>` must succeed through Snikket's proxy (unverified), and if it does
+    not, renewal of the **main** certificate fails too.
 
 ## What changes in the app
 

@@ -8,6 +8,10 @@ build/
 *.ipa
 *.xcarchive
 
+# Push app server secrets (APNs certificate, component secret)
+deploy/fpush/config/
+*.p12
+
 # SwiftPM
 .build/
 .swiftpm/
