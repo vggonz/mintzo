@@ -1,0 +1,24 @@
+# Standalone Mintzo push app server: a component-only Prosody that other servers reach over s2s, plus fpush.
+# See "Public push service" in docs/PUSH.md. Copy .env.example to .env and fill it in.
+services:
+  prosody:
+    image: prosodyim/prosody:13.0
+    restart: unless-stopped
+    environment:
+      PUSH_DOMAIN: ${PUSH_DOMAIN:?set PUSH_DOMAIN in .env}
+    ports:
+      # The only published port. Use another host port together with an _xmpp-server._tcp SRV record
+      # if 5269 is taken (for example by a Snikket on the same machine).
+      - "${S2S_PORT:-5269}:5269"
+    volumes:
+      - ./prosody.cfg.lua:/etc/prosody/prosody.cfg.lua:ro
+      - ./secrets/component-secret:/run/secrets/component-secret:ro
+      - ${CERT_DIR:-./certs}:/etc/letsencrypt:ro
+
+  fpush:
+    build: ../fpush
+    restart: unless-stopped
+    volumes:
+      - ./fpush-config:/config:ro
+    depends_on:
+      - prosody

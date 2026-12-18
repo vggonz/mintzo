@@ -55,38 +55,40 @@ For Mintzo that means **one** fpush instance under a domain of its own (for exam
 - fpush connected as an XEP-0114 component to an XMPP server that handles those s2s connections (the component link is
   not encrypted: same host or a private network such as WireGuard).
 
-### Layouts with a Snikket server
+### Where the component lives
 
-Snikket's Prosody already owns the s2s port (5269) and runs with host networking. Two layouts avoid a port clash:
+Mintzo is meant to be published, so its users come with their own servers and the app server is a **public service**.
+It runs in a **dedicated stack on a domain of its own** ([`deploy/push-server/`](../deploy/push-server), see "Public push
+service" below), not inside someone's personal Prosody or Snikket: its availability does not depend on a home server,
+its certificate has its own lifecycle (Snikket's certificate manager issues only for the main domain plus `groups.` and
+`share.`; extending it ties the push name to the renewal of the main certificate) and the s2s port 5269 of a Snikket host
+is already taken. The user's own Snikket account then uses that same public push domain, like everyone else.
 
-1. **Component inside the Snikket Prosody (preferred; verified in a lab, see the dry run below).** Snikket includes
-   `/snikket/prosody/*.cfg.lua` at the end of its config (`SNIKKET_TWEAK_EXTRA_CONFIG`). A file there declares the
-   external component, which needs no global option ([`push.cfg.lua`](../scripts/push-check/push.cfg.lua)):
+An alternative, a component inside the Snikket Prosody, is what the dry run below uses to check the server side without any
+extra DNS, certificate or port. It only serves accounts of that same server:
 
-   ```lua
-   Component ("push."..ENV_SNIKKET_DOMAIN)
-       component_secret = FileLine("/snikket/prosody/push-component-secret")
-   ```
+**Component inside the Snikket Prosody (dry run and private use; verified in a lab).** Snikket includes
+`/snikket/prosody/*.cfg.lua` at the end of its config (`SNIKKET_TWEAK_EXTRA_CONFIG`). A file there declares the
+external component, which needs no global option ([`push.cfg.lua`](../scripts/push-check/push.cfg.lua)):
 
-   Prosody accepts XEP-0114 components on port 5347, by default only on `127.0.0.1`. Because the Snikket containers use
-   host networking, an fpush container with `network_mode: host` (or fpush on the host) reaches it on localhost and the
-   unencrypted component link never leaves the machine.
-   For the users **of that same server** no DNS record or certificate is needed: the push component is one more local
-   host of the Prosody and the publication is routed internally. Prosody only prints
-   `No certificate for host push.… found` and falls back to the certificate of the main domain.
-   Users of **other servers** would need `push.chat.example.org` reachable over s2s: a DNS record and a certificate that
-   covers the name (Snikket's covers its domain and the `groups.` and `share.` subdomains, and it sets
-   `s2s_secure_auth = true`). See "Users of other servers" below; that part has not been tried.
-2. **Dedicated Prosody on another s2s port.** A second small stack (fpush plus a minimal Prosody with the same single
-   `Component` entry) on its own domain, listening on a free port such as 5270, published with an
-   `_xmpp-server._tcp` SRV record (`0 5 5270 host.example.org.`) and a router/firewall rule for that port. Its certificate
-   can be issued with a DNS-01 challenge, so it does not depend on Snikket's web server. A second machine or IP works too.
+```lua
+Component ("push."..ENV_SNIKKET_DOMAIN)
+    component_secret = FileLine("/snikket/prosody/push-component-secret")
+```
+
+Prosody accepts XEP-0114 components on port 5347, by default only on `127.0.0.1`. Because the Snikket containers use
+host networking, an fpush container with `network_mode: host` (or fpush on the host) reaches it on localhost and the
+unencrypted component link never leaves the machine. For the users **of that same server** no DNS record or certificate
+is needed: the push component is one more local host of the Prosody and the publication is routed internally. Prosody
+only prints `No certificate for host push.… found` and falls back to the certificate of the main domain.
 
 Snikket's *Limited* role (`prosody:restricted` in its config; meant for guest or child accounts) cannot talk to other
 servers, and its docs warn that such accounts may have trouble with non-Snikket apps that use push, because the
 restriction also blocks the app's own push service. Snikket works around this for its own apps with
-`isolate_except_domains = { "push.snikket.net", "push-ios.snikket.net" }`. With layout 1 that is not needed: in the lab a
-Limited account registered and received pushes through the local component with no change to that list.
+`isolate_except_domains = { "push.snikket.net", "push-ios.snikket.net" }`. With the in-Prosody component that is not
+needed: in the lab a Limited account registered and received pushes through the local component with no change to that
+list. With the public service the push domain is a foreign server, so the operator would have to add it to that list for
+Limited accounts (not tried).
 
 If the server in use does not advertise `urn:xmpp:push:0`, there is no push for that account whatever the app does.
 
@@ -141,56 +143,100 @@ loopback component link, fpush at `9c69814`):
 Not covered: delivery by APNs (needs the `.p12` certificate, the bundle ID as topic and `sandbox` or `production`), the
 app waking up, and users of other servers reaching the component over s2s.
 
-## Final setup on a Snikket server (once there is a paid account)
+## Public push service (once there is a paid account)
 
-Nothing new has to be opened on the router for the users of the same server: the component link (port 5347) is
-unencrypted and only listens on `127.0.0.1`, and fpush's own traffic to APNs is outbound (HTTPS/HTTP2 to
-`api.push.apple.com`). **Never forward 5347.**
+Users of any XMPP server must be able to reach the app server, so it is a public service run by the app's publisher, as
+Monal, Conversations (p2) and Snikket do for their apps:
 
-1. **APNs credential (Linux is enough).** In the Apple developer portal register the App ID `com.denibol.mintzo` with
-   Push Notifications, then create an *Apple Push Notification service SSL (Sandbox & Production)* certificate for it
-   using a CSR made with `openssl req -new -newkey rsa:2048 -nodes -keyout apns.key -out apns.csr`. Convert the downloaded
-   file with `openssl x509 -inform der -in aps.cer -out aps.pem` and
-   `openssl pkcs12 -export -inkey apns.key -in aps.pem -out apns.p12`. The certificate expires after a year. `topic` must
-   be the bundle ID of the **signed** app, so check it against the build that is actually installed (the SideStore flow
-   may rewrite the bundle ID).
-2. **Prosody side** (as in the dry run): `push-component-secret` and `push.cfg.lua` in `snikket_data/prosody/`, then
-   `docker compose restart snikket_server`.
-3. **fpush container.** Copy [`deploy/fpush/`](../deploy/fpush) next to the Snikket compose file as `./fpush`. The
-   `Dockerfile` builds fpush from a pinned commit (the upstream one needs Nix); the compose fragment
-   ([`docker-compose.fpush.yml`](../deploy/fpush/docker-compose.fpush.yml)) adds the service with `network_mode: host`.
-   Put `settings.json` (from [`settings.example.json`](../deploy/fpush/settings.example.json): component secret, `.p12`
-   path and password, `topic`, `environment`) and `apns.p12` in `./fpush/config`, owned by uid 10001 with mode 600, and run
-   `docker compose up -d --build fpush`. Use `"environment": "sandbox"` for development-signed builds and `"production"`
-   for TestFlight/App Store. Tested without APNs: the image builds, runs as non-root, reads the config and keeps
-   reconnecting to the component port until Prosody is up, so start order does not matter.
-4. **Check.** `docker compose logs fpush` must show the component authenticated, and Prosody
-   `External component successfully authenticated`.
+```
+ any user's server ──s2s :5269──▶ push.<domain>: Prosody (one component, no users) ──component link──▶ fpush ──▶ APNs
+```
 
-### Users of other servers (not needed for accounts on this server)
+[`deploy/push-server/`](../deploy/push-server) is that stack: the official `prosodyim/prosody` image configured with a
+single component and nothing else ([`prosody.cfg.lua`](../deploy/push-server/prosody.cfg.lua): no client or web
+listeners, nothing stored on disk), and the fpush image from [`deploy/fpush/`](../deploy/fpush) (built from a pinned
+commit; the upstream Dockerfile needs Nix). Only the s2s port is published. The component port 5347 stays on the
+internal Docker network: the link is unencrypted, so **never forward 5347**. fpush only makes outbound connections to
+Apple (`api.push.apple.com`).
 
-Only people whose Mintzo account lives on **another** server need this: their server must reach `push.<domain>` over s2s.
+Decisions to make once:
 
-- **DNS:** an `A`/`AAAA` record (or a `CNAME` to the main domain) for `push.<domain>`; s2s port 5269 is already forwarded
-  for Snikket. No SRV record is needed while the default port is used.
-- **Certificate.** Snikket's certificate manager (`certbot.cron` in `snikket-im/snikket-cert-manager`) runs
-  `certbot certonly --webroot … ${SNIKKET_CERTBOT_OPTIONS-} … --expand --domain <domain> --domain share.<domain>
-  --domain groups.<domain>`. Two ways to cover `push.<domain>` (neither tried):
-  - *Per-host certificate in the component* (safer): issue a certificate for `push.<domain>` alone (for example DNS-01,
-    so it does not depend on Snikket's web proxy) and point the component at it in `push.cfg.lua` with
-    `ssl = { key = "…", certificate = "…" }`. A failure in it cannot affect the main certificate; renewal and a Prosody
-    reload are manual or scripted.
-  - *Extend Snikket's certificate:* `SNIKKET_CERTBOT_OPTIONS="--cert-name <domain> --domain push.<domain>"` in
-    `snikket.conf`. `--cert-name` is needed because certbot would otherwise name the certificate after the first domain
-    it sees. The HTTP-01 challenge for `push.<domain>` must succeed through Snikket's proxy (unverified), and if it does
-    not, renewal of the **main** certificate fails too.
+- **Domain.** Pick one to keep for good. Every user's server stores it in the push registration. The app re-sends
+  `<enable/>` on each connection, so a later change recovers by itself, but only for users who update the app.
+- **Host.** A small VPS suits it better than a home server (public s2s port, stable address, uptime) and the load is
+  tiny. On a machine whose 5269 is taken (for example by a Snikket), set `S2S_PORT` to another port, publish
+  `_xmpp-server._tcp.push.<domain>. 0 5 <port> <host>.` in DNS and open that port. Remote servers follow SRV records.
+- **Certificate.** One for the push name alone, issued with certbot (standalone on port 80, or DNS-01), so a failure never
+  touches anything else. [`certbot-deploy-hook.sh`](../deploy/push-server/certbot-deploy-hook.sh) copies it where the
+  Prosody container reads it and reloads Prosody on every renewal.
+
+Steps:
+
+1. **DNS** `A`/`AAAA` for `push.<domain>` (plus the SRV record above if the port is not 5269). Open the s2s port inbound.
+2. **Certificate:**
+   `certbot certonly --standalone -d push.<domain> --deploy-hook "$PWD/deploy/push-server/certbot-deploy-hook.sh"`
+   (run as root, from the repository root), which fills `deploy/push-server/certs/`.
+3. **Configuration** in `deploy/push-server/`: copy `.env.example` to `.env` and set `PUSH_DOMAIN`; put a random secret
+   in `secrets/component-secret` (`openssl rand -hex 24`, mode 644, it only protects the internal link); create
+   `fpush-config/` with `settings.json` and `apns.p12` (owned by uid 10001, mode 600). Start from
+   [`settings.example.json`](../deploy/push-server/settings.example.json), which already has `"serverHostname": "prosody."`
+   (the trailing dot makes fpush's resolver skip the host's DNS search domains, which broke the bare name `prosody` in the
+   lab); set `"componentHostname"` to `PUSH_DOMAIN` and `componentKey` to the secret.
+4. **APNs credential** (Linux is enough). In the Apple developer portal register the App ID `com.denibol.mintzo` with Push
+   Notifications, then create an *Apple Push Notification service SSL (Sandbox & Production)* certificate for it using a
+   CSR made with `openssl req -new -newkey rsa:2048 -nodes -keyout apns.key -out apns.csr`. Convert the downloaded file
+   with `openssl x509 -inform der -in aps.cer -out aps.pem` and
+   `openssl pkcs12 -export -inkey apns.key -in aps.pem -out apns.p12`. `topic` must be the bundle ID of the **signed**
+   app (the SideStore flow may rewrite it). Use `"environment": "sandbox"` for development-signed builds and
+   `"production"` for TestFlight/App Store.
+5. `docker compose up -d --build` in `deploy/push-server/`, then check `docker compose logs`: Prosody
+   `External component successfully authenticated` and fpush connected.
+
+The same stack can also serve a Snikket's own users, which then reach it over s2s like everyone else; the component
+inside Snikket's Prosody is not needed.
+
+### Lab results
+
+Checked in Docker with two Prosody 13.0 servers (a user's server `remote.lab` and the push stack `push.example.lab`),
+self-signed certificates, fpush's demo module and `client.py` as the device:
+
+- A user's server reached the push domain over s2s (TLS 1.3, dialback because the certificates were self-signed) and
+  published the notification. fpush logged `demo: Send push message to token …` and the IQ result came back to the user's
+  server, which therefore keeps the registration alive.
+- The component's own certificate (`ssl` inside the `Component` block) is the one presented to other servers for that
+  name, and `prosodyctl reload --force` inside the container makes Prosody serve a renewed file (the `--force` is needed
+  because the image refuses `reload` otherwise).
+- Needed in the config, found the hard way: the `tls` module (without it servers get `unsupported-stanza-type` on
+  STARTTLS) and a placeholder `VirtualHost` (Prosody refuses to start with only a component).
+- Only the s2s port is published; the component port is not reachable from the host.
+- Lab pitfalls, not production ones: Prosody's resolver (libunbound) treats `.test` as non-existent and does not read
+  `/etc/hosts`, so the lab uses `.lab` names and forwards DNS to Docker's resolver.
+
+Not verified: real DNS and SRV records, a Let's Encrypt certificate, servers that enforce certificate validation on s2s,
+APNs delivery, the app waking up, and arm64 hosts.
+
+### Running it
+
+- **APNs certificate** expires after a year. When it does, push stops for every user without any visible error on the
+  XMPP side: set a reminder.
+- **Rate limit.** fpush's default is one push per token every 20 seconds and drops tokens shorter than 64 characters.
+- **Privacy.** For each push the app server sees the user's server domain, the device token and the time. The payload
+  only carries a counter and a placeholder, never the message text. Whether the user's own address also appears depends
+  on the user's server. The App Store listing needs a privacy policy that says so.
+- **Who gets push.** Only accounts on servers that advertise `urn:xmpp:push:0` and can reach the push domain over s2s:
+  servers without push support, and Snikket *Limited* accounts unless their operator allows the domain.
+- **Self-hosting.** The push domain should be one build-time constant in the app (a single place, overridable) so a
+  fork can point to its own service.
 
 ## What changes in the app
 
 1. **Entitlements and capability:** add `aps-environment`; the bundle ID `com.denibol.mintzo` must be registered with the
    Push Notifications capability.
-2. **Token and enable:** `AppDelegate` callbacks for the token; the session enables push after authentication and when the
-   token changes, and disables it on sign-out. Keep the feature behind a switch in Settings so it can be turned off.
+2. **Token and enable:** `AppDelegate` callbacks for the token; the session sends `<enable/>` on **every** connection once
+   authenticated, when the server advertises `urn:xmpp:push:0` (push JID = the public push domain, a single constant;
+   `node` = the 64-hex APNs token, because fpush ignores shorter ones; `pushModule` = the fpush module name), and
+   `<disable/>` on sign-out. Sending it every time also covers servers that forget registrations (Snikket only restores
+   them by SASL2 `client_id`, which Mintzo's SASL1 login does not provide). Keep the feature behind a switch in Settings.
 3. **Silent push handling:** `application(_:didReceiveRemoteNotification:fetchCompletionHandler:)` reconnects, catches up
    through MAM and calls the handler within the time iOS allows (about 30 s). `BackgroundGrace` already provides the
    "stay connected briefly" part.

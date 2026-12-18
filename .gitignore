@@ -10,6 +10,10 @@ build/
 
 # Push app server secrets (APNs certificate, component secret)
 deploy/fpush/config/
+deploy/push-server/.env
+deploy/push-server/secrets/
+deploy/push-server/fpush-config/
+deploy/push-server/certs/
 *.p12
 
 # SwiftPM
