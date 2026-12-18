@@ -120,3 +120,12 @@ belong to others, and any of their holders could in principle object. What reduc
 3. Keep the licence list in Settings → Licenses up to date when dependencies change.
 4. Add a privacy policy, a support URL and the source-code link to the App Store listing.
 5. Optionally ask Tigase about permission or a commercial licence (above).
+6. **Export compliance (decision pending).** The Info.plist key `ITSAppUsesNonExemptEncryption` is `false` for now, which
+   is not strictly accurate: Mintzo ships OMEMO (libsignal), WebRTC and OpenSSL, which are standard algorithms that
+   iOS does not provide. Before the first App Store submission, remove the key (or set it to `true`), answer App
+   Store Connect's encryption questions truthfully, and decide about France: either leave it out of the app's
+   availability or upload the French encryption declaration. Apple's table:
+   [Export compliance documentation](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption).
+   For the US side, the public source (item 1) is what keeps standard encryption out of the EAR; the BIS email
+   notification for it was dropped in 2021. If the repository stayed private, an annual self-classification report
+   would apply instead.

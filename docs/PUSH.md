@@ -439,14 +439,27 @@ Prosody serving it for the component's name.
 
 ## What is still open
 
-1. **Message text in the alert.** A notification service extension could show sender and text, but fpush's payload
-   carries neither, and an extension cannot read OMEMO without the same database and keys as the app. That would need an
-   **App Group** (the database path is built in one place, `AppLaunch.databaseURL()`, and the attachments directory
-   next to it; moving both to the group container is a path change plus a one-time copy) and a **Keychain access
-   group** for the account password, plus a push server that includes the message.
-2. **Calls.** Incoming calls need **PushKit (VoIP) pushes** to ring with the app closed. fpush does not send VoIP
-   pushes, so this needs its own path (a JMI `<propose/>` reaching the server must trigger a VoIP push). Until then
-   calls ring only while the app runs.
+1. **Message text and calls with the app closed (the next big feature).** fpush's alert ("New Message?", marked
+   `mutable-content`, `apns-push-type: alert`) carries no sender or text, and with OMEMO the server cannot know the
+   text, so the content has to be produced on the phone. That is what Monal and Signal do: a **notification service
+   extension** wakes on every push (30 s of background time), opens its own XMPP connection, reads what arrived,
+   decrypts it and rewrites the alert with the conversation and a preview. For a call (a JMI `<propose/>`), the same
+   extension hands it to the app with `CXProvider.reportNewIncomingVoIPPushPayload`, and the app, which registers a
+   PushKit VoIP registry, rings through CallKit. No server change and no separate VoIP push are needed (the server
+   cannot tell a call from a message anyway). Requirements:
+   - Apple must grant the **`com.apple.developer.usernotifications.filtering`** entitlement
+     ([request form](https://developer.apple.com/contact/request/notification-service)); without it the extension may
+     still rewrite alerts but cannot silence one, and `reportNewIncomingVoIPPushPayload` is not allowed.
+   - An **App Group** shared by the app and the extension for the database (`AppLaunch.databaseURL()` and the
+     attachments directory next to it: a path change plus a one-time copy) and a **Keychain access group** for the
+     account password. The extension decrypts OMEMO, so it must use the same ratchet state as the app, and a message
+     must never be decrypted twice (once by the extension and again by the app's catch-up).
+   - A small session for the extension (connect, resume or catch up by MAM, decrypt, store, stop) that fits the
+     extension's memory limit, which can only be checked on a device.
+   - `UIBackgroundModes: voip` in the app.
+2. **Order of work.** The extension cannot be tried without a signed build on a real device, so the generic push goes to
+   TestFlight first (it validates APNs, fpush and Prosody, which the extension depends on), and the extension follows
+   in later builds while the entitlement is pending.
 3. **Disabled-notification events.** Martin reports when the server drops a registration
    (`NotificationsDisabledEvent`); the app does not react to it yet and relies on the next connection's `<enable/>`.
 4. **Privacy.** The app server sees who is being notified and when. Pushes without message content
