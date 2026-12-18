@@ -20,7 +20,8 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Direct invitations | 0249 | Martin | ⬜ |
 | occupant-id | 0421 | Custom | ⬜ |
 | **Reactions** | **0444** (+ hints 0334) | **Custom** | ⬜ |
-| **OMEMO** | **0384 v0.3 (legacy)** | MartinOMEMO + custom stores | ⬜ |
+| **OMEMO** (1:1) | **0384 v0.3 (legacy)** | MartinOMEMO + custom stores | 🟨 written; awaiting device test |
+| OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores | ⬜ (with MUC) |
 | **HTTP Upload** | **0363** + OOB 0066 | Martin | ⬜ |
 | Encrypted files | `aesgcm://` | Custom | ⬜ |
 | **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin + WebRTC | ⬜ |
@@ -73,5 +74,5 @@ occupant-id (0421) and the optional items in the table above cover the rest of w
 ## Notes
 
 - **Reactions and OMEMO:** with legacy OMEMO the reaction stanza (0444) travels unencrypted (metadata only: emoji + message id).
-- **OMEMO by default:** a new conversation starts with OMEMO on when the contact publishes a legacy device list (`eu.siacs.conversations.axolotl.devicelist`) and our own keys are published. Otherwise the chat is plaintext with a visible notice. Once on, a message is never silently sent in plaintext: if keys are unavailable the send fails with a clear error. Implemented in phase 7; until then the lock and the toggle are hidden in live mode.
+- **OMEMO by default:** a new conversation starts with OMEMO on when the contact publishes a legacy device list (`eu.siacs.conversations.axolotl.devicelist`) and our own keys are published. Otherwise the chat is plaintext with a visible notice. Once on, a message is never silently sent in plaintext: if keys are unavailable the send fails with a clear error. Implemented for 1:1 chats (see `docs/ARCHITECTURE.md`); the group-chat part comes with MUC, so the toggle is hidden in group chats for now.
 - **Interoperability targets:** Conversations, Monal, Dino, Gajim; test server: Snikket (Prosody + coturn).

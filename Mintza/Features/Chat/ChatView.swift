@@ -4,6 +4,7 @@ import SwiftUI
 struct ChatView: View {
     @State private var viewModel: ChatViewModel
     @State private var showsAttachments = false
+    @State private var showsEncryptionDetails = false
     @State private var prependAnchor: (first: String, last: String?)?
 
     init(model: AppModel, conversation: Conversation) {
@@ -23,7 +24,8 @@ struct ChatView: View {
                             DaySeparatorView(day: day)
                         case .message(let item):
                             MessageBubbleView(
-                                item: item, isGroup: viewModel.isGroup, allowsReactions: viewModel.model.isDemo
+                                item: item, isGroup: viewModel.isGroup, allowsReactions: viewModel.model.isDemo,
+                                onRetry: { unencrypted in viewModel.retry(item.row, unencrypted: unencrypted) }
                             ) { emoji in
                                 viewModel.react(emoji, to: item.row)
                             }
@@ -47,10 +49,15 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerView(
-                text: $viewModel.draft,
-                onAttach: { showsAttachments = true },
-                onSend: { viewModel.send() })
+            VStack(spacing: 0) {
+                if let notice = viewModel.encryptionNotice {
+                    EncryptionNoticeView(text: notice)
+                }
+                ComposerView(
+                    text: $viewModel.draft,
+                    onAttach: { showsAttachments = true },
+                    onSend: { viewModel.send() })
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -63,6 +70,17 @@ struct ChatView: View {
                 .presentationDetents([.height(240)])
         }
         .task(id: viewModel.visibleLimit) { await viewModel.observe() }
+        .task(id: viewModel.model.connectionStatus == .connected) { await viewModel.resolveEncryption() }
+        .sheet(isPresented: $showsEncryptionDetails) {
+            NavigationStack {
+                EncryptionDetailsView(model: viewModel.model, jid: viewModel.conversation.jid)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showsEncryptionDetails = false }
+                        }
+                    }
+            }
+        }
         .onChange(of: viewModel.draft) { viewModel.draftChanged() }
         .onAppear { viewModel.model.chatDidAppear(jid: viewModel.conversation.jid) }
         .onDisappear {
@@ -123,12 +141,17 @@ struct ChatView: View {
             } else {
                 Button { viewModel.toggleMuted() } label: { Label("Mute for 8 hours", systemImage: "bell.slash") }
             }
-            if viewModel.model.supportsEncryption {
+            if viewModel.model.supportsEncryption && !viewModel.isGroup {
                 Toggle(isOn: Binding(
                     get: { viewModel.conversation.omemoEnabled },
                     set: { viewModel.setEncryption($0) }
                 )) {
                     Label("End-to-end encryption (OMEMO)", systemImage: "lock")
+                }
+                if !viewModel.model.isDemo {
+                    Button { showsEncryptionDetails = true } label: {
+                        Label("Encryption keys", systemImage: "key")
+                    }
                 }
             }
         } label: {
@@ -149,6 +172,25 @@ private struct DaySeparatorView: View {
             .background(.thinMaterial, in: Capsule())
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
+    }
+}
+
+/// A one-line warning above the composer about how messages will be sent.
+private struct EncryptionNoticeView: View {
+    let text: LocalizedStringKey
+
+    var body: some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: "lock.open")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
     }
 }
 

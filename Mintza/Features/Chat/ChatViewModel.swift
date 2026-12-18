@@ -1,4 +1,5 @@
 import MintzaCore
+import MintzaXMPP
 import Observation
 import SwiftUI
 
@@ -9,9 +10,12 @@ final class ChatViewModel {
     private static let typingPause: Duration = .seconds(5)
 
     let model: AppModel
-    private(set) var conversation: Conversation
+    /// The conversation as it was when the chat was opened; `conversation` follows later changes.
+    private let opened: Conversation
     private(set) var entries: [TimelineEntry] = []
     private(set) var isLoadingEarlier = false
+    /// Whether the contact can receive OMEMO messages; `nil` until known or when it doesn't apply.
+    private(set) var peerEncryption: OMEMOPeerStatus?
     /// How many of the newest messages are shown; raised when the user asks for older ones.
     private(set) var visibleLimit = ChatViewModel.pageSize
     var draft = ""
@@ -24,13 +28,30 @@ final class ChatViewModel {
 
     init(model: AppModel, conversation: Conversation) {
         self.model = model
-        self.conversation = conversation
+        self.opened = conversation
     }
 
+    /// Settings changed elsewhere (a contact's first encrypted message, the options menu) arrive through the list.
+    var conversation: Conversation {
+        model.conversations.first { $0.conversation.id == opened.id }?.conversation ?? opened
+    }
     var isGroup: Bool { conversation.kind == .groupchat }
     var isPeerTyping: Bool { model.typingJids.contains(conversation.jid) }
     /// Older messages are either still stored on the device or can be fetched from the server archive.
     var canLoadEarlier: Bool { loadedRows >= visibleLimit || (archiveHasMore && model.canLoadEarlier) }
+
+    /// A line above the composer when the contact cannot receive encrypted messages.
+    var encryptionNotice: LocalizedStringKey? {
+        guard peerEncryption == .unavailable else { return nil }
+        return conversation.omemoEnabled
+            ? "This contact doesn't seem to support OMEMO. Turn encryption off in the menu to send messages."
+            : "This contact doesn't support OMEMO. Messages are sent unencrypted."
+    }
+
+    /// Asks which encryption the contact supports and switches OMEMO on when the user hasn't chosen otherwise.
+    func resolveEncryption() async {
+        peerEncryption = await model.resolveEncryption(for: conversation)
+    }
 
     /// Follows the message stream until the view disappears or the limit changes (cancelled by `.task(id:)`).
     func observe() async {
@@ -112,21 +133,23 @@ final class ChatViewModel {
 
     func togglePinned() {
         guard let id = conversation.id else { return }
-        conversation.isPinned.toggle()
-        let pinned = conversation.isPinned
+        let pinned = !conversation.isPinned
         Task { await model.setPinned(pinned, conversationId: id) }
     }
 
     func toggleMuted() {
         guard let id = conversation.id else { return }
         let muted = !conversation.isMuted()
-        conversation.mutedUntil = muted ? Date().addingTimeInterval(8 * 3600) : nil
         Task { await model.setMuted(muted, conversationId: id) }
     }
 
     func setEncryption(_ enabled: Bool) {
         guard let id = conversation.id else { return }
-        conversation.omemoEnabled = enabled
         Task { await model.setEncryption(enabled, conversationId: id) }
+    }
+
+    func retry(_ row: MessageRow, unencrypted: Bool = false) {
+        let conversation = conversation
+        Task { await model.retry(row.message, in: conversation, unencrypted: unencrypted) }
     }
 }

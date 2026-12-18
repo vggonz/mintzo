@@ -70,12 +70,14 @@ final class ChatTransport {
     @ObservationIgnored private let accountId: Int64
     @ObservationIgnored private let store: MintzaCore.ChatStore
     @ObservationIgnored private let client: XMPPClient
+    @ObservationIgnored private let omemo: OMEMOService?
     @ObservationIgnored private let interpreter: MessageInterpreter
     @ObservationIgnored var log: @MainActor (String) -> Void = { _ in }
     @ObservationIgnored private let pipeline: AsyncStream<PipelineItem>.Continuation
     @ObservationIgnored private let queries = QueryRegistry()
     @ObservationIgnored private var pipelineTask: Task<Void, Never>?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
+    @ObservationIgnored private var flushRetryTask: Task<Void, Never>?
     @ObservationIgnored private var tracker = TypingTracker()
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var lastSentState: [String: ChatStateKind] = [:]
@@ -84,16 +86,18 @@ final class ChatTransport {
     @ObservationIgnored private var isSyncing = false
     @ObservationIgnored private var needsArchiveSync = false
     @ObservationIgnored private var loadingEarlier: Set<String> = []
+    @ObservationIgnored private var archiveReaders = 0
 
-    init(accountId: Int64, me: MintzaCore.JID, store: MintzaCore.ChatStore, client: XMPPClient) {
+    init(accountId: Int64, me: MintzaCore.JID, store: MintzaCore.ChatStore, client: XMPPClient, omemo: OMEMOService?) {
         self.accountId = accountId
         self.store = store
         self.client = client
+        self.omemo = omemo
         self.interpreter = MessageInterpreter(accountId: accountId, me: me)
 
         let (stream, continuation) = AsyncStream<PipelineItem>.makeStream()
         self.pipeline = continuation
-        self.messageModule = MintzaMessageModule { message, origin in
+        self.messageModule = MintzaMessageModule(omemo: omemo) { message, origin in
             continuation.yield(.stanza(message, origin))
         }
 
@@ -110,6 +114,7 @@ final class ChatTransport {
         pipeline.finish()
         pipelineTask?.cancel()
         expiryTask?.cancel()
+        flushRetryTask?.cancel()
         cancellables.removeAll()
     }
 
@@ -277,11 +282,28 @@ final class ChatTransport {
                     lastSentState[item.conversationJid] = .active
                     try await store.updateStatus(
                         conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .sent)
+                } catch let failure as OMEMOSendFailure {
+                    // Sending can never work as it is; the user decides (retry, or switch encryption off). Later messages go on.
+                    log("An encrypted message was not sent: \(failure.code)")
+                    _ = try? await store.updateStatus(
+                        conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .failed,
+                        error: failure.code)
                 } catch {
                     log("Could not send a message: \(error.localizedDescription)")
+                    if item.message.isEncrypted { scheduleFlushRetry() }
                     return
                 }
             }
+        }
+    }
+
+    /// Encrypted messages depend on the contact's server answering; try again a little later.
+    private func scheduleFlushRetry() {
+        flushRetryTask?.cancel()
+        flushRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            self?.flushOutbox()
         }
     }
 
@@ -289,7 +311,7 @@ final class ChatTransport {
 
     private func observeArchive(me: String) {
         let mam = client.module(.mam)
-        Self.archiveSubscription(mam: mam, me: me, queries: queries, pipeline: pipeline).store(in: &cancellables)
+        Self.archiveSubscription(mam: mam, me: me, queries: queries, omemo: omemo, pipeline: pipeline).store(in: &cancellables)
         // Archive support is learned from service discovery, shortly after the stream starts.
         mam.$availableVersions
             .receive(on: DispatchQueue.main)
@@ -301,15 +323,16 @@ final class ChatTransport {
 
     /// Runs on Martin's queue, hence not tied to the main actor.
     private nonisolated static func archiveSubscription(
-        mam: MessageArchiveManagementModule, me: String, queries: QueryRegistry,
+        mam: MessageArchiveManagementModule, me: String, queries: QueryRegistry, omemo: OMEMOService?,
         pipeline: AsyncStream<PipelineItem>.Continuation
     ) -> AnyCancellable {
         mam.archivedMessagesPublisher.sink { received in
             // Only our own archive; anything else (a room, a component) is not a conversation of ours.
             guard received.source.description.lowercased() == me, let isCatchUp = queries.isCatchUp(received.query.id) else { return }
-            pipeline.yield(.stanza(
-                MintzaMessageModule.inbound(from: received.message),
-                .archive(id: received.messageId, timestamp: received.timestamp, isCatchUp: isCatchUp)))
+            let origin = MessageOrigin.archive(id: received.messageId, timestamp: received.timestamp, isCatchUp: isCatchUp)
+            MintzaMessageModule.deliver(received.message, origin: origin, omemo: omemo) { message, origin in
+                pipeline.yield(.stanza(message, origin))
+            }
         }
     }
 
@@ -382,7 +405,16 @@ final class ChatTransport {
         if let peer { form.with = Martin.JID(peer) }
         let queryId = UUID().uuidString
         queries.register(queryId, isCatchUp: isCatchUp)
-        defer { queries.remove(queryId) }
+        // While history is replayed OMEMO postpones key republishing and session repair until the end.
+        if archiveReaders == 0 { omemo?.module.mamSyncStarted(for: nil) }
+        archiveReaders += 1
+        defer {
+            queries.remove(queryId)
+            archiveReaders -= 1
+            if archiveReaders == 0, let module = omemo?.module {
+                DispatchQueue.global().async { module.mamSyncFinished(for: nil) }
+            }
+        }
         return try await Self.runQuery(mam: mam, version: version, form: form, queryId: queryId, rsm: rsm)
     }
 

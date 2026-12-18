@@ -23,8 +23,10 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
 
     /// Called on Martin's queue for each message; it must only hand the work over.
     private let onInbound: @Sendable (InboundMessage, MessageOrigin) -> Void
+    private let omemo: OMEMOService?
 
-    init(onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void) {
+    init(omemo: OMEMOService?, onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void) {
+        self.omemo = omemo
         self.onInbound = onInbound
         super.init()
     }
@@ -42,7 +44,7 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
             processCarbon(carbon, wrapper: message, me: me)
             return
         }
-        onInbound(Self.inbound(from: message), .live)
+        deliver(message, origin: .live)
     }
 
     private func processCarbon(_ carbon: Element, wrapper: Martin.Message, me: BareJID) {
@@ -57,7 +59,28 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         guard let forwarded = carbon.findChild(name: "forwarded", xmlns: Self.forwardNamespace),
             let inner = forwarded.findChild(name: "message")
         else { return }
-        onInbound(Self.inbound(from: Martin.Message(elem: inner)), origin)
+        deliver(Martin.Message(elem: inner), origin: origin)
+    }
+
+    private func deliver(_ message: Martin.Message, origin: MessageOrigin) {
+        Self.deliver(message, origin: origin, omemo: omemo, to: onInbound)
+    }
+
+    /// Hands a stanza on as an `InboundMessage`, decrypting OMEMO content first. Also used for archive results.
+    static func deliver(
+        _ message: Martin.Message, origin: MessageOrigin, omemo: OMEMOService?,
+        to handler: @Sendable (InboundMessage, MessageOrigin) -> Void
+    ) {
+        guard OMEMOService.isOMEMO(message) else {
+            handler(inbound(from: message), origin)
+            return
+        }
+        // Without OMEMO support the content is shown as unreadable, as for any other unknown encryption.
+        guard let omemo else {
+            handler(inbound(from: message), origin)
+            return
+        }
+        if let decoded = omemo.inbound(from: message, origin: origin) { handler(decoded, origin) }
     }
 
     /// Converts a stanza (live, forwarded in a carbon or taken out of an archive result) into library-free data.
@@ -125,6 +148,7 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
     // MARK: Sending
 
     /// Hands a stored message to the server. Success means the stanza was written, not that anyone received it.
+    /// An encrypted message is never sent in the clear: when it cannot be encrypted this throws instead.
     func send(_ item: OutgoingItem) async throws {
         let message = Martin.Message()
         message.type = .chat
@@ -135,7 +159,12 @@ final class MintzaMessageModule: XmppModuleBase, XmppModule {
         message.messageDelivery = .request
         message.isMarkable = true
         message.chatState = .active
-        try await write(stanza: message)
+        if item.message.isEncrypted {
+            guard let omemo else { throw OMEMOSendFailure.unavailable }
+            try await write(stanza: try await omemo.encrypt(message, to: item.conversationJid))
+        } else {
+            try await write(stanza: message)
+        }
     }
 
     func sendReceipt(to peer: String, forMessage id: String) async throws {

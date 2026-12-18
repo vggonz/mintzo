@@ -6,6 +6,8 @@ struct MessageBubbleView: View {
     let item: TimelineMessage
     let isGroup: Bool
     var allowsReactions = true
+    /// Called for a failed message; the flag asks to send it without encryption.
+    var onRetry: ((_ unencrypted: Bool) -> Void)?
     let onReact: (String) -> Void
 
     private var row: MessageRow { item.row }
@@ -90,17 +92,49 @@ struct MessageBubbleView: View {
                     Label("Copy", systemImage: "doc.on.doc")
                 }
             }
+            if isOutgoing, message.status == .failed, let onRetry {
+                Button { onRetry(false) } label: {
+                    Label("Try again", systemImage: "arrow.clockwise")
+                }
+                if message.isEncrypted {
+                    Button(role: .destructive) { onRetry(true) } label: {
+                        Label("Send without encryption", systemImage: "lock.open")
+                    }
+                }
+            }
         }
     }
 
     private var footer: some View {
-        HStack(spacing: 3) {
-            if message.editedAt != nil { Text("edited") }
-            if message.isEncrypted { Image(systemName: "lock.fill") }
-            Text(message.sentAt, format: .dateTime.hour().minute())
-            if isOutgoing { StatusIcon(status: message.status) }
+        VStack(alignment: .trailing, spacing: 2) {
+            if isOutgoing, message.status == .failed {
+                Text(Self.failureText(for: message.sendError))
+                    .font(.caption2.weight(.medium))
+            }
+            HStack(spacing: 3) {
+                if message.editedAt != nil { Text("edited") }
+                if message.isEncrypted { Image(systemName: "lock.fill") }
+                Text(message.sentAt, format: .dateTime.hour().minute())
+                if isOutgoing { StatusIcon(status: message.status) }
+            }
         }
         .font(.caption2)
         .foregroundStyle(isOutgoing ? Color.white.opacity(0.75) : Color.secondary)
+    }
+
+    private static func failureText(for code: String?) -> LocalizedStringKey {
+        guard let code else { return "Not sent. Hold to try again." }
+        switch code {
+        case SendErrorCode.omemoNoKeys:
+            return "This contact has no encryption keys. Hold to try again or send without encryption."
+        case SendErrorCode.omemoUntrusted:
+            return "None of this contact's devices is trusted. Check the encryption keys."
+        case SendErrorCode.omemoUnavailable:
+            return "Encryption isn't available on this device."
+        case SendErrorCode.omemoFailed:
+            return "The message couldn't be encrypted."
+        default:
+            return "Not sent. Hold to try again."
+        }
     }
 }

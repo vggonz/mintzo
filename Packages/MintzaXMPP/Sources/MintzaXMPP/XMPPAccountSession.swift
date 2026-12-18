@@ -52,6 +52,10 @@ public final class XMPPAccountSession {
     let client: XMPPClient
     let store: MintzaCore.ChatStore
     let transport: ChatTransport
+    /// `nil` only if the Signal library could not be set up; the app then has no end-to-end encryption.
+    let omemo: OMEMOService?
+    /// Our OMEMO keys are published, so contacts can encrypt to us.
+    public private(set) var omemoReady = false
     private let endpoints: EndpointSelector
     private let presenceStore: DefaultPresenceStore
     private let policy: ReconnectPolicy
@@ -115,12 +119,17 @@ public final class XMPPAccountSession {
         modules.register(CapabilitiesModule(cache: DefaultCapabilitiesCache(), additionalFeatures: []))
         modules.register(ChatStateNotificationsModule())
         modules.register(MessageArchiveManagementModule())
+        // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
+        modules.register(PubSubModule())
+        let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store)
+        if let omemo { modules.register(omemo.module) }
         let me = MintzaCore.JID(jid) ?? MintzaCore.JID(local: nil, domain: domain)!
-        let transport = ChatTransport(accountId: accountId, me: me, store: store, client: client)
+        let transport = ChatTransport(accountId: accountId, me: me, store: store, client: client, omemo: omemo)
         modules.register(transport.messageModule)
         self.client = client
         self.store = store
         self.transport = transport
+        self.omemo = omemo
         self.endpoints = selector
         self.presenceStore = presenceStore
 
@@ -464,6 +473,14 @@ public final class XMPPAccountSession {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] event in
                 onMain { self?.applyPresence(event) }
+            }
+            .store(in: &cancellables)
+
+        omemo?.module.$isReady
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] ready in
+                onMain { self?.omemoReady = ready }
             }
             .store(in: &cancellables)
 

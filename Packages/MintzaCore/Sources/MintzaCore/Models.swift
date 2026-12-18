@@ -75,6 +75,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
     public var lastMessageId: Int64?
     public var lastActivityAt: Date
     public var omemoEnabled: Bool
+    /// The user chose the encryption setting, so it is never changed automatically.
+    public var omemoPinned: Bool
     public var createdAt: Date
 
     public init(
@@ -91,6 +93,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         lastMessageId: Int64? = nil,
         lastActivityAt: Date = Date(),
         omemoEnabled: Bool = false,
+        omemoPinned: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -106,6 +109,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         self.lastMessageId = lastMessageId
         self.lastActivityAt = lastActivityAt
         self.omemoEnabled = omemoEnabled
+        self.omemoPinned = omemoPinned
         self.createdAt = createdAt
     }
 
@@ -146,6 +150,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
     /// The message was end-to-end encrypted and could not be read, so `body` is empty. The fallback text that
     /// senders attach for clients without encryption support is deliberately not stored.
     public var decryptionFailed: Bool
+    /// Why an outgoing message could not be sent (shown with the failed status), in the user's words.
+    public var sendError: String?
 
     public init(
         id: Int64? = nil,
@@ -163,7 +169,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         editedAt: Date? = nil,
         isRetracted: Bool = false,
         isMarkable: Bool = false,
-        decryptionFailed: Bool = false
+        decryptionFailed: Bool = false,
+        sendError: String? = nil
     ) {
         self.id = id
         self.conversationId = conversationId
@@ -181,6 +188,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         self.isRetracted = isRetracted
         self.isMarkable = isMarkable
         self.decryptionFailed = decryptionFailed
+        self.sendError = sendError
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

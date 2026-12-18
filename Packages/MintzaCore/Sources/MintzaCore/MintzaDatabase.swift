@@ -137,6 +137,49 @@ public final class MintzaDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v5_omemo") { db in
+            try db.alter(table: "conversation") { t in
+                t.add(column: "omemoPinned", .boolean).notNull().defaults(to: false)
+            }
+            try db.alter(table: "message") { t in
+                t.add(column: "sendError", .text)
+            }
+            try db.create(table: "omemo_account") { t in
+                t.column("accountId", .integer).notNull().primaryKey().references("account", onDelete: .cascade)
+                t.column("registrationId", .integer).notNull()
+                t.column("identityKeyPair", .blob).notNull()
+            }
+            try db.create(table: "omemo_identity") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("name", .text).notNull()
+                t.column("deviceId", .integer).notNull()
+                t.column("publicKey", .blob).notNull()
+                t.column("status", .integer).notNull()
+                t.column("isOwn", .boolean).notNull().defaults(to: false)
+                t.column("createdAt", .datetime).notNull()
+                t.primaryKey(["accountId", "name", "deviceId"])
+            }
+            try db.create(table: "omemo_session") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("name", .text).notNull()
+                t.column("deviceId", .integer).notNull()
+                t.column("record", .blob).notNull()
+                t.primaryKey(["accountId", "name", "deviceId"])
+            }
+            try db.create(table: "omemo_prekey") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("id", .integer).notNull()
+                t.column("record", .blob).notNull()
+                t.primaryKey(["accountId", "id"])
+            }
+            try db.create(table: "omemo_signed_prekey") { t in
+                t.column("accountId", .integer).notNull().references("account", onDelete: .cascade)
+                t.column("id", .integer).notNull()
+                t.column("record", .blob).notNull()
+                t.primaryKey(["accountId", "id"])
+            }
+        }
+
         return migrator
     }
 }

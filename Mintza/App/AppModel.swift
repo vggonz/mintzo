@@ -32,8 +32,7 @@ final class AppModel {
     }
 
     var isDemo: Bool { session == nil }
-    /// End-to-end encryption arrives with OMEMO support; until then live chats are never marked as encrypted.
-    var supportsEncryption: Bool { isDemo }
+    var supportsEncryption: Bool { isDemo || session?.supportsOMEMO == true }
     var typingJids: Set<String> { session?.typingJids ?? [] }
     var canLoadEarlier: Bool {
         guard let session else { return false }
@@ -164,6 +163,17 @@ final class AppModel {
         await perform { try await store.setOMEMOEnabled(conversationId: conversationId, enabled) }
     }
 
+    /// What is known about whether the contact can receive OMEMO messages. For a chat the user has not decided
+    /// about, encryption is switched on as soon as the contact turns out to support it. `nil` when not applicable.
+    @discardableResult
+    func resolveEncryption(for conversation: Conversation) async -> OMEMOPeerStatus? {
+        guard let session, session.supportsOMEMO, conversation.kind == .chat, let id = conversation.id else { return nil }
+        if conversation.omemoEnabled || conversation.omemoPinned || !Preferences.usesOMEMOByDefault {
+            return await session.omemoStatus(of: conversation.jid)
+        }
+        return await session.resolveEncryption(conversationId: id, jid: conversation.jid)
+    }
+
     func openConversation(jid: String, title: String?, kind: ConversationKind) async -> Conversation? {
         do {
             return try await store.conversation(accountId: accountId, jid: jid, kind: kind, title: title)
@@ -212,15 +222,30 @@ final class AppModel {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, let conversationId = conversation.id else { return }
         let stanzaId = UUID().uuidString
+        var encrypted = supportsEncryption && conversation.omemoEnabled
+        if !encrypted, !conversation.omemoPinned, let status = await resolveEncryption(for: conversation) {
+            // Unknown (offline, slow server) counts as encrypted: a message must not go out in the clear by accident.
+            encrypted = Preferences.usesOMEMOByDefault && status != .unavailable
+        }
         await perform {
             _ = try await store.queueOutgoing(
                 accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
-                stanzaId: stanzaId, body: body, isEncrypted: supportsEncryption && conversation.omemoEnabled)
+                stanzaId: stanzaId, body: body, isEncrypted: encrypted)
         }
         if let session {
             session.sendQueuedMessages()
         } else {
             await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
+        }
+    }
+
+    /// Queues a failed message again. `unencrypted` is the user's explicit choice to send it without OMEMO.
+    func retry(_ message: Message, in conversation: Conversation, unencrypted: Bool = false) async {
+        guard let conversationId = conversation.id else { return }
+        await perform {
+            if try await store.retryFailed(conversationId: conversationId, stanzaId: message.stanzaId, unencrypted: unencrypted) {
+                session?.sendQueuedMessages()
+            }
         }
     }
 

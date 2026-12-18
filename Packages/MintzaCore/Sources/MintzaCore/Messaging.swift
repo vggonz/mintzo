@@ -42,13 +42,15 @@ public struct InboundMessage: Sendable, Equatable {
     /// Namespace of the end-to-end encryption protocol that carries the content (for example OMEMO), if any.
     /// Set only when there is encrypted content to show: key-exchange messages without a payload leave it `nil`.
     public var encryption: String?
+    /// The content arrived end-to-end encrypted and `body` is the decrypted text.
+    public var isDecrypted: Bool
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
         originId: String? = nil, stanzaIds: [String: String] = [:], delay: Date? = nil,
         receiptRequested: Bool = false, receiptReceivedId: String? = nil, marker: ChatMarkerKind? = nil,
         markerId: String? = nil, isMarkable: Bool = false, chatState: ChatStateKind? = nil,
-        isGroupRelated: Bool = false, encryption: String? = nil
+        isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false
     ) {
         self.id = id
         self.type = type
@@ -66,6 +68,7 @@ public struct InboundMessage: Sendable, Equatable {
         self.chatState = chatState
         self.isGroupRelated = isGroupRelated
         self.encryption = encryption
+        self.isDecrypted = isDecrypted
     }
 }
 
@@ -196,7 +199,7 @@ public struct MessageInterpreter: Sendable {
                 direction: direction,
                 body: unreadable ? "" : body,
                 sentAt: message.delay ?? archiveTimestamp ?? now,
-                isEncrypted: unreadable,
+                isEncrypted: unreadable || message.isDecrypted,
                 countsAsUnread: direction == .incoming && isNew,
                 // Nothing was read, so nothing may be reported as read.
                 isMarkable: message.isMarkable && !unreadable,

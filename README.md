@@ -15,7 +15,8 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | UI shell with demo data, es/en localization | Done (installed and checked on a device) |
 | XMPP connection (sign-in, roster, presence, reconnection, TLS 1.3 through OpenSSL) | Done (checked against a real server) |
 | 1:1 chats (history, receipts, read markers, typing, carbons, contacts, local notifications) | In progress (written; awaiting a CI build and a device check) |
-| Groups, reactions, OMEMO, files, calls | Planned |
+| OMEMO for 1:1 chats (on by default, trust and QR verification) | In progress (written; awaiting a CI build and a device check) |
+| Groups, reactions, files, calls | Planned |
 | Push notifications | Prepared; blocked until a paid developer account |
 
 ## Planned features

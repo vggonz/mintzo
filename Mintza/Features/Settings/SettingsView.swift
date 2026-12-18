@@ -4,7 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     let model: AppModel
     let launch: AppLaunch
-    @AppStorage("omemoByDefault") private var omemoByDefault = true
+    @AppStorage(Preferences.omemoByDefaultKey) private var omemoByDefault = true
     @AppStorage(Preferences.readMarkersKey) private var sendsReadMarkers = true
     @AppStorage(Preferences.typingStateKey) private var sendsTypingState = true
     @State private var confirmsSignOut = false
@@ -38,6 +38,9 @@ struct SettingsView: View {
                         }
                         .accessibilityElement(children: .combine)
                         NavigationLink("Server features") { ServerFeaturesView(model: model) }
+                        if model.supportsEncryption {
+                            NavigationLink("Encryption keys") { EncryptionDetailsView(model: model, jid: model.myJid) }
+                        }
                         Button("Sign out", role: .destructive) { confirmsSignOut = true }
                             .disabled(launch.isSigningOut)
                     }
@@ -59,7 +62,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("New chats are end-to-end encrypted with OMEMO when your contact supports it.")
                         if !model.supportsEncryption {
-                            Text("OMEMO isn't available yet. For now messages are protected only by the connection to your server.")
+                            Text("OMEMO couldn't be set up on this device, so messages are protected only by the connection to your server.")
                         }
                         Text("Read receipts and typing notifications are only sent to contacts you share presence with.")
                     }

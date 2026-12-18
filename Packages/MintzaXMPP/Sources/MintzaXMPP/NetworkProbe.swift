@@ -91,7 +91,7 @@ enum NetworkProbe {
         case .posix(let code): "\(String(cString: strerror(code.rawValue))) (POSIX \(code.rawValue))"
         case .dns(let code): "DNS error \(code)"
         case .tls(let status): "TLS error \(status)"
-        @unknown default: "\(error)"
+        default: "\(error)"
         }
     }
 }

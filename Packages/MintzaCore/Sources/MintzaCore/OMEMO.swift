@@ -1,0 +1,116 @@
+import Foundation
+
+/// Machine-readable reasons stored in `Message.sendError`; the UI maps them to text.
+public enum SendErrorCode {
+    public static let omemoUnavailable = "omemo.unavailable"
+    public static let omemoNoKeys = "omemo.noKeys"
+    public static let omemoUntrusted = "omemo.untrusted"
+    public static let omemoFailed = "omemo.failed"
+}
+
+/// How much we trust one OMEMO device key. Raw values match MartinOMEMO's `IdentityStatus`
+/// (the trust value, plus one when the device is inactive).
+public enum OMEMOTrust: Int, Sendable, Equatable {
+    case compromised = -2
+    case undecided = 0
+    case trusted = 2
+    case verified = 4
+}
+
+public struct OMEMOIdentityStatus: Sendable, Equatable {
+    public var trust: OMEMOTrust
+    /// An inactive device is no longer in its owner's device list.
+    public var isActive: Bool
+
+    public init(trust: OMEMOTrust, isActive: Bool = true) {
+        self.trust = trust
+        self.isActive = isActive
+    }
+
+    public init?(rawValue: Int) {
+        let isActive = rawValue % 2 == 0
+        guard let trust = OMEMOTrust(rawValue: isActive ? rawValue : rawValue - 1) else { return nil }
+        self.init(trust: trust, isActive: isActive)
+    }
+
+    public var rawValue: Int { trust.rawValue + (isActive ? 0 : 1) }
+
+    /// Only trusted or verified devices that are still published receive our messages.
+    public var canReceiveMessages: Bool {
+        isActive && (trust == .trusted || trust == .verified)
+    }
+}
+
+public struct OMEMOIdentity: Sendable, Equatable, Identifiable {
+    public var name: String
+    public var deviceId: Int32
+    /// Serialized public identity key (33 bytes, with the Curve25519 type prefix).
+    public var publicKey: Data
+    public var status: OMEMOIdentityStatus
+    public var isOwn: Bool
+
+    public var id: String { "\(name)/\(deviceId)" }
+    public var fingerprint: String { OMEMOFingerprint.hex(publicKey) }
+
+    public init(name: String, deviceId: Int32, publicKey: Data, status: OMEMOIdentityStatus, isOwn: Bool) {
+        self.name = name
+        self.deviceId = deviceId
+        self.publicKey = publicKey
+        self.status = status
+        self.isOwn = isOwn
+    }
+}
+
+/// Fingerprint formatting and the `xmpp:` URI exchanged in QR codes (the format Conversations uses).
+public enum OMEMOFingerprint {
+    private static let keyTypePrefix: UInt8 = 0x05
+
+    /// Lowercase hex of the identity key without the key-type prefix: the 64 characters people compare.
+    public static func hex(_ publicKey: Data) -> String {
+        var bytes = [UInt8](publicKey)
+        if bytes.count == 33, bytes.first == keyTypePrefix { bytes.removeFirst() }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Eight-character groups, easier to read aloud and compare.
+    public static func grouped(_ hex: String) -> String {
+        stride(from: 0, to: hex.count, by: 8).map { offset -> String in
+            let start = hex.index(hex.startIndex, offsetBy: offset)
+            let end = hex.index(start, offsetBy: 8, limitedBy: hex.endIndex) ?? hex.endIndex
+            return String(hex[start..<end])
+        }.joined(separator: " ")
+    }
+
+    public static func qrURI(jid: String, deviceId: Int32, publicKey: Data) -> String {
+        var bytes = [UInt8](publicKey)
+        if bytes.count == 32 { bytes.insert(keyTypePrefix, at: 0) }
+        let full = bytes.map { String(format: "%02x", $0) }.joined()
+        return "xmpp:\(jid)?omemo-sid-\(deviceId)=\(full)"
+    }
+
+    public struct ScannedKey: Sendable, Equatable {
+        public var deviceId: Int32
+        /// 64 hex characters, comparable with `OMEMOIdentity.fingerprint`.
+        public var fingerprint: String
+    }
+
+    /// Reads `xmpp:jid?omemo-sid-<id>=<hex>[;omemo-sid-<id>=<hex>…]` (both 64 and 66 character keys).
+    public static func parse(uri: String) -> (jid: String, keys: [ScannedKey])? {
+        guard uri.lowercased().hasPrefix("xmpp:") else { return nil }
+        let rest = uri.dropFirst("xmpp:".count)
+        let parts = rest.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let jid = String(parts[0]).removingPercentEncoding, !jid.isEmpty else { return nil }
+        var keys: [ScannedKey] = []
+        for item in parts[1].split(whereSeparator: { $0 == ";" || $0 == "&" }) {
+            let pair = item.split(separator: "=", maxSplits: 1)
+            guard pair.count == 2, pair[0].lowercased().hasPrefix("omemo-sid-"),
+                  let deviceId = Int32(pair[0].dropFirst("omemo-sid-".count))
+            else { continue }
+            var fingerprint = String(pair[1]).lowercased()
+            if fingerprint.count == 66, fingerprint.hasPrefix("05") { fingerprint.removeFirst(2) }
+            guard fingerprint.count == 64, fingerprint.allSatisfy(\.isHexDigit) else { continue }
+            keys.append(ScannedKey(deviceId: deviceId, fingerprint: fingerprint))
+        }
+        return keys.isEmpty ? nil : (jid, keys)
+    }
+}

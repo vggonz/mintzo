@@ -177,9 +177,23 @@ public struct ChatStore: Sendable {
         }
     }
 
-    public func setOMEMOEnabled(conversationId: Int64, _ enabled: Bool) async throws {
+    /// `pinned` records that the user chose the setting, so it is no longer changed automatically.
+    public func setOMEMOEnabled(conversationId: Int64, _ enabled: Bool, pinned: Bool = true) async throws {
         try await database.writer.write { db in
-            try db.execute(sql: "UPDATE conversation SET omemoEnabled = ? WHERE id = ?", arguments: [enabled, conversationId])
+            try db.execute(
+                sql: "UPDATE conversation SET omemoEnabled = ?, omemoPinned = omemoPinned OR ? WHERE id = ?",
+                arguments: [enabled, pinned, conversationId])
+        }
+    }
+
+    /// Turns OMEMO on for a chat the user has not decided about. Returns whether it changed.
+    @discardableResult
+    public func enableOMEMOIfUndecided(conversationId: Int64) async throws -> Bool {
+        try await database.writer.write { db in
+            try db.execute(
+                sql: "UPDATE conversation SET omemoEnabled = 1 WHERE id = ? AND kind = 'chat' AND omemoPinned = 0 AND omemoEnabled = 0",
+                arguments: [conversationId])
+            return db.changesCount > 0
         }
     }
 
@@ -193,7 +207,7 @@ public struct ChatStore: Sendable {
 
     public func ingest(_ incoming: IncomingMessage) async throws -> IngestResult {
         try await database.writer.write { db in
-            let conversation = try Self.upsertConversation(
+            var conversation = try Self.upsertConversation(
                 db, accountId: incoming.accountId, jid: incoming.conversationJid, kind: incoming.kind, title: nil)
             let conversationId = conversation.id!
 
@@ -246,6 +260,10 @@ public struct ChatStore: Sendable {
                     durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
                 try attachment.insert(db)
             }
+            // A contact who writes with OMEMO gets OMEMO back, unless the user chose otherwise for this chat.
+            if incoming.isEncrypted, incoming.kind == .chat, !conversation.omemoPinned, !conversation.omemoEnabled {
+                conversation.omemoEnabled = true
+            }
             try Self.touchConversation(
                 db, conversation: conversation, message: message,
                 incrementUnread: incoming.direction == .incoming && incoming.countsAsUnread)
@@ -279,8 +297,11 @@ public struct ChatStore: Sendable {
     }
 
     /// Advances the status of an outgoing message. Returns `false` if the transition is not allowed.
+    /// `error` explains a `failed` status to the user.
     @discardableResult
-    public func updateStatus(conversationId: Int64, stanzaId: String, to status: MessageStatus) async throws -> Bool {
+    public func updateStatus(
+        conversationId: Int64, stanzaId: String, to status: MessageStatus, error: String? = nil
+    ) async throws -> Bool {
         try await database.writer.write { db in
             guard var message = try Message
                 .filter(Column("conversationId") == conversationId
@@ -290,9 +311,46 @@ public struct ChatStore: Sendable {
                 message.status.canTransition(to: status)
             else { return false }
             message.status = status
+            message.sendError = status == .failed ? error : nil
             try message.update(db)
             return true
         }
+    }
+
+    /// Puts a failed outgoing message back in the queue. Returns `false` if it was not failed.
+    /// `unencrypted` is the user's explicit choice to send a message in the clear after encryption was not possible.
+    @discardableResult
+    public func retryFailed(conversationId: Int64, stanzaId: String, unencrypted: Bool = false) async throws -> Bool {
+        try await database.writer.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE message SET status = 'pending', sendError = NULL,
+                                       isEncrypted = CASE WHEN ? THEN 0 ELSE isEncrypted END
+                    WHERE conversationId = ? AND stanzaId = ? AND direction = 'outgoing' AND status = 'failed'
+                    """,
+                arguments: [unencrypted, conversationId, stanzaId])
+            return db.changesCount > 0
+        }
+    }
+
+    /// Whether a message is already stored, by archive id or by stanza id and sender. Synchronous because the
+    /// decryption pipeline needs the answer before it decides whether to use up a one-time key.
+    public func hasMessage(accountId: Int64, serverId: String?, stanzaId: String?, senderJid: String) -> Bool {
+        let found: Bool? = try? database.writer.read { db in
+            try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (
+                        SELECT 1 FROM message
+                        JOIN conversation ON conversation.id = message.conversationId
+                        WHERE conversation.accountId = ?
+                          AND ((? IS NOT NULL AND message.serverId = ?)
+                               OR (? IS NOT NULL AND message.stanzaId = ? AND message.senderJid = ?))
+                    )
+                    """,
+                arguments: [accountId, serverId, serverId, stanzaId, stanzaId, senderJid])
+        }
+        return found ?? false
     }
 
     /// Outgoing messages not yet confirmed, in send order, to retry after reconnecting.
