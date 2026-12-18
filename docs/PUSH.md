@@ -242,6 +242,27 @@ do `groups.<domain>`.
      when it expires (certbot renews 30 days ahead). Remove the option again if the push service is dropped. The option
      is read from the image's script, not from a documented interface, so re-check it after big Snikket updates.
 
+   **If the certificate does not get the fourth name.** Work through these in order:
+
+   1. The option reaches the container only when it is *recreated*: `docker compose restart snikket_certs` keeps the old
+      environment. Run `docker compose up -d snikket_certs` and check
+      `docker exec snikket-certs env | grep SNIKKET_CERTBOT_OPTIONS`.
+   2. The job runs once a day through anacron (at container start and then hourly checks), so a restart of the same
+      container on the same day may do nothing. Force it:
+      `docker exec snikket-certs /etc/cron.daily/certbot`; its output is certbot's own. Do not loop it: Let's Encrypt
+      allows 5 failed validations per name per hour.
+   3. Why it failed: `docker exec snikket-certs cat /var/log/letsencrypt/errors.log` (the CA's per-name error detail),
+      `docker exec snikket-certs tail -80 /var/log/letsencrypt/letsencrypt.log`, and the marker
+      `snikket_data/letsencrypt/has-errors`. A previous run's log is kept as `letsencrypt.log.old`.
+   4. For a challenge error, put a file in the challenge directory and fetch it **from outside the LAN** (mobile data),
+      since Let's Encrypt validates from the Internet: `echo probe > acme_challenges/probe`, then
+      `curl -i http://push.<domain>/.well-known/acme-challenge/probe` must return `200` and `probe`. A `404` means the
+      front web server does not serve that directory for that name; a redirect to `https` means the challenge location
+      sits behind a catch-all redirect; a timeout means DNS or the port forward. A stray `AAAA` record that points
+      nowhere also fails validation, because Let's Encrypt prefers IPv6.
+   5. `docker exec snikket-certs certbot certificates --config-dir /snikket/letsencrypt` lists each certificate with
+      its names. Once it shows four, load it with `docker exec snikket /etc/cron.daily/refresh-certs`.
+
    **2b. As a separate certificate** with your own certbot, when the push name should not be coupled to Snikket's
    certificate (the authenticator that already works for you, for example the nginx webroot):
 
