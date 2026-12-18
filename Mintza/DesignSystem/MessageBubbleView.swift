@@ -6,6 +6,8 @@ struct MessageBubbleView: View {
     let item: TimelineMessage
     let isGroup: Bool
     let attachments: AttachmentCoordinator
+    /// The other side of a one-to-one chat, named in "/me" actions.
+    var peerName = ""
     var allowsReactions = true
     /// Called for a failed message; the flag asks to send it without encryption.
     var onRetry: ((_ unencrypted: Bool) -> Void)?
@@ -15,6 +17,11 @@ struct MessageBubbleView: View {
     private var message: Message { row.message }
     private var isOutgoing: Bool { message.direction == .outgoing }
     private var showsAvatar: Bool { item.position == .last || item.position == .single }
+    /// Who performs a "/me" action (XEP-0245).
+    private var actionAuthor: String {
+        if isOutgoing { return String(localized: "You") }
+        return message.senderNick ?? peerName
+    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
@@ -63,6 +70,10 @@ struct MessageBubbleView: View {
                 Text("This message was deleted").italic()
             } else if message.decryptionFailed {
                 Text("Encrypted message that couldn't be decrypted").italic()
+            } else if let action = MessageText.action(in: message.body) {
+                Text(verbatim: "* \(actionAuthor) \(action)")
+                    .italic()
+                    .multilineTextAlignment(.leading)
             } else if !message.body.isEmpty {
                 Text(verbatim: message.body)
                     .multilineTextAlignment(.leading)

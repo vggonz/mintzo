@@ -45,11 +45,11 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | ⬜ |
 | 0166 | Jingle | Martin (RTP only) | 9 | 🟨 compiled; awaiting device test |
 | 0184 | Message Delivery Receipts | Martin | 4 | 🟨 awaiting device test |
-| 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | ⬜ |
+| 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | 🟨 written; awaiting a CI build and a device test (block from a chat or a contact, list in Settings) |
 | 0198 | Stream Management | Martin | 3 | 🟨 awaiting device test |
 | 0234 | Jingle File Transfer | **Custom** (not in Martin) | 9b | ⬜ |
-| 0237 | Roster Versioning | Martin; `GRDBRosterStore` must persist the version | 4 | ⬜ |
-| 0245 | Message Text Formatting (`/me`) | UI rendering only | 4 | ⬜ |
+| 0237 | Roster Versioning | Martin; the version is kept per session only (Martin treats the answer as the whole roster and the store is rebuilt on every launch, so a persisted version would show an empty roster) | 4 | ✅ by design |
+| 0245 | Message Text Formatting (`/me`) | UI rendering only (`MessageText.action`) | 4 | 🟨 awaiting device test |
 | 0249 | Direct MUC Invitations | Martin | 5 | ⬜ |
 | 0260 | Jingle SOCKS5 Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |
 | 0261 | Jingle In-Band Bytestreams Transport | **Custom** (not in Martin) | 9b | ⬜ |

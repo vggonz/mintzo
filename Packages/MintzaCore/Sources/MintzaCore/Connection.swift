@@ -99,6 +99,7 @@ public struct ServerCapabilities: Sendable, Equatable {
             Entry(xep: "XEP-0313", title: "Message archive (MAM)", isAvailable: supportsMAM),
             Entry(xep: "XEP-0352", title: "Client state indication", isAvailable: supportsClientStateIndication),
             Entry(xep: "XEP-0357", title: "Push notifications", isAvailable: supportsPush),
+            Entry(xep: "XEP-0191", title: "Blocking", isAvailable: supportsBlocking),
             Entry(xep: "XEP-0402", title: "Bookmarks", isAvailable: supportsBookmarks),
         ]
     }

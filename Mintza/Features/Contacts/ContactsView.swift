@@ -30,6 +30,21 @@ struct ContactsView: View {
                         NavigationLink(value: contact.jid) {
                             contactRow(contact)
                         }
+                        .swipeActions(edge: .leading) {
+                            if model.supportsBlocking && !model.isDemo {
+                                if model.isBlocked(contact.jid) {
+                                    Button { Task { await model.unblock(jid: contact.jid) } } label: {
+                                        Label("Unblock", systemImage: "hand.raised.slash")
+                                    }
+                                    .tint(.blue)
+                                } else {
+                                    Button { Task { await model.block(jid: contact.jid) } } label: {
+                                        Label("Block", systemImage: "hand.raised")
+                                    }
+                                    .tint(.orange)
+                                }
+                            }
+                        }
                         .swipeActions(edge: .trailing) {
                             if !model.isDemo {
                                 Button(role: .destructive) {
@@ -90,6 +105,9 @@ struct ContactsView: View {
                 Text(verbatim: contact.jid).font(.subheadline).foregroundStyle(.secondary)
                 if contact.ask {
                     Text("Waiting for approval").font(.caption).foregroundStyle(.orange)
+                }
+                if model.isBlocked(contact.jid) {
+                    Text("Blocked").font(.caption).foregroundStyle(.red)
                 }
             }
         }

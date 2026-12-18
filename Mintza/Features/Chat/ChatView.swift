@@ -8,6 +8,7 @@ struct ChatView: View {
     @State private var showsAttachments = false
     @State private var showsEncryptionDetails = false
     @State private var showsGroupInfo = false
+    @State private var confirmsBlock = false
     @State private var callFailure: CallManager.StartFailure?
     @State private var prependAnchor: (first: String, last: String?)?
     @Environment(\.dismiss) private var dismiss
@@ -30,6 +31,7 @@ struct ChatView: View {
                         case .message(let item):
                             MessageBubbleView(
                                 item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
+                                peerName: viewModel.conversation.displayTitle,
                                 allowsReactions: viewModel.model.canReact(to: item.row, in: viewModel.conversation),
                                 onRetry: { unencrypted in viewModel.retry(item.row, unencrypted: unencrypted) }
                             ) { emoji in
@@ -62,6 +64,9 @@ struct ChatView: View {
                 if let info = viewModel.roomInfo {
                     GroupStatusView(phase: info.phase, onRetry: { viewModel.rejoin() }, onDetails: { showsGroupInfo = true })
                 }
+                if viewModel.isBlocked {
+                    BlockedBannerView { viewModel.unblock() }
+                }
                 ComposerView(
                     text: $viewModel.draft,
                     isEnabled: viewModel.canCompose,
@@ -88,6 +93,11 @@ struct ChatView: View {
             ToolbarItem(placement: .topBarTrailing) { optionsMenu }
         }
         .callFailureAlert($callFailure)
+        .confirmationDialog("Block this contact?", isPresented: $confirmsBlock, titleVisibility: .visible) {
+            Button("Block", role: .destructive) { viewModel.block() }
+        } message: {
+            Text("The server stops delivering their messages and calls. They are not told.")
+        }
         .sheet(isPresented: $showsAttachments) {
             AttachmentSheet { viewModel.attach($0) }
                 .presentationDetents([.height(240)])
@@ -213,6 +223,15 @@ struct ChatView: View {
                     }
                 }
             }
+            if viewModel.canBlock {
+                if viewModel.isBlocked {
+                    Button { viewModel.unblock() } label: { Label("Unblock contact", systemImage: "hand.raised.slash") }
+                } else {
+                    Button(role: .destructive) { confirmsBlock = true } label: {
+                        Label("Block contact", systemImage: "hand.raised")
+                    }
+                }
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
         }
@@ -275,6 +294,25 @@ private struct GroupStatusView: View {
         case .idle, .joined:
             EmptyView()
         }
+    }
+}
+
+/// Tells the user why they cannot write, and lets them undo it.
+private struct BlockedBannerView: View {
+    let onUnblock: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label("You blocked this contact", systemImage: "nosign")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button("Unblock", action: onUnblock)
+                .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
     }
 }
 

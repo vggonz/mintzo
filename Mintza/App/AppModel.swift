@@ -249,6 +249,29 @@ final class AppModel {
 
     var subscriptionRequests: [String] { session?.subscriptionRequests ?? [] }
 
+    // MARK: Blocking
+
+    var supportsBlocking: Bool { session?.capabilities.supportsBlocking == true }
+    /// Addresses (or whole domains) the server blocks for us, sorted for display.
+    var blockedAddresses: [String] { (session?.blockedJids ?? []).sorted() }
+
+    /// Whether the server blocks this contact, either by address or because it blocks the whole domain.
+    func isBlocked(_ jid: String) -> Bool {
+        guard let blocked = session?.blockedJids, !blocked.isEmpty else { return false }
+        let parsed = MintzaCore.JID(jid)
+        return blocked.contains(jid) || parsed.map { blocked.contains($0.bareString) || blocked.contains($0.domain) } == true
+    }
+
+    func block(jid: String) async {
+        guard let session else { return }
+        await perform { try await session.block(jid: jid) }
+    }
+
+    func unblock(jid: String) async {
+        guard let session else { return }
+        await perform { try await session.unblock(jid: jid) }
+    }
+
     /// Adds the address to the roster. Returns whether it worked; failures are shown to the user.
     @discardableResult
     func addContact(jid: String, name: String? = nil) async -> Bool {

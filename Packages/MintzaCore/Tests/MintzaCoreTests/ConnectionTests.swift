@@ -86,7 +86,8 @@ final class ConnectionTests: XCTestCase {
         let byXep = Dictionary(uniqueKeysWithValues: caps.summary.map { ($0.xep, $0.isAvailable) })
         XCTAssertEqual(byXep["XEP-0313"], true)
         XCTAssertEqual(byXep["XEP-0357"], false)
-        XCTAssertEqual(caps.summary.count, 6)
+        XCTAssertEqual(byXep["XEP-0191"], false)
+        XCTAssertEqual(caps.summary.count, 7)
     }
 
     func testBookmarksAreDetectedThroughCompatFeatures() {

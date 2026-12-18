@@ -51,6 +51,9 @@ struct SettingsView: View {
                         }
                         .accessibilityElement(children: .combine)
                         NavigationLink("Server features") { ServerFeaturesView(model: model) }
+                        if model.supportsBlocking {
+                            NavigationLink("Blocked contacts") { BlockedContactsView(model: model) }
+                        }
                         if model.supportsEncryption {
                             NavigationLink("Encryption keys") { EncryptionDetailsView(model: model, jid: model.myJid) }
                         }

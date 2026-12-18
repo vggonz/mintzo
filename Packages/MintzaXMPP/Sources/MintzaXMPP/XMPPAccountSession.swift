@@ -48,6 +48,8 @@ public final class XMPPAccountSession {
 
     /// Bare addresses of people who asked to see our presence and wait for an answer.
     public internal(set) var subscriptionRequests: [String] = []
+    /// What the server blocks for us (XEP-0191): addresses, or whole domains. The last list is kept while offline.
+    public private(set) var blockedJids: Set<String> = []
 
     let client: XMPPClient
     let store: MintzaCore.ChatStore
@@ -119,6 +121,7 @@ public final class XMPPAccountSession {
             version: SoftwareVersionModule.SoftwareVersion(name: appInfo.name, version: appInfo.version, os: appInfo.os)))
         modules.register(RosterModule(rosterManager: RosterManagerBase(store: GRDBRosterStore(store: store, accountId: accountId))))
         modules.register(PingModule())
+        modules.register(BlockingCommandModule())
         modules.register(ClientStateIndicationModule())
         let presenceStore = DefaultPresenceStore()
         modules.register(PresenceModule(store: presenceStore))
@@ -533,6 +536,16 @@ public final class XMPPAccountSession {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] ready in
                 onMain { self?.omemoReady = ready }
+            }
+            .store(in: &cancellables)
+
+        // `nil` means the list is unknown (not asked for yet, or the stream is down): keep showing the last one.
+        client.module(.blockingCommand).$blockedJids
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] list in
+                let blocked = Set(list.map { $0.description })
+                onMain { self?.blockedJids = blocked }
             }
             .store(in: &cancellables)
 

@@ -4,10 +4,12 @@ import MintzaCore
 
 public enum ContactError: LocalizedError {
     case invalidAddress
+    case blockingUnavailable
 
     public var errorDescription: String? {
         switch self {
         case .invalidAddress: return "This is not a valid XMPP address."
+        case .blockingUnavailable: return "This server doesn't support blocking."
         }
     }
 }
@@ -100,6 +102,22 @@ extension XMPPAccountSession {
     /// Removes the contact from the roster; the server also cancels both subscriptions.
     public func removeContact(jid: String) async throws {
         _ = try await client.module(.roster).removeItem(jid: try Self.address(jid))
+    }
+
+    // MARK: Blocking (XEP-0191)
+
+    /// Asks the server to stop delivering anything from `jid` (an address or a domain). Contacts are not told.
+    public func block(jid: String) async throws {
+        let module = client.module(.blockingCommand)
+        guard module.isAvailable else { throw ContactError.blockingUnavailable }
+        try await module.block(jids: [try Self.address(jid)])
+    }
+
+    /// Lifts a block. `jid` is an entry of `blockedJids`, so it is not reduced to a bare address.
+    public func unblock(jid: String) async throws {
+        let module = client.module(.blockingCommand)
+        guard module.isAvailable else { throw ContactError.blockingUnavailable }
+        try await module.unblock(jids: [Martin.JID(jid)])
     }
 
     func receivedSubscriptionRequest(from jid: String) {

@@ -39,11 +39,26 @@ final class ChatViewModel {
     var isGroup: Bool { conversation.kind == .groupchat }
     /// Live state of the group; `nil` for one-to-one chats and in demo mode.
     var roomInfo: RoomInfo? { isGroup ? model.roomInfo(for: conversation.jid) : nil }
-    /// Messages cannot be sent to a group the server turned us away from.
+    /// Messages cannot be sent to a group the server turned us away from, nor to a contact we blocked.
     var canCompose: Bool {
+        if isBlocked { return false }
         if case .failed = roomInfo?.phase { return false }
         return true
     }
+    /// The server drops what a blocked contact sends and what we send to them (XEP-0191).
+    var isBlocked: Bool { !isGroup && model.isBlocked(conversation.jid) }
+    var canBlock: Bool { !isGroup && !model.isDemo && model.supportsBlocking }
+
+    func block() {
+        let jid = conversation.jid
+        Task { await model.block(jid: jid) }
+    }
+
+    func unblock() {
+        let jid = conversation.jid
+        Task { await model.unblock(jid: jid) }
+    }
+
     /// The encryption switch of a group is offered when the group can be encrypted, or when it is on and has to be
     /// switched off (the group changed).
     var canToggleGroupEncryption: Bool {
