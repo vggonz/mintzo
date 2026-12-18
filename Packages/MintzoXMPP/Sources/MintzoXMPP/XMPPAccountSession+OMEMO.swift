@@ -66,6 +66,22 @@ extension XMPPAccountSession {
     public func setOMEMOTrust(_ trust: OMEMOTrust, jid: String, deviceId: Int32) -> Bool {
         omemo?.keys.setTrust(trust, name: jid, deviceId: deviceId) ?? false
     }
+
+    /// Takes one of our other devices off our published list and forgets its keys. Throws `OMEMODeviceFailure`.
+    public func removeOwnOMEMODevice(deviceId: Int32) async throws {
+        guard let omemo, status == .connected else { throw OMEMODeviceFailure.offline }
+        try await omemo.removeOwnDevice(deviceId)
+    }
+
+    /// Forgets the keys of a device that is no longer published (its owner got rid of it). A device that still is
+    /// published would only come back, so those are left alone.
+    @discardableResult
+    public func forgetOMEMODevice(jid: String, deviceId: Int32) -> Bool {
+        guard let omemo, let device = omemo.keys.identity(name: jid, deviceId: deviceId), !device.status.isActive else {
+            return false
+        }
+        return omemo.keys.deleteIdentity(name: jid, deviceId: deviceId)
+    }
 }
 
 enum OMEMOAddress {

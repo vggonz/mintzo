@@ -62,16 +62,28 @@ public struct OMEMOIdentity: Sendable, Equatable, Identifiable {
     public var publicKey: Data
     public var status: OMEMOIdentityStatus
     public var isOwn: Bool
+    /// When we first learned about this key.
+    public var firstSeenAt: Date?
+    /// When the device last sent us a message we could read.
+    public var lastSeenAt: Date?
+    /// The resource it last wrote from, which usually names the client ("Conversations.x7Kq").
+    public var lastResource: String?
 
     public var id: String { "\(name)/\(deviceId)" }
     public var fingerprint: String { OMEMOFingerprint.hex(publicKey) }
 
-    public init(name: String, deviceId: Int32, publicKey: Data, status: OMEMOIdentityStatus, isOwn: Bool) {
+    public init(
+        name: String, deviceId: Int32, publicKey: Data, status: OMEMOIdentityStatus, isOwn: Bool,
+        firstSeenAt: Date? = nil, lastSeenAt: Date? = nil, lastResource: String? = nil
+    ) {
         self.name = name
         self.deviceId = deviceId
         self.publicKey = publicKey
         self.status = status
         self.isOwn = isOwn
+        self.firstSeenAt = firstSeenAt
+        self.lastSeenAt = lastSeenAt
+        self.lastResource = lastResource
     }
 }
 

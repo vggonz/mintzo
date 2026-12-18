@@ -7,7 +7,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | XMPP core | RFC 6120/6121, SASL SCRAM-SHA-1/-SHA-256, DirectTLS 0368 + STARTTLS (TLS 1.2/1.3 through OpenSSL) | Martin + MintzoTLS | 🟨 awaiting device test |
 | Stream Management | 0198 | Martin | 🟨 awaiting device test |
 | Client State Indication | 0352 | Martin | 🟨 awaiting device test |
-| Message Carbons | 0280 | Martin | 🟨 awaiting device test |
+| Message Carbons | 0280 | Martin (notes to oneself arrive as received carbons; see ARCHITECTURE.md) | 🟨 awaiting device test |
 | Message Archive Management (MAM) | 0313 | Martin | 🟨 awaiting device test (catch-up + load earlier) |
 | Disco / Caps / PEP | 0030 / 0115 / 0163 | Martin | 🟨 awaiting device test |
 | Ping / Software Version | 0199 / 0092 | Martin | 🟨 awaiting device test |
@@ -20,7 +20,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Direct invitations | 0249 | Martin | 🟨 compiled; awaiting device test |
 | occupant-id | 0421 | Custom | 🟨 compiled; awaiting device test |
 | **Reactions** | **0444** (+ hints 0334) | **Custom** (`MintzoMessageModule`) | 🟨 written; awaiting device test |
-| **OMEMO** (1:1) | **0384 v0.3 (legacy)** | MartinOMEMO + custom stores | 🟨 written; awaiting device test |
+| OMEMO (1:1) | 0384 v0.3 | MartinOMEMO + custom stores; device list shows last resource and first/last seen, own devices can be removed (`removeDevices`) | 🟨 written; awaiting device test |
 | OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores + `RoomDirectory` | 🟨 written; awaiting device test |
 | **HTTP Upload** | **0363** + OOB 0066 | Martin (`HttpFileUploadModule`) + `FileTransfer` | 🟨 written; awaiting device test |
 | Encrypted files | `aesgcm://` | Custom (`FileTransfer` + `AESGCM` from `MintzoTLS`) | 🟨 written; awaiting device test |
@@ -54,7 +54,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
 | 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | 🟨 used by avatars, bookmarks and OMEMO; awaiting device test |
 | 0166 | Jingle | Martin (RTP only) | 9 | 🟨 compiled; awaiting device test |
-| 0172 | User Nickname (contact names; PEP `nick` + `nick+notify`, vCard fallback) | Custom (`MintzoNickModule`, `PeerNameService`) | 4 | 🟨 written; awaiting a CI build and device test |
+| 0172 | User Nickname (contact names; PEP `nick` + `nick+notify`, vCard fallback; our own name titles the chat with ourselves) | Custom (`MintzoNickModule`, `PeerNameService`) | 4 | 🟨 written; awaiting a CI build and device test |
 | 0184 | Message Delivery Receipts | Martin | 4 | 🟨 awaiting device test |
 | 0191 | Blocking Command | Martin (`BlockingCommandModule`) | 4 | 🟨 written; awaiting a CI build and a device test (block from a chat or a contact, list in Settings) |
 | 0198 | Stream Management | Martin | 3 | 🟨 awaiting device test |

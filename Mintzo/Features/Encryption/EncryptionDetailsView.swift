@@ -15,6 +15,8 @@ struct EncryptionDetailsView: View {
     @State private var showsScanner = false
     @State private var scanOutcome: LocalizedStringKey?
     @State private var cameraChecked = false
+    @State private var pendingRemoval: OMEMOIdentity?
+    @State private var removingId: String?
 
     private var isOwnAccount: Bool { jid == model.myJid }
 
@@ -53,6 +55,29 @@ struct EncryptionDetailsView: View {
         } message: {
             if let scanOutcome { Text(scanOutcome) }
         }
+        .confirmationDialog(
+            removalTitle,
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            titleVisibility: .visible, presenting: pendingRemoval
+        ) { device in
+            Button(removal(of: device) == .forget ? forgetLabel : removeLabel, role: .destructive) {
+                confirm(device)
+            }
+        } message: { device in
+            if removal(of: device) == .forget {
+                Text("Its keys are deleted from this phone. If the device comes back, it is added again.")
+            } else {
+                Text("Its keys are deleted from your account, so nobody encrypts messages for it any more.")
+            }
+        }
+    }
+
+    private var forgetLabel: LocalizedStringKey { "Forget device" }
+    private var removeLabel: LocalizedStringKey { "Remove device" }
+
+    private var removalTitle: LocalizedStringKey {
+        if let device = pendingRemoval, removal(of: device) == .forget { return "Forget this device?" }
+        return "Remove this device?"
     }
 
     private func ownKeySection(_ own: OMEMOIdentity) -> some View {
@@ -80,15 +105,48 @@ struct EncryptionDetailsView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(devices) { device in
-                DeviceRow(identity: device) { trust in
-                    model.session?.setOMEMOTrust(trust, jid: jid, deviceId: device.deviceId)
-                    reloadStored()
-                }
+                DeviceRow(
+                    identity: device, isRemoving: removingId == device.id,
+                    removal: removal(of: device),
+                    onChange: { trust in
+                        model.session?.setOMEMOTrust(trust, jid: jid, deviceId: device.deviceId)
+                        reloadStored()
+                    },
+                    onRemove: { pendingRemoval = device })
             }
         } header: {
             Text(isOwnAccount ? "Your other devices" : "Contact devices")
         } footer: {
-            Text("Messages are only encrypted for devices you trust. New devices are trusted when first seen, unless you have verified one of that person's devices.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Messages are only encrypted for devices you trust. New devices are trusted when first seen, unless you have verified one of that person's devices.")
+                if isOwnAccount {
+                    Text("Removing a device deletes its keys from your account. If you still use it, it adds itself again the next time it connects.")
+                }
+            }
+        }
+    }
+
+    /// What the user can do to get rid of a device. Our own published devices are taken off the account; devices
+    /// that are no longer published are only forgotten here. A published contact device cannot be removed by us.
+    private func removal(of device: OMEMOIdentity) -> DeviceRemoval? {
+        if !device.status.isActive { return .forget }
+        return isOwnAccount ? .remove : nil
+    }
+
+    private func confirm(_ device: OMEMOIdentity) {
+        switch removal(of: device) {
+        case .remove:
+            removingId = device.id
+            Task {
+                _ = await model.removeOwnOMEMODevice(deviceId: device.deviceId)
+                removingId = nil
+                reloadStored()
+            }
+        case .forget:
+            model.forgetOMEMODevice(jid: jid, deviceId: device.deviceId)
+            reloadStored()
+        case nil:
+            break
         }
     }
 
@@ -168,9 +226,18 @@ struct EncryptionDetailsView: View {
     }
 }
 
+/// How a device can be got rid of: taken off our account, or just forgotten here once it is no longer published.
+private enum DeviceRemoval: Equatable {
+    case remove
+    case forget
+}
+
 private struct DeviceRow: View {
     let identity: OMEMOIdentity
+    let isRemoving: Bool
+    let removal: DeviceRemoval?
     let onChange: (OMEMOTrust) -> Void
+    let onRemove: () -> Void
 
     private var trust: OMEMOTrust { identity.status.trust }
 
@@ -185,29 +252,58 @@ private struct DeviceRow: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(color)
                 Spacer()
-                Menu {
-                    if trust != .trusted { Button("Trust", systemImage: "lock.shield") { onChange(.trusted) } }
-                    if trust != .verified { Button("Mark as verified", systemImage: "checkmark.seal") { onChange(.verified) } }
-                    if trust != .compromised {
-                        Button("Don't trust", systemImage: "xmark.octagon", role: .destructive) { onChange(.compromised) }
+                if isRemoving {
+                    ProgressView()
+                } else {
+                    Menu {
+                        if trust != .trusted { Button("Trust", systemImage: "lock.shield") { onChange(.trusted) } }
+                        if trust != .verified { Button("Mark as verified", systemImage: "checkmark.seal") { onChange(.verified) } }
+                        if trust != .compromised {
+                            Button("Don't trust", systemImage: "xmark.octagon", role: .destructive) { onChange(.compromised) }
+                        }
+                        if let removal {
+                            Divider()
+                            Button(
+                                removal == .forget ? forgetLabel : removeLabel, systemImage: "trash", role: .destructive,
+                                action: onRemove)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel(Text("Trust options"))
                 }
-                .accessibilityLabel(Text("Trust options"))
+            }
+            if let resource = identity.lastResource, !resource.isEmpty {
+                Label {
+                    Text("Last used from \(resource)")
+                } icon: {
+                    Image(systemName: "iphone")
+                }
+                .font(.footnote)
             }
             Text(verbatim: OMEMOFingerprint.grouped(identity.fingerprint))
                 .font(.system(.footnote, design: .monospaced))
                 .textSelection(.enabled)
-            HStack(spacing: 6) {
-                Text("Device \(identity.deviceId)")
-                if !identity.status.isActive { Text("No longer in use") }
+            VStack(alignment: .leading, spacing: 2) {
+                if let lastSeen = identity.lastSeenAt {
+                    Text("Last active \(lastSeen.formatted(date: .abbreviated, time: .shortened))")
+                }
+                if let firstSeen = identity.firstSeenAt {
+                    Text("First seen \(firstSeen.formatted(date: .abbreviated, time: .omitted))")
+                }
+                HStack(spacing: 6) {
+                    Text("Device \(identity.deviceId)")
+                    if !identity.status.isActive { Text("No longer in use") }
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
     }
+
+    private var forgetLabel: LocalizedStringKey { "Forget device" }
+    private var removeLabel: LocalizedStringKey { "Remove device" }
 
     private var label: LocalizedStringKey {
         switch trust {

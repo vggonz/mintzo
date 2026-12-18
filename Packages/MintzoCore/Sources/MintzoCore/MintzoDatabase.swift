@@ -288,6 +288,14 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v14_omemo_device_activity") { db in
+            // What tells one device from another: when it last wrote to us and from which client (the resource).
+            try db.alter(table: "omemo_identity") { t in
+                t.add(column: "lastSeenAt", .datetime)
+                t.add(column: "lastResource", .text)
+            }
+        }
+
         return migrator
     }
 }

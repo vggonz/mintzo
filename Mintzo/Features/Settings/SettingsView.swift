@@ -20,9 +20,9 @@ struct SettingsView: View {
 
     private var profileHeader: some View {
         HStack(spacing: 14) {
-            AvatarView(name: model.account.displayName ?? model.myJid, seed: model.myJid, size: 56)
+            AvatarView(name: model.ownName ?? model.myJid, seed: model.myJid, size: 56)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: model.account.displayName ?? model.myJid).font(.headline)
+                Text(verbatim: model.ownName ?? model.myJid).font(.headline)
                 Text(verbatim: model.myJid).font(.subheadline).foregroundStyle(.secondary)
             }
         }

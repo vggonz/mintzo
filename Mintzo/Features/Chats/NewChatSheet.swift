@@ -38,9 +38,9 @@ struct NewChatSheet: View {
                     }
                 }
 
-                if !model.contacts.isEmpty {
+                if !model.addressBook.isEmpty {
                     Section("Contacts") {
-                        ForEach(model.contacts) { contact in
+                        ForEach(model.addressBook) { contact in
                             Button {
                                 finish(with: contact.jid)
                             } label: {
@@ -48,7 +48,8 @@ struct NewChatSheet: View {
                                     AvatarView(name: contact.displayName, seed: contact.jid, size: 36)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(verbatim: contact.displayName).foregroundStyle(.primary)
-                                        Text(verbatim: contact.jid).font(.caption).foregroundStyle(.secondary)
+                                        Text(verbatim: model.isSelf(contact.jid) ? String(localized: "You") : contact.jid)
+                                            .font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -81,11 +82,7 @@ struct NewChatSheet: View {
             errorText = String(localized: "That doesn't look like a valid address.")
             return
         }
-        guard jid.bareString != model.myJid else {
-            errorText = String(localized: "That's your own address.")
-            return
-        }
-        let isKnown = model.contacts.contains { $0.jid == jid.bareString }
+        let isKnown = model.contacts.contains { $0.jid == jid.bareString } || model.isSelf(jid.bareString)
         if addsContact, !model.isDemo, !isKnown {
             Task { await model.addContact(jid: jid.bareString) }
         }

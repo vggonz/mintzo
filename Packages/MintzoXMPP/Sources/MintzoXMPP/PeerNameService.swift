@@ -95,12 +95,13 @@ final class PeerNameService {
         var found = 0
         for jid in candidates.prefix(Self.maxLookups) {
             if Task.isCancelled { return }
-            if await lookUp(jid) { found += 1 }
+            if await lookUp(jid) != nil { found += 1 }
         }
         log?("Looked up the names of \(min(candidates.count, Self.maxLookups)) contacts and found \(found)")
     }
 
     /// Contacts without a roster name and people we chat with who aren't contacts, minus the ones with a recent name.
+    /// Our own name is looked up too: it titles the chat with ourselves.
     private func namesToLookUp() async -> [String] {
         let contacts = (try? await store.contacts(accountId: accountId)) ?? []
         let named = Set(contacts.filter { !($0.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(\.jid))
@@ -109,28 +110,39 @@ final class PeerNameService {
             ((try? await store.peerNames(accountId: accountId)) ?? []).map { ($0.jid, $0.updatedAt) },
             uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
-        return (contacts.map(\.jid) + peers).filter { jid in
-            jid != ownJid && !named.contains(jid) && seen.insert(jid).inserted
+        return ([ownJid] + contacts.map(\.jid) + peers).filter { jid in
+            !named.contains(jid) && seen.insert(jid).inserted
                 && (recent[jid].map { Date().timeIntervalSince($0) >= Self.refreshAfter } ?? true)
         }
     }
 
     // MARK: Looking up
 
-    /// Whether a name was found.
-    private func lookUp(_ jid: String) async -> Bool {
+    /// Asks the person's server again for the name they publish, whatever the roster calls them. `nil` when they
+    /// publish none (or the server didn't answer).
+    @discardableResult
+    func refresh(_ jid: String) async -> String? {
+        await lookUp(jid)
+    }
+
+    /// Remembers the name on our own card, which titles the chat with ourselves.
+    func ownCardSaved(_ card: ContactCard) async {
+        await record(PeerName.choose([card.nickname, card.fullName], jid: ownJid), for: ownJid)
+    }
+
+    private func lookUp(_ jid: String) async -> String? {
         let published = await nickname(of: jid)
         let nick = PeerName.sanitize(published, jid: jid)
-        if Task.isCancelled { return false }
+        if Task.isCancelled { return nil }
         if let nick {
             await record(nick, for: jid)
             checked.insert(jid)
-            return true
+            return nick
         }
         let name = await cardName(of: jid)
-        if Task.isCancelled { return false }
+        if Task.isCancelled { return nil }
         checked.insert(jid)
-        return name != nil
+        return name
     }
 
     private func nickname(of jid: String) async -> String? {
@@ -143,7 +155,8 @@ final class PeerNameService {
     /// The name on the person's card, which is stored (or, when the card has none, whatever name was stored is
     /// forgotten). A card that can't be read changes nothing.
     private func cardName(of jid: String) async -> String? {
-        guard let card = try? await vcards.fetch(from: Martin.JID(jid)).card else { return nil }
+        let owner: Martin.JID? = jid == ownJid ? nil : Martin.JID(jid)
+        guard let card = try? await vcards.fetch(from: owner).card else { return nil }
         let name = PeerName.choose([card.nickname, card.fullName], jid: jid)
         await record(name, for: jid)
         return name
@@ -153,7 +166,8 @@ final class PeerNameService {
 
     private func received(_ change: MintzoNickModule.Change) {
         Task { [weak self] in
-            guard let self, (try? await store.contact(accountId: accountId, jid: change.jid)) != nil else { return }
+            guard let self else { return }
+            if change.jid != ownJid, (try? await store.contact(accountId: accountId, jid: change.jid)) == nil { return }
             if let name = PeerName.sanitize(change.name, jid: change.jid) {
                 await record(name, for: change.jid)
             } else {

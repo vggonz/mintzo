@@ -16,6 +16,8 @@ final class AppModel {
     /// The conversations and contacts as they are shown: people the roster doesn't name carry the name they publish.
     private(set) var conversations: [ConversationListItem] = []
     private(set) var contacts: [Contact] = []
+    /// The name we publish for ourselves (nickname or full name), if any. Titles the chat with ourselves.
+    private(set) var ownName: String?
     /// Pending invitations to groups.
     private(set) var invitations: [RoomInvitation] = []
     var errorMessage: String?
@@ -55,10 +57,13 @@ final class AppModel {
     }
 
     func displayName(for jid: String) -> String {
-        conversations.first { $0.conversation.jid == jid }?.conversation.displayTitle
+        if jid == myJid, let ownName { return ownName }
+        return conversations.first { $0.conversation.jid == jid }?.conversation.displayTitle
             ?? contacts.first { $0.jid == jid }?.displayName
             ?? jid
     }
+
+    func isSelf(_ jid: String) -> Bool { jid == myJid }
 
     var isDemo: Bool { session == nil }
     /// Group chats of the live session; `nil` in demo mode.
@@ -173,7 +178,15 @@ final class AppModel {
     /// Roster names win; for contacts without one, and for the conversations with them, the name they publish is shown.
     /// Nothing here is written back to the roster.
     private func applyNames() {
-        let directory = PeerDirectory(contacts: storedContacts, published: publishedNames)
+        var published = publishedNames
+        if !published.contains(where: { $0.jid == myJid }),
+            let name = account.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty
+        {
+            published.append(PeerNameRecord(accountId: accountId, jid: myJid, name: name))
+        }
+        let own = published.first { $0.jid == myJid }?.name
+        if own != ownName { ownName = own }
+        let directory = PeerDirectory(contacts: storedContacts, published: published)
         let resolvedContacts = directory.resolving(storedContacts)
         if resolvedContacts != contacts { contacts = resolvedContacts }
         let resolvedConversations = directory.resolving(storedConversations)
@@ -329,6 +342,73 @@ final class AppModel {
         await perform { try await session.removeContact(jid: jid) }
     }
 
+    /// The contact book as the screens list it: the roster plus ourselves, so the chat with oneself is one more
+    /// entry. We are never added to the roster; this entry only exists here.
+    var addressBook: [Contact] {
+        guard !isDemo else { return contacts }
+        let own = Contact(accountId: accountId, jid: myJid, name: ownName, subscription: .both)
+        return (contacts.filter { $0.jid != myJid } + [own]).sortedByName()
+    }
+
+    /// The name the user gave the contact, if any (what the roster holds, as opposed to what they publish).
+    func rosterName(of jid: String) -> String? {
+        let name = storedContacts.first { $0.jid == jid }?.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name?.isEmpty == false ? name : nil
+    }
+
+    func isRosterContact(_ jid: String) -> Bool {
+        storedContacts.contains { $0.jid == jid }
+    }
+
+    /// Names the contact. A blank name goes back to the one they publish. Returns whether it worked; failures are
+    /// shown to the user.
+    @discardableResult
+    func renameContact(jid: String, name: String?) async -> Bool {
+        guard let session else { return false }
+        do {
+            try await session.setContactName(jid: jid, name: name)
+            return true
+        } catch is CancellationError {
+        } catch {
+            errorMessage = accountErrorText(error)
+        }
+        return false
+    }
+
+    /// The name the person publishes for themselves, asked of their server now.
+    func publishedName(of jid: String) async -> String? {
+        await session?.publishedName(of: jid)
+    }
+
+    // MARK: Encryption keys
+
+    /// Takes one of our other devices off the encryption keys published for our account. Returns whether it worked;
+    /// failures are shown to the user.
+    func removeOwnOMEMODevice(deviceId: Int32) async -> Bool {
+        guard let session else { return false }
+        do {
+            try await session.removeOwnOMEMODevice(deviceId: deviceId)
+            return true
+        } catch let failure as OMEMODeviceFailure {
+            switch failure {
+            case .thisDevice: errorMessage = String(localized: "This is the device you are using, so it can't be removed.")
+            case .offline: errorMessage = String(localized: "You're not connected to the server. Try again once you are.")
+            case .notConfirmed:
+                errorMessage = String(localized: "The server didn't confirm the change. Try again in a moment.")
+            }
+        } catch is CancellationError {
+        } catch {
+            errorMessage = accountErrorText(error)
+        }
+        return false
+    }
+
+    /// Forgets the keys of a device that is no longer published.
+    @discardableResult
+    func forgetOMEMODevice(jid: String, deviceId: Int32) -> Bool {
+        session?.forgetOMEMODevice(jid: jid, deviceId: deviceId) ?? false
+    }
+
     // MARK: Messaging
 
     /// Messages of any conversation containing every word typed (the last as a prefix), newest first.
@@ -359,7 +439,7 @@ final class AppModel {
     func authorName(of row: MessageRow, in conversation: Conversation) -> String {
         if row.message.direction == .outgoing {
             if conversation.kind == .groupchat { return roomInfo(for: conversation.jid)?.nickname ?? myJid }
-            return account.displayName ?? myJid
+            return ownName ?? myJid
         }
         if conversation.kind == .groupchat { return row.message.senderNick ?? row.message.senderJid }
         return displayName(for: conversation.jid)

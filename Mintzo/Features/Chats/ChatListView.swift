@@ -112,7 +112,7 @@ struct ChatListView: View {
             .navigationDestination(for: ChatRoute.self) { route in
                 ChatLoaderView(
                     model: model, jid: route.jid, kind: route.kind,
-                    title: model.contacts.first { $0.jid == route.jid }?.displayName)
+                    title: model.addressBook.first { $0.jid == route.jid }?.displayName)
             }
             .overlay {
                 if visible.isEmpty && invitations.isEmpty {
@@ -169,6 +169,7 @@ struct ChatListView: View {
                 item: item, isTyping: model.typingJids.contains(item.conversation.jid),
                 supportsEncryption: model.supportsEncryption)
         }
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if item.conversation.isPinned {
                 Button {

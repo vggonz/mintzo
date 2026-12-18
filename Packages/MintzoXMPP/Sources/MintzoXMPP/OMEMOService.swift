@@ -40,6 +40,16 @@ public enum OMEMOSendFailure: Error, Equatable, Sendable {
     }
 }
 
+/// Why a device could not be removed.
+public enum OMEMODeviceFailure: Error, Equatable, Sendable {
+    /// The device this app runs on can't be removed: it is the one in use.
+    case thisDevice
+    /// There is no connection to the server.
+    case offline
+    /// The server still lists the device: the change was refused or is slow to arrive.
+    case notConfirmed
+}
+
 /// OMEMO (XEP-0384, legacy `eu.siacs.conversations.axolotl`): device keys, decryption of what arrives, encryption of what is sent.
 ///
 /// Not tied to an actor: libsignal calls and database access are synchronous and must not hold the main thread.
@@ -122,15 +132,36 @@ final class OMEMOService: @unchecked Sendable {
         {
             return unreadable
         }
-        return decode(message, from: sender, serverId: serverId, unreadable: unreadable, hasPayload: hasPayload)
+        return decode(
+            message, from: sender, serverId: serverId, unreadable: unreadable, hasPayload: hasPayload,
+            resource: message.from?.resource, at: Self.arrivalDate(of: message, origin: origin))
     }
 
-    /// Runs the decryption with the lock held, mapping the outcome to what the app stores.
+    /// When the message was written, as far as we can tell, for the "last seen" of the device that wrote it.
+    private static func arrivalDate(of message: Martin.Message, origin: MessageOrigin) -> Date {
+        let now = Date()
+        let stamp: Date?
+        if case .archive(_, let timestamp, _) = origin {
+            stamp = timestamp ?? message.delay?.stamp
+        } else {
+            stamp = message.delay?.stamp
+        }
+        return min(stamp ?? now, now)
+    }
+
+    /// Runs the decryption with the lock held, mapping the outcome to what the app stores. `resource` and `date`
+    /// tell which client wrote the message and when, to recognize the device in the fingerprints screen.
     private func decode(
-        _ message: Martin.Message, from sender: BareJID, serverId: String?, unreadable: InboundMessage, hasPayload: Bool
+        _ message: Martin.Message, from sender: BareJID, serverId: String?, unreadable: InboundMessage, hasPayload: Bool,
+        resource: String?, at date: Date
     ) -> InboundMessage? {
+        // Read before decrypting, which takes the encrypted element out of the stanza.
+        let device = Self.senderDevice(of: message)
         switch module.decode(message: message, from: sender, serverMsgId: serverId) {
         case .successMessage(let decrypted, _):
+            if let device {
+                keys.recordActivity(name: sender.description, deviceId: device, resource: resource, at: date)
+            }
             var readable = MintzoMessageModule.inbound(from: decrypted)
             readable.encryption = nil
             readable.isDecrypted = true
@@ -140,6 +171,14 @@ final class OMEMOService: @unchecked Sendable {
         case .failure:
             return hasPayload ? unreadable : nil
         }
+    }
+
+    /// The device an encrypted message comes from.
+    private static func senderDevice(of message: Martin.Message) -> Int32? {
+        guard let header = message.element.findChild(name: "encrypted", xmlns: OMEMOModule.XMLNS)?.findChild(name: "header"),
+            let sid = UInt32(header.getAttribute("sid") ?? "")
+        else { return nil }
+        return Int32(bitPattern: sid)
     }
 
     /// The same for a message sent to a room. A room names the sender only by nickname, so the address of the person
@@ -181,7 +220,9 @@ final class OMEMOService: @unchecked Sendable {
         }) {
             return unreadable
         }
-        return decode(message, from: BareJID(senderJid), serverId: serverId, unreadable: unreadable, hasPayload: true)
+        return decode(
+            message, from: BareJID(senderJid), serverId: serverId, unreadable: unreadable, hasPayload: true,
+            resource: nil, at: Self.arrivalDate(of: message, origin: origin))
     }
 
     private static func keyElement(in header: Element, for device: UInt32) -> Element? {
@@ -259,11 +300,15 @@ final class OMEMOService: @unchecked Sendable {
     }
 
     /// Asks the contact's server whether they publish OMEMO devices. Answers are cached for a while; failures are not.
+    /// For our own address, "available" means another device of ours is published: a note to ourselves can only be
+    /// read by the other devices.
     func status(of jid: String, refresh: Bool = false) async -> OMEMOPeerStatus {
         if !refresh, let cached = cachedStatus(jid) { return cached }
         let status: OMEMOPeerStatus
         switch await fetchDeviceList(of: jid, timeout: 8) {
-        case .devices: status = .available
+        case .devices(let ids):
+            let thisDevice = Int32(bitPattern: keys.registrationId())
+            status = jid != ownJid || ids.contains(where: { $0 != thisDevice }) ? .available : .unavailable
         case .none: status = .unavailable
         case .failed: return .unknown
         }
@@ -285,6 +330,27 @@ final class OMEMOService: @unchecked Sendable {
             await prepareSessions(for: jid, devices: ids)
         }
         return keys.identities(name: jid)
+    }
+
+    /// Takes one of our other devices off our published device list and deletes its keys, so nobody encrypts for it
+    /// any more. A device that is still in use puts itself back on the list the next time it connects.
+    func removeOwnDevice(_ deviceId: Int32) async throws {
+        guard deviceId != Int32(bitPattern: keys.registrationId()) else { throw OMEMODeviceFailure.thisDevice }
+        module.removeDevices(withIds: [deviceId])
+        // The module publishes the shortened list in the background: ask until the server shows it.
+        var confirmed = false
+        for _ in 0..<5 where !confirmed {
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            if case .devices(let ids) = await fetchDeviceList(of: ownJid, timeout: 8), !ids.contains(deviceId) {
+                confirmed = true
+            }
+        }
+        guard confirmed else { throw OMEMODeviceFailure.notConfirmed }
+        keys.deleteIdentity(name: ownJid, deviceId: deviceId)
+        stateLock.withLock {
+            ownDevicesRefreshedAt = .distantPast
+            statusCache[ownJid] = nil
+        }
     }
 
     /// Marks stored devices as active or not according to the published list, and builds sessions for new ones.
@@ -350,7 +416,9 @@ final class OMEMOService: @unchecked Sendable {
                 && identities.first(where: { $0.deviceId == id })?.status.canReceiveMessages == true
         }
         guard !usable.isEmpty else {
-            let hasKnownDevices = ids.contains { id in identities.contains { $0.deviceId == id } }
+            // The note to ourselves has no other reader when this is our only device.
+            let thisDevice = peer == ownJid ? Int32(bitPattern: keys.registrationId()) : nil
+            let hasKnownDevices = ids.contains { id in id != thisDevice && identities.contains { $0.deviceId == id } }
             throw hasKnownDevices ? OMEMOSendFailure.untrusted : OMEMOSendFailure.noKeys
         }
 

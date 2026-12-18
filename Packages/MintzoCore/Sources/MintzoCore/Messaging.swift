@@ -462,7 +462,9 @@ public struct MessageInterpreter: Sendable {
         let fromMe = message.from?.bare == me
         switch origin {
         case .carbonSent: return fromMe ? .outgoing : nil
-        case .carbonReceived: return fromMe ? nil : .incoming
+        case .carbonReceived:
+            // A note to ourselves is "received" by our other devices too, and it is ours.
+            return fromMe ? (message.to?.bare == me ? .outgoing : nil) : .incoming
         case .live, .archive: return fromMe ? .outgoing : .incoming
         }
     }

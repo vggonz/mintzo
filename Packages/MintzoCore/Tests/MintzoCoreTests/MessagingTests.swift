@@ -86,6 +86,22 @@ final class MessageInterpreterTests: XCTestCase {
         XCTAssertTrue(interpreter.interpret(message(from: me, to: bob), origin: .carbonReceived, now: now).isEmpty)
     }
 
+    func testANoteToOurselvesIsOutgoingAndNeverAcknowledged() throws {
+        let other = JID("me@example.org/tablet")!
+        var stanza = message(from: other, to: JID("me@example.org")!)
+        stanza.receiptRequested = true
+        stanza.isMarkable = true
+        for origin in [MessageOrigin.live, .carbonReceived, .carbonSent] {
+            let events = interpreter.interpret(stanza, origin: origin, now: now)
+            let (incoming, ack) = try XCTUnwrap(incomingMessage(events), "\(origin)")
+            XCTAssertEqual(incoming.conversationJid, "me@example.org")
+            XCTAssertEqual(incoming.direction, .outgoing)
+            XCTAssertFalse(incoming.countsAsUnread)
+            XCTAssertNil(ack)
+            XCTAssertFalse(events.contains { if case .chatState = $0 { true } else { false } })
+        }
+    }
+
     func testArchiveMessageUsesArchiveIdAndTimestamp() throws {
         let stamp = now.addingTimeInterval(-86_400)
         let origin = MessageOrigin.archive(id: "A7", timestamp: stamp, isCatchUp: false)

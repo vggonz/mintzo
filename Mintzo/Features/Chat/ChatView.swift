@@ -140,7 +140,7 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .principal) { titleView }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if !viewModel.isGroup, viewModel.model.calls != nil { callMenu }
+                if !viewModel.isGroup, !viewModel.isSelfChat, viewModel.model.calls != nil { callMenu }
                 optionsMenu
             }
         }
@@ -347,6 +347,7 @@ struct ChatView: View {
     private var subtitle: String {
         let conversation = viewModel.conversation
         if viewModel.isPeerTyping { return String(localized: "typing…") }
+        if conversation.kind == .chat, viewModel.isSelfChat { return String(localized: "Notes to yourself") }
         if conversation.kind == .chat, let line = viewModel.model.presence(of: conversation.jid)?.summary { return line }
         if conversation.omemoEnabled && viewModel.model.supportsEncryption { return String(localized: "Encrypted (OMEMO)") }
         if conversation.kind == .groupchat {

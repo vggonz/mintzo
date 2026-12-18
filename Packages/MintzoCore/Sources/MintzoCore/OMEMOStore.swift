@@ -123,6 +123,40 @@ public struct OMEMOStore: Sendable {
         return setStatus(OMEMOIdentityStatus(trust: known.status.trust, isActive: active), name: name, deviceId: deviceId)
     }
 
+    // MARK: Device activity
+
+    /// Notes that the device wrote to us at `date`, from `resource`. Only moves forward, so replayed history
+    /// can't make a device look older than it is.
+    public func recordActivity(name: String, deviceId: Int32, resource: String?, at date: Date) {
+        _ = write { db in
+            try db.execute(
+                sql: """
+                    UPDATE omemo_identity SET lastSeenAt = ?, lastResource = COALESCE(?, lastResource)
+                    WHERE accountId = ? AND name = ? AND deviceId = ? AND isOwn = 0
+                      AND (lastSeenAt IS NULL OR lastSeenAt < ?)
+                    """,
+                arguments: [date, resource, accountId, name, deviceId, date])
+            return true
+        }
+    }
+
+    /// Forgets a device and its session. The device we are running on can't be forgotten.
+    @discardableResult
+    public func deleteIdentity(name: String, deviceId: Int32) -> Bool {
+        write { db in
+            try db.execute(
+                sql: "DELETE FROM omemo_identity WHERE accountId = ? AND name = ? AND deviceId = ? AND isOwn = 0",
+                arguments: [accountId, name, deviceId])
+            let deleted = db.changesCount > 0
+            if deleted {
+                try db.execute(
+                    sql: "DELETE FROM omemo_session WHERE accountId = ? AND name = ? AND deviceId = ?",
+                    arguments: [accountId, name, deviceId])
+            }
+            return deleted
+        } ?? false
+    }
+
     // MARK: Sessions
 
     public func sessionRecord(name: String, deviceId: Int32) -> Data? {
@@ -258,12 +292,14 @@ public struct OMEMOStore: Sendable {
 
     // MARK: Helpers
 
-    private static let identityColumns = "SELECT name, deviceId, publicKey, status, isOwn FROM omemo_identity"
+    private static let identityColumns =
+        "SELECT name, deviceId, publicKey, status, isOwn, createdAt, lastSeenAt, lastResource FROM omemo_identity"
 
     private static func identity(from row: Row) -> OMEMOIdentity? {
         guard let status = OMEMOIdentityStatus(rawValue: row["status"]) else { return nil }
         return OMEMOIdentity(
-            name: row["name"], deviceId: row["deviceId"], publicKey: row["publicKey"], status: status, isOwn: row["isOwn"])
+            name: row["name"], deviceId: row["deviceId"], publicKey: row["publicKey"], status: status, isOwn: row["isOwn"],
+            firstSeenAt: row["createdAt"], lastSeenAt: row["lastSeenAt"], lastResource: row["lastResource"])
     }
 
     private static func insertIdentity(

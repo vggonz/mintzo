@@ -64,7 +64,9 @@ final class ChatViewModel {
     }
     /// The server drops what a blocked contact sends and what we send to them (XEP-0191).
     var isBlocked: Bool { !isGroup && model.isBlocked(conversation.jid) }
-    var canBlock: Bool { !isGroup && !model.isDemo && model.supportsBlocking }
+    var canBlock: Bool { !isGroup && !isSelfChat && !model.isDemo && model.supportsBlocking }
+    /// The conversation with our own address: notes shared between our devices.
+    var isSelfChat: Bool { !isGroup && model.isSelf(conversation.jid) }
 
     func block() {
         let jid = conversation.jid

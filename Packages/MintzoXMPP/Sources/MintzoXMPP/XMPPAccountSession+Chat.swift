@@ -104,6 +104,25 @@ extension XMPPAccountSession {
         _ = try await client.module(.roster).removeItem(jid: try Self.address(jid))
     }
 
+    /// Names the contact in our roster, which the server shares with our other devices. A blank name goes back to
+    /// the one they publish. Their groups are kept.
+    public func setContactName(jid: String, name: String?) async throws {
+        let target = try Self.address(jid)
+        guard let contact = try await store.contact(accountId: accountId, jid: jid) else { throw AccountFailure.invalidInput }
+        let chosen = PeerName.sanitize(name, jid: jid)
+        do {
+            _ = try await client.module(.roster).updateItem(jid: target, name: chosen, groups: contact.groups)
+        } catch {
+            throw AccountFailure.from(error)
+        }
+        if chosen == nil { await peerNames.refresh(jid) }
+    }
+
+    /// The name the person publishes for themselves (nickname, then card), asked of their server now.
+    public func publishedName(of jid: String) async -> String? {
+        await peerNames.refresh(jid)
+    }
+
     // MARK: Blocking (XEP-0191)
 
     /// Asks the server to stop delivering anything from `jid` (an address or a domain). Contacts are not told.

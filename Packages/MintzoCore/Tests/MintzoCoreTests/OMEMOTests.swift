@@ -96,6 +96,38 @@ final class OMEMOStoreTests: XCTestCase {
         XCTAssertEqual(store.sessionDevices(name: "carol@example.org", activeAndTrusted: true), [])
     }
 
+    func testActivityOnlyMovesForwardAndKeepsTheLastKnownResource() {
+        store.saveIdentity(name: "bob@example.org", deviceId: 7, publicKey: key1)
+        let first = store.identity(name: "bob@example.org", deviceId: 7)
+        XCTAssertNotNil(first?.firstSeenAt)
+        XCTAssertNil(first?.lastSeenAt)
+
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        store.recordActivity(name: "bob@example.org", deviceId: 7, resource: "Conversations.x7Kq", at: t1)
+        store.recordActivity(name: "bob@example.org", deviceId: 7, resource: "Old", at: t1.addingTimeInterval(-3600))
+        var device = store.identity(name: "bob@example.org", deviceId: 7)
+        XCTAssertEqual(device?.lastSeenAt, t1, "older history does not move it back")
+        XCTAssertEqual(device?.lastResource, "Conversations.x7Kq")
+
+        store.recordActivity(name: "bob@example.org", deviceId: 7, resource: nil, at: t1.addingTimeInterval(60))
+        device = store.identity(name: "bob@example.org", deviceId: 7)
+        XCTAssertEqual(device?.lastSeenAt, t1.addingTimeInterval(60))
+        XCTAssertEqual(device?.lastResource, "Conversations.x7Kq", "a message without a resource keeps the known one")
+    }
+
+    func testForgettingADeviceDropsItsSessionButNeverTheOwnDevice() {
+        store.saveOwnIdentity(registrationId: 1, keyPair: Data([1]), publicKey: key1)
+        store.saveIdentity(name: "me@example.org", deviceId: 2, publicKey: key2)
+        store.storeSession(Data([9]), name: "me@example.org", deviceId: 2)
+        XCTAssertFalse(store.deleteIdentity(name: "me@example.org", deviceId: 1), "this device stays")
+        XCTAssertNotNil(store.identity(name: "me@example.org", deviceId: 1))
+
+        XCTAssertTrue(store.deleteIdentity(name: "me@example.org", deviceId: 2))
+        XCTAssertNil(store.identity(name: "me@example.org", deviceId: 2))
+        XCTAssertNil(store.sessionRecord(name: "me@example.org", deviceId: 2))
+        XCTAssertFalse(store.deleteIdentity(name: "me@example.org", deviceId: 2))
+    }
+
     func testSessionsAreReplacedAndDeleted() {
         store.storeSession(Data([1]), name: "bob@example.org", deviceId: 7)
         store.storeSession(Data([2]), name: "bob@example.org", deviceId: 7)

@@ -11,7 +11,7 @@ struct ConversationRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(name: conversation.displayTitle, seed: conversation.jid, size: 52)
+            AvatarView(name: conversation.displayTitle, seed: conversation.jid, size: 48)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
@@ -36,7 +36,6 @@ struct ConversationRow: View {
                 }
             }
         }
-        .padding(.vertical, 4)
     }
 
     private var previewText: String {

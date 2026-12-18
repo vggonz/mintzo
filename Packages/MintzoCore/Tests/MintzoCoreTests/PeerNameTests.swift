@@ -54,6 +54,13 @@ final class PeerDirectoryTests: XCTestCase {
         XCTAssertEqual(resolved.map(\.displayName), ["Anna", "m@example.org", "Zed"])
     }
 
+    func testYourOwnConversationTakesYourPublishedName() {
+        let directory = PeerDirectory(
+            contacts: [], published: [PeerNameRecord(accountId: 1, jid: "me@example.org", name: "Me Myself")])
+        let notes = Conversation(accountId: 1, jid: "me@example.org", kind: .chat)
+        XCTAssertEqual(directory.resolving(notes).displayTitle, "Me Myself")
+    }
+
     func testOnlyOneToOneConversationsTakeThePersonsName() {
         let directory = PeerDirectory(
             contacts: [], published: [PeerNameRecord(accountId: 1, jid: "bob@example.org", name: "Bob")])

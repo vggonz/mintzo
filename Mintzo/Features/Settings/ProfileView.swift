@@ -18,7 +18,7 @@ struct ProfileView: View {
         Form {
             Section {
                 VStack(spacing: 14) {
-                    AvatarView(name: model.account.displayName ?? model.myJid, seed: model.myJid, size: 132)
+                    AvatarView(name: model.ownName ?? model.myJid, seed: model.myJid, size: 132)
                         .overlay { if isWorking { ProgressView().controlSize(.large).tint(.white) } }
                     Text(verbatim: model.myJid).font(.subheadline).foregroundStyle(.secondary)
                 }

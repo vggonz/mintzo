@@ -6,14 +6,15 @@ import SwiftUI
 struct ContactProfileView: View {
     let model: AppModel
     let jid: String
-    var name: String?
     @State private var card: ContactCard?
     @State private var cardFailure: String?
     @State private var time: EntityTime?
     @State private var isLoading = false
+    @State private var showsRename = false
 
-    private var title: String { name ?? model.displayName(for: jid) }
+    private var title: String { model.displayName(for: jid) }
     private var presence: ContactPresence? { model.presence(of: jid) }
+    private var canRename: Bool { !model.isDemo && model.isRosterContact(jid) }
 
     var body: some View {
         List {
@@ -24,6 +25,11 @@ struct ContactProfileView: View {
                     Text(verbatim: title).font(.title2.weight(.semibold))
                     Text(verbatim: jid).font(.subheadline).foregroundStyle(.secondary)
                     availabilityLine
+                    if canRename {
+                        Button { showsRename = true } label: { Label("Rename", systemImage: "pencil") }
+                            .buttonStyle(.bordered)
+                            .padding(.top, 4)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
@@ -58,6 +64,9 @@ struct ContactProfileView: View {
         .navigationTitle("Contact info")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: presence != nil) { await load() }
+        .sheet(isPresented: $showsRename) {
+            RenameContactSheet(model: model, jid: jid)
+        }
     }
 
     @ViewBuilder

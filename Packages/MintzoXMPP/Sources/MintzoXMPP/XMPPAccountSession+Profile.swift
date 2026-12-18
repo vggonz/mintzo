@@ -59,6 +59,7 @@ extension XMPPAccountSession {
         } catch {
             throw AccountFailure.from(error)
         }
+        await peerNames.ownCardSaved(card.trimmed)
     }
 
     // MARK: Account

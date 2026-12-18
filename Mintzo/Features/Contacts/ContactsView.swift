@@ -7,11 +7,13 @@ struct ContactsView: View {
     @State private var showsAddContact = false
     @State private var contactToRemove: Contact?
     @State private var contactToInspect: Contact?
+    @State private var contactToRename: Contact?
 
     private var filtered: [Contact] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return model.contacts }
-        return model.contacts.filter {
+        let book = model.addressBook
+        guard !query.isEmpty else { return book }
+        return book.filter {
             $0.displayName.localizedCaseInsensitiveContains(query) || $0.jid.localizedCaseInsensitiveContains(query)
         }
     }
@@ -28,16 +30,22 @@ struct ContactsView: View {
                 }
                 Section {
                     ForEach(filtered) { contact in
+                        let isSelf = model.isSelf(contact.jid)
                         NavigationLink(value: contact.jid) {
-                            contactRow(contact)
+                            contactRow(contact, isSelf: isSelf)
                         }
                         .contextMenu {
                             Button { contactToInspect = contact } label: {
                                 Label("Contact info", systemImage: "person.crop.circle")
                             }
+                            if !isSelf && !model.isDemo {
+                                Button { contactToRename = contact } label: {
+                                    Label("Rename", systemImage: "pencil")
+                                }
+                            }
                         }
                         .swipeActions(edge: .leading) {
-                            if model.supportsBlocking && !model.isDemo {
+                            if model.supportsBlocking && !model.isDemo && !isSelf {
                                 if model.isBlocked(contact.jid) {
                                     Button { Task { await model.unblock(jid: contact.jid) } } label: {
                                         Label("Unblock", systemImage: "hand.raised.slash")
@@ -52,7 +60,7 @@ struct ContactsView: View {
                             }
                         }
                         .swipeActions(edge: .trailing) {
-                            if !model.isDemo {
+                            if !model.isDemo && !isSelf {
                                 Button(role: .destructive) {
                                     contactToRemove = contact
                                 } label: {
@@ -60,6 +68,11 @@ struct ContactsView: View {
                                 }
                             }
                         }
+                    }
+                } footer: {
+                    if model.contacts.isEmpty && model.subscriptionRequests.isEmpty {
+                        Text("Your contacts appear here once the server sends your roster.")
+                            .padding(.top, 8)
                     }
                 }
             }
@@ -74,28 +87,24 @@ struct ContactsView: View {
                     }
                 }
             }
-            .overlay {
-                if model.contacts.isEmpty && model.subscriptionRequests.isEmpty {
-                    ContentUnavailableView(
-                        "No contacts yet", systemImage: "person.2",
-                        description: Text("Your contacts appear here once the server sends your roster."))
-                }
-            }
             .navigationDestination(for: String.self) { jid in
-                ChatLoaderView(model: model, jid: jid, title: model.contacts.first { $0.jid == jid }?.displayName)
+                ChatLoaderView(model: model, jid: jid, title: model.addressBook.first { $0.jid == jid }?.displayName)
             }
             .sheet(isPresented: $showsAddContact) {
                 AddContactSheet(model: model)
             }
             .sheet(item: $contactToInspect) { contact in
                 NavigationStack {
-                    ContactProfileView(model: model, jid: contact.jid, name: contact.displayName)
+                    ContactProfileView(model: model, jid: contact.jid)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("Done") { contactToInspect = nil }
                             }
                         }
                 }
+            }
+            .sheet(item: $contactToRename) { contact in
+                RenameContactSheet(model: model, jid: contact.jid)
             }
             .confirmationDialog(
                 "Remove this contact?", isPresented: Binding(
@@ -111,15 +120,18 @@ struct ContactsView: View {
         }
     }
 
-    private func contactRow(_ contact: Contact) -> some View {
-        let presence = model.presence(of: contact.jid)
+    private func contactRow(_ contact: Contact, isSelf: Bool) -> some View {
+        let presence = isSelf ? nil : model.presence(of: contact.jid)
         return HStack(spacing: 12) {
             AvatarView(
                 name: contact.displayName, seed: contact.jid, size: 44,
-                isOnline: model.onlineJids.contains(contact.jid), availability: presence?.availability)
+                isOnline: !isSelf && model.onlineJids.contains(contact.jid), availability: presence?.availability)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: contact.displayName).font(.headline)
                 Text(verbatim: contact.jid).font(.subheadline).foregroundStyle(.secondary)
+                if isSelf {
+                    Text("You").font(.caption).foregroundStyle(.secondary)
+                }
                 if let line = presence?.summary {
                     Text(verbatim: line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
