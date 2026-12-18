@@ -22,8 +22,8 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | **Reactions** | **0444** (+ hints 0334) | **Custom** (`MintzaMessageModule`) | 🟨 written; awaiting device test |
 | **OMEMO** (1:1) | **0384 v0.3 (legacy)** | MartinOMEMO + custom stores | 🟨 written; awaiting device test |
 | OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores | ⬜ (with MUC) |
-| **HTTP Upload** | **0363** + OOB 0066 | Martin | ⬜ |
-| Encrypted files | `aesgcm://` | Custom | ⬜ |
+| **HTTP Upload** | **0363** + OOB 0066 | Martin (`HttpFileUploadModule`) + `FileTransfer` | 🟨 written; awaiting device test |
+| Encrypted files | `aesgcm://` | Custom (`FileTransfer` + `AESGCM` from `MintzaTLS`) | 🟨 written; awaiting device test |
 | **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin + WebRTC | ⬜ |
 | Call initiation | JMI 0353 | Martin | ⬜ |
 | STUN/TURN | External Service Discovery 0215 | Custom | ⬜ |
@@ -58,7 +58,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0333 | Chat Markers | Martin | 4 | 🟨 awaiting device test |
 | 0352 | Client State Indication | Martin | 3 | 🟨 awaiting device test |
 | 0425 | Message Moderation (MUC) | Martin (`Message+MessageModeration`) | 5 | ⬜ |
-| Voice messages | Recorded audio sent as a file | UI + HTTP Upload | 8 | ⬜ |
+| Voice messages | Recorded audio sent as a file | UI + HTTP Upload | 8 | 🟨 written; awaiting device test |
 | Location sharing | `geo:` URI in the message body | Custom | 8 | ⬜ |
 | Multiple accounts | One session per account, unified chat list | Custom | 11 | ⬜ |
 | Channel search | search.jabber.network | Custom | 12 | ⬜ |
