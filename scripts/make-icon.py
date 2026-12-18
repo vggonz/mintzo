@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates the app icon (1024x1024 PNG, no alpha): an italic "M!" where the dot of the "!" is a speech bubble.
 
-The "!" doubles as the "i" of "Mintza" ("M!ntza").
+The "!" doubles as the "i" of "Mintzo" ("M!ntzo").
 
 Usage: scripts/make-icon.py [output.png]
 Requires Pillow (pip install pillow).
@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 SIZE = 1024
 SCALE = 3  # supersampling for smooth edges
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else (
-    Path(__file__).resolve().parent.parent / "Mintza/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    Path(__file__).resolve().parent.parent / "Mintzo/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 )
 
 BACKGROUND_FROM = (96, 64, 255)  # electric violet, top left

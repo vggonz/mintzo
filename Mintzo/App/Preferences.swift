@@ -1,0 +1,35 @@
+import Foundation
+import MintzoCore
+
+/// User defaults shared between Settings (`@AppStorage`) and the model.
+enum Preferences {
+    static let readMarkersKey = "sendReadMarkers"
+    static let typingStateKey = "sendTypingState"
+    static let omemoByDefaultKey = "omemoByDefault"
+    static let notificationPreviewsKey = "notificationPreviews"
+    static let sharesLocalTimeKey = "shareLocalTime"
+    private static let ownStatusKey = "ownStatus"
+
+    static var sendsReadMarkers: Bool { bool(readMarkersKey) }
+    static var sendsTypingState: Bool { bool(typingStateKey) }
+    static var usesOMEMOByDefault: Bool { bool(omemoByDefaultKey) }
+    static var showsNotificationPreviews: Bool { bool(notificationPreviewsKey) }
+    /// Off until the user allows it: a contact learns the time zone we are in.
+    static var sharesLocalTime: Bool { UserDefaults.standard.bool(forKey: sharesLocalTimeKey) }
+
+    /// The status shown to contacts, kept across launches.
+    static var ownStatus: OwnStatus {
+        get {
+            UserDefaults.standard.data(forKey: ownStatusKey).flatMap { try? JSONDecoder().decode(OwnStatus.self, from: $0) }
+                ?? OwnStatus()
+        }
+        set {
+            UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: ownStatusKey)
+        }
+    }
+
+    /// All options default to on, like the clients Mintzo talks to.
+    private static func bool(_ key: String) -> Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}

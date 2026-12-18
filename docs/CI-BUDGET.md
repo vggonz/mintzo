@@ -8,7 +8,7 @@ On private repositories macOS minutes count ~10× compared to Linux (≈$0.062/m
 - `concurrency` with cancellation and `timeout-minutes` on every job.
 - Cache SwiftPM/DerivedData (caching does not consume minutes).
 - Artifacts with `retention-days: 3`.
-- **MintzaCore** tests run locally with Docker (`./scripts/test-core.sh`) or on Linux; macOS is only used to build the app/IPA.
+- **MintzoCore** tests run locally with Docker (`./scripts/test-core.sh`) or on Linux; macOS is only used to build the app/IPA.
 - Batch changes into large builds and review the code before dispatching.
 - Check under Settings → Billing that the **Actions spending limit is $0** to avoid charges.
 

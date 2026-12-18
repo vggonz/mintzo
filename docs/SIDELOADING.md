@@ -1,4 +1,4 @@
-# Installing Mintza on your iPhone (no Mac, no paid account)
+# Installing Mintzo on your iPhone (no Mac, no paid account)
 
 Test device: iPhone 12 Pro, iOS 27.3. Account: free Apple ID (Personal Team).
 
@@ -11,16 +11,16 @@ Test device: iPhone 12 Pro, iOS 27.3. Account: free Apple ID (Personal Team).
 
 ## Steps
 
-1. Run the **Build IPA** workflow on GitHub Actions and download the `Mintza-unsigned.ipa` artifact (deleted after 3 days).
+1. Run the **Build IPA** workflow on GitHub Actions and download the `Mintzo-unsigned.ipa` artifact (deleted after 3 days).
 2. Connect the iPhone over USB, tap **Trust** on the phone, open iLoader, sign in with your Apple ID and install **SideStore**.
 3. **Developer Mode:** the switch is hidden until the iPhone has been paired for development or has a developer-signed app, so it only appears after step 2. Then go to Settings → Privacy & Security → (bottom) Developer Mode, turn it on, tap **Restart**, unlock and confirm with **Turn On** + passcode. If it is still missing, unplug and replug the iPhone, or reinstall SideStore with iLoader.
 4. Settings → General → VPN & Device Management → trust your Apple ID profile (on iOS 18+ the button is *Allow & Restart*).
-5. Connect LocalDevVPN, open SideStore, import the pairing file if asked and add the Mintza `.ipa` (*My Apps → +*).
+5. Connect LocalDevVPN, open SideStore, import the pairing file if asked and add the Mintzo `.ipa` (*My Apps → +*).
 6. SideStore renews the profile every 7 days (needs LocalDevVPN active and network access).
 
 ## Free account limits
 
-- At most **3 active apps** (SideStore + Mintza + 1).
+- At most **3 active apps** (SideStore + Mintzo + 1).
 - At most **10 new App IDs per 7 days** (which is why the app uses no extensions).
 - **7-day** profiles: when they expire the app stops launching until renewed.
 - No Push Notifications, App Groups, iCloud or Associated Domains.

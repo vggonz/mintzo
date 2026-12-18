@@ -1,0 +1,614 @@
+import Combine
+import Foundation
+import Martin
+import MintzoCore
+import Network
+import Observation
+import os
+import Security
+
+/// Runs on the main actor from callbacks already delivered on the main queue.
+private func onMain(_ work: @MainActor () -> Void) {
+    MainActor.assumeIsolated(work)
+}
+
+/// One XMPP account connection: owns the Martin client, keeps it alive (backoff, network changes,
+/// app lifecycle) and publishes what the UI needs. Single-use: after `stop()` create a new session.
+@MainActor
+@Observable
+public final class XMPPAccountSession {
+    public struct AppInfo: Sendable {
+        public var name: String
+        public var version: String
+        public var os: String
+
+        public init(name: String, version: String, os: String) {
+            self.name = name
+            self.version = version
+            self.os = os
+        }
+    }
+
+    public struct LogEntry: Identifiable, Sendable {
+        public let id = UUID()
+        public let date: Date
+        public let text: String
+    }
+
+    public let accountId: Int64
+    public let jid: String
+
+    public private(set) var status: ConnectionStatus = .offline
+    public private(set) var lastFailure: ConnectionFailure?
+    public private(set) var capabilities: ServerCapabilities = .empty
+    /// Bare addresses of contacts that currently have at least one available resource.
+    public private(set) var onlineJids: Set<String> = []
+    /// What each online contact says about themselves (away, do not disturb, a status message).
+    public private(set) var contactPresence: [String: ContactPresence] = [:]
+    /// What we show to contacts; set it before connecting and it goes out with the first presence.
+    public internal(set) var ownStatus = OwnStatus()
+    /// Short connection history for troubleshooting (state changes only, never stanzas or credentials).
+    public private(set) var log: [LogEntry] = []
+
+    /// Bare addresses of people who asked to see our presence and wait for an answer.
+    public internal(set) var subscriptionRequests: [String] = []
+    /// What the server blocks for us (XEP-0191): addresses, or whole domains. The last list is kept while offline.
+    public private(set) var blockedJids: Set<String> = []
+
+    let client: XMPPClient
+    let store: MintzoCore.ChatStore
+    let transport: ChatTransport
+    /// Group chats (XEP-0045) and the bookmarks that keep them in step across devices.
+    public let rooms: RoomService
+    /// Voice and video call signaling (Jingle).
+    public let calls: CallSignaling
+    /// The pictures of contacts (XEP-0084) and ours.
+    let avatars: AvatarService
+    /// `nil` only if the Signal library could not be set up; the app then has no end-to-end encryption.
+    let omemo: OMEMOService?
+    /// Our OMEMO keys are published, so contacts can encrypt to us.
+    public private(set) var omemoReady = false
+    private let endpoints: EndpointSelector
+    let presenceStore: DefaultPresenceStore
+    private let policy: ReconnectPolicy
+    private let logger = Logger(subsystem: "com.denibol.mintzo", category: "session")
+    private let pathMonitor = NWPathMonitor()
+    @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var pathIsSatisfied = true
+    @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var livenessTask: Task<Void, Never>?
+    @ObservationIgnored private var signInContinuation: CheckedContinuation<ConnectionFailure?, Never>?
+    @ObservationIgnored private var wantsConnection = false
+    @ObservationIgnored private var reconnectEnabled = false
+    @ObservationIgnored private var isSuspended = false
+    @ObservationIgnored private var isAppActive = true
+    @ObservationIgnored private var attemptStarted = Date()
+    @ObservationIgnored private var attemptConnected = false
+
+    public init(
+        accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, appInfo: AppInfo,
+        attachments: AttachmentFiles, avatarFiles: AttachmentFiles, policy: ReconnectPolicy = ReconnectPolicy()
+    ) {
+        self.accountId = accountId
+        self.jid = jid
+        self.policy = policy
+
+        let client = XMPPClient()
+        client.connectionConfiguration.userJid = BareJID(jid)
+        client.connectionConfiguration.credentials = .password(password: password, authenticationName: nil, cache: nil)
+        let selector = EndpointSelector()
+        let domain = BareJID(jid).domain
+        ConnectorSetup.configure(client, domain: domain, selector: selector)
+
+        let modules = client.modulesManager
+        modules.register(AuthModule())
+        modules.register(StreamFeaturesModule())
+        modules.register(StreamManagementModule())
+        modules.register(SaslModule())
+        modules.register(ResourceBinderModule())
+        modules.register(SessionEstablishmentModule())
+        modules.register(DiscoveryModule(identity: DiscoveryModule.Identity(category: "client", type: "phone", name: appInfo.name)))
+        modules.register(SoftwareVersionModule(
+            version: SoftwareVersionModule.SoftwareVersion(name: appInfo.name, version: appInfo.version, os: appInfo.os)))
+        modules.register(RosterModule(rosterManager: RosterManagerBase(store: GRDBRosterStore(store: store, accountId: accountId))))
+        modules.register(PingModule())
+        modules.register(BlockingCommandModule())
+        modules.register(ClientStateIndicationModule())
+        let presenceStore = DefaultPresenceStore()
+        modules.register(PresenceModule(store: presenceStore))
+        let capabilitiesCache = DefaultCapabilitiesCache()
+        modules.register(CapabilitiesModule(cache: capabilitiesCache, additionalFeatures: []))
+        modules.register(ChatStateNotificationsModule())
+        modules.register(MessageArchiveManagementModule())
+        // OMEMO publishes and reads its keys through PEP, which needs the PubSub module registered first.
+        modules.register(PubSubModule())
+        let avatarModule = PEPUserAvatarModule()
+        modules.register(avatarModule)
+        modules.register(MintzoMucModule(roomManager: RoomManagerBase(store: MintzoRoomStore())))
+        modules.register(MintzoBookmarksModule())
+        modules.register(HttpFileUploadModule())
+        modules.register(MintzoTimeModule())
+        modules.register(MintzoVCardModule())
+        modules.register(MintzoRegistrationModule())
+        modules.register(MintzoArchivePrefsModule())
+        // Calls: the gate reads what Jingle hides, so it comes first; the features must be registered before connecting.
+        let callGate = CallSignalGate()
+        modules.register(callGate)
+        let calls = CallSignaling()
+        let jingle = JingleModule(sessionManager: calls)
+        jingle.supportsMessageInitiation = true
+        jingle.register(
+            transport: Jingle.Transport.ICEUDPTransport.self,
+            features: [Jingle.Transport.ICEUDPTransport.XMLNS, "urn:xmpp:jingle:apps:dtls:0"])
+        jingle.register(
+            description: Jingle.RTP.Description.self,
+            features: ["urn:xmpp:jingle:apps:rtp:1", "urn:xmpp:jingle:apps:rtp:audio", "urn:xmpp:jingle:apps:rtp:video"])
+        modules.register(jingle)
+        modules.register(ExternalServiceDiscoveryModule())
+        let directory = RoomDirectory(store: store, accountId: accountId)
+        let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store, directory: directory)
+        if let omemo { modules.register(omemo.module) }
+        let me = MintzoCore.JID(jid) ?? MintzoCore.JID(local: nil, domain: domain)!
+        let transport = ChatTransport(
+            accountId: accountId, me: me, store: store, client: client, omemo: omemo,
+            transfer: FileTransfer(client: client, files: attachments))
+        modules.register(transport.messageModule)
+        let rooms = RoomService(
+            accountId: accountId, ownJid: jid, store: store, client: client, transport: transport,
+            bookmarks: client.module(MintzoBookmarksModule.IDENTIFIER), directory: directory)
+        // Who may read an encrypted group message is the room's business; the transport asks when it sends one.
+        transport.groupRecipients = { [weak rooms] room in
+            guard let rooms else { throw OMEMOSendFailure.unavailable }
+            return try await rooms.omemoRecipients(of: room)
+        }
+        transport.groupEncryptionGaps = { [weak rooms] room, gaps in rooms?.setEncryptionGaps(gaps, in: room) }
+        self.client = client
+        self.store = store
+        self.transport = transport
+        self.rooms = rooms
+        self.omemo = omemo
+        self.calls = calls
+        self.avatars = AvatarService(
+            accountId: accountId, ownJid: jid, store: store, module: avatarModule, files: avatarFiles)
+        self.endpoints = selector
+        self.presenceStore = presenceStore
+        calls.attach(client: client, presence: presenceStore, capabilities: capabilitiesCache, gate: callGate)
+
+        selector.onEvent = { [weak self] text in
+            Task { @MainActor [weak self] in self?.record(text) }
+        }
+        transport.log = { [weak self] text in self?.record(text) }
+        rooms.log = { [weak self] text in self?.record(text) }
+        calls.log = { [weak self] text in Task { @MainActor [weak self] in self?.record(text) } }
+        avatars.log = { [weak self] text in self?.record(text) }
+        observeClient()
+    }
+
+    // MARK: Lifecycle
+
+    /// Connects once and reports the outcome without retrying, for the sign-in screen.
+    /// Automatic reconnection is enabled only after a successful connection.
+    public func signIn() async -> ConnectionFailure? {
+        wantsConnection = true
+        reconnectEnabled = false
+        isSuspended = false
+        startPathMonitor()
+        let failure: ConnectionFailure? = await withCheckedContinuation { continuation in
+            signInContinuation = continuation
+            if !beginConnect() { resolveSignIn(.other("The connection is busy")) }
+        }
+        if let failure, failure.isTransportFailure { await runNetworkDiagnostics() }
+        reconnectEnabled = failure == nil
+        return failure
+    }
+
+    /// Connects and keeps the connection alive, retrying with backoff.
+    public func start() {
+        guard !wantsConnection else { return }
+        wantsConnection = true
+        reconnectEnabled = true
+        isSuspended = false
+        startPathMonitor()
+        beginConnect()
+    }
+
+    /// Closes the stream cleanly and stops all automatic activity.
+    public func stop() async {
+        wantsConnection = false
+        reconnectEnabled = false
+        retryTask?.cancel()
+        livenessTask?.cancel()
+        resolveSignIn(.other("Cancelled"))
+        pathMonitor.cancel()
+        rooms.stop()
+        avatars.stop()
+        await closeStream()
+        transport.stop()
+        cancellables.removeAll()
+        status = .offline
+    }
+
+    /// Ends the XMPP stream cleanly so contacts see us go offline; falls back to dropping TCP if the server doesn't answer.
+    private func closeStream() async {
+        let client = self.client
+        Task { try? await client.disconnect(force: false) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while client.state != .disconnected(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if client.state != .disconnected() {
+            try? await client.disconnect(force: true)
+        }
+    }
+
+    /// Reports whether the app is in the foreground (Client State Indication, XEP-0352).
+    public func setAppActive(_ active: Bool) {
+        isAppActive = active
+        guard status == .connected else { return }
+        applyClientState()
+        if active { verifyConnection() }
+    }
+
+    /// Drops the TCP connection but keeps the stream state so XEP-0198 can resume it later.
+    public func suspend() async {
+        guard wantsConnection, !isSuspended else { return }
+        isSuspended = true
+        retryTask?.cancel()
+        livenessTask?.cancel()
+        try? await client.disconnect(force: true)
+        guard isSuspended else { return }
+        if case .failed = status { return }
+        status = .offline
+        record("Suspended")
+    }
+
+    public func resume() {
+        guard wantsConnection, isSuspended else { return }
+        isSuspended = false
+        if case .failed(let failure) = status, failure.isPermanent { return }
+        attempt = 0
+        beginConnect()
+    }
+
+    /// Skips the current backoff delay and reconnects now.
+    public func retryNow() {
+        guard wantsConnection, !isSuspended else { return }
+        attempt = 0
+        beginConnect()
+    }
+
+    // MARK: Connection handling
+
+    @discardableResult
+    private func beginConnect() -> Bool {
+        retryTask?.cancel()
+        retryTask = nil
+        guard client.state == .disconnected() else { return false }
+        status = .connecting
+        record("Connecting to \(BareJID(jid).domain)")
+        attemptStarted = Date()
+        attemptConnected = false
+        client.login()
+        return true
+    }
+
+    private func handle(_ state: XMPPClient.State) {
+        switch state {
+        case .connecting:
+            status = .connecting
+        case .connected(let resumed):
+            didConnect(resumed: resumed)
+        case .disconnecting:
+            break
+        case .disconnected(let reason):
+            didDisconnect(reason: reason)
+        }
+    }
+
+    private func didConnect(resumed: Bool) {
+        attempt = 0
+        attemptConnected = true
+        endpoints.markWorking()
+        lastFailure = nil
+        retryTask?.cancel()
+        status = .connected
+        record(resumed ? "Connected (stream resumed)" : "Connected")
+        resolveSignIn(nil)
+        applyClientState()
+        transport.streamStarted(resumed: resumed)
+        rooms.streamStarted(resumed: resumed)
+        avatars.streamStarted()
+    }
+
+    private func didDisconnect(reason: XMPPClient.State.DisconnectionReason) {
+        livenessTask?.cancel()
+        transport.streamEnded()
+        rooms.streamEnded()
+        avatars.streamEnded()
+        let failure = Self.failure(from: reason)
+        let elapsed = String(format: "%.1f", Date().timeIntervalSince(attemptStarted))
+        record("Disconnected: \(Self.describe(reason)) (\(elapsed) s after the attempt started)")
+
+        if wantsConnection, !isSuspended, !attemptConnected, failure.isTransportFailure, endpoints.markCurrentFailed() {
+            tryNextEndpoint()
+            return
+        }
+
+        let wasSigningIn = signInContinuation != nil
+        resolveSignIn(failure)
+
+        guard wantsConnection, !isSuspended else {
+            status = .offline
+            return
+        }
+        lastFailure = failure
+        if wasSigningIn || !reconnectEnabled || !policy.shouldRetry(after: failure) {
+            status = .failed(failure)
+            return
+        }
+        scheduleRetry()
+    }
+
+    /// The last address failed before any XMPP session existed: connect again right away to the next one,
+    /// without backoff and without reporting a failure yet.
+    private func tryNextEndpoint() {
+        status = .connecting
+        record("Trying the next server address")
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            // Martin publishes the new state before the client is ready for another login.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, self.wantsConnection, !self.isSuspended else { return }
+            if !self.beginConnect() { self.connectionIsBusy() }
+        }
+    }
+
+    private func connectionIsBusy() {
+        guard signInContinuation != nil else { return scheduleRetry() }
+        let failure = ConnectionFailure.other("The connection is busy")
+        status = .failed(failure)
+        resolveSignIn(failure)
+    }
+
+    private func scheduleRetry() {
+        attempt += 1
+        let delay = policy.delay(forAttempt: attempt)
+        status = .waitingToRetry(attempt: attempt, delay: delay)
+        record("Retrying in \(Int(delay.rounded())) s (attempt \(attempt))")
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.beginConnect()
+        }
+    }
+
+    private func resolveSignIn(_ failure: ConnectionFailure?) {
+        guard let continuation = signInContinuation else { return }
+        signInContinuation = nil
+        continuation.resume(returning: failure)
+    }
+
+    private func applyClientState() {
+        _ = client.module(.csi).setState(isAppActive)
+    }
+
+    // MARK: Network and liveness
+
+    private func startPathMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            onMain { self?.pathChanged(satisfied: satisfied) }
+        }
+        pathMonitor.start(queue: .main)
+    }
+
+    private func pathChanged(satisfied: Bool) {
+        let regained = satisfied && !pathIsSatisfied
+        pathIsSatisfied = satisfied
+        guard satisfied, wantsConnection, !isSuspended else { return }
+        switch status {
+        case .waitingToRetry where regained:
+            retryNow()
+        case .failed(let failure) where regained && reconnectEnabled && !failure.isPermanent:
+            retryNow()
+        case .connected:
+            verifyConnection()
+        default:
+            break
+        }
+    }
+
+    /// After a network change or when returning to the foreground the socket may be dead without
+    /// the client noticing; a ping that times out forces a reconnect (stream resumption applies).
+    private func verifyConnection() {
+        guard status == .connected else { return }
+        livenessTask?.cancel()
+        let domain = BareJID(jid).domain
+        livenessTask = Task { [weak self] in
+            guard let self else { return }
+            let alive = await Self.ping(client: self.client, domain: domain, timeout: 6)
+            guard !Task.isCancelled, !alive, self.status == .connected else { return }
+            self.record("Connection check failed, reconnecting")
+            try? await self.client.disconnect(force: true)
+        }
+    }
+
+    /// Martin's IQ continuation cannot be cancelled (it only ends on its own 30–60 s timeout), so the
+    /// ping and the timer race through a once-only gate instead of a task group, which would wait for both.
+    private nonisolated static func ping(client: XMPPClient, domain: String, timeout: TimeInterval) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let gate = OnceGate()
+            Task {
+                let alive: Bool
+                do {
+                    try await client.module(.ping).ping(Martin.JID(domain))
+                    alive = true
+                } catch {
+                    // An error reply still proves the connection works.
+                    alive = (error as? XMPPError) != .remote_server_timeout
+                }
+                if gate.claim() { continuation.resume(returning: alive) }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(timeout))
+                if gate.claim() { continuation.resume(returning: false) }
+            }
+        }
+    }
+
+    /// Records what the network offers and whether each candidate address answers, to explain a failed connection.
+    private func runNetworkDiagnostics() async {
+        record("Network: \(NetworkProbe.describe(pathMonitor.currentPath))")
+        let candidates = endpoints.knownCandidates.isEmpty
+            ? EndpointPlanner.candidates(domain: BareJID(jid).domain, records: [])
+            : endpoints.knownCandidates
+        var uniqueHosts: [String] = []
+        for candidate in candidates where !uniqueHosts.contains(candidate.host) { uniqueHosts.append(candidate.host) }
+        let hosts = uniqueHosts
+
+        let lines = await withTaskGroup(of: (Int, String).self) { group in
+            for (index, host) in hosts.enumerated() {
+                group.addTask { (index, "DNS \(host): \(await NetworkProbe.addresses(of: host))") }
+            }
+            for (index, candidate) in candidates.enumerated() {
+                group.addTask {
+                    (hosts.count + index, "TCP \(candidate.label): \(await NetworkProbe.tcp(host: candidate.host, port: candidate.port))")
+                }
+            }
+            var collected: [(Int, String)] = []
+            for await line in group { collected.append(line) }
+            return collected.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        lines.forEach(record)
+
+        // Every stage that could break between a reachable port and a working session, each through a different API.
+        if let host = hosts.first {
+            for line in await TLSLab.run(host: host, domain: BareJID(jid).domain) { record(line) }
+        }
+    }
+
+    /// The connection log as plain text, for sharing.
+    public var logText: String {
+        let lines = log.map { "\($0.date.formatted(.iso8601)) \($0.text)" }
+        return (["Mintzo connection log for \(jid)"] + lines).joined(separator: "\n")
+    }
+
+    public func clearLog() {
+        log.removeAll()
+    }
+
+    // MARK: Observation of Martin
+
+    private func observeClient() {
+        client.$state
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] state in
+                onMain { self?.handle(state) }
+            }
+            .store(in: &cancellables)
+
+        let disco = client.module(.disco)
+        // Stream management and client state indication are advertised in the stream features, not in disco#info.
+        let streamFeatures = client.module(.streamFeatures).$streamFeatures
+        disco.$serverDiscoResult
+            .combineLatest(disco.$accountDiscoResult, streamFeatures)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] server, account, stream in
+                var features = server.features + account.features
+                if stream.contains(.sm) { features.append("urn:xmpp:sm:3") }
+                if stream.contains(.csi) { features.append("urn:xmpp:csi:0") }
+                onMain { self?.capabilities = ServerCapabilities(features: features) }
+            }
+            .store(in: &cancellables)
+
+        presenceStore.bestPresenceEvents
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] event in
+                onMain { self?.applyPresence(event) }
+            }
+            .store(in: &cancellables)
+
+        omemo?.module.$isReady
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] ready in
+                onMain { self?.omemoReady = ready }
+            }
+            .store(in: &cancellables)
+
+        // `nil` means the list is unknown (not asked for yet, or the stream is down): keep showing the last one.
+        client.module(.blockingCommand).$blockedJids
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] list in
+                let blocked = Set(list.map { $0.description })
+                onMain { self?.blockedJids = blocked }
+            }
+            .store(in: &cancellables)
+
+        client.module(.presence).subscriptionPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] change in
+                let jid = change.jid.bareJid.description
+                onMain {
+                    switch change.action {
+                    case .subscribe: self?.receivedSubscriptionRequest(from: jid)
+                    case .unsubscribed: self?.subscriptionRequests.removeAll { $0 == jid }
+                    }
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func applyPresence(_ event: BestPresenceEvent) {
+        let contact = event.jid.stringValue
+        guard contact != jid else { return }
+        if let presence = event.presence {
+            onlineJids.insert(contact)
+            contactPresence[contact] = ContactPresence(
+                availability: Availability(show: presence.show?.rawValue), status: presence.status)
+        } else {
+            onlineJids.remove(contact)
+            contactPresence[contact] = nil
+        }
+    }
+
+    // MARK: Helpers
+
+    private func record(_ text: String) {
+        logger.info("\(text, privacy: .public)")
+        log.append(LogEntry(date: Date(), text: text))
+        if log.count > 300 { log.removeFirst(log.count - 300) }
+    }
+
+    static func failure(from reason: XMPPClient.State.DisconnectionReason) -> ConnectionFailure {
+        switch reason {
+        case .none: return .connectionLost
+        case .timeout: return .timeout
+        case .sslCertError: return .certificateRejected
+        case .xmlError(let message): return .streamError(message ?? "xml error")
+        case .streamError(let element): return .streamError(element.children.first?.name ?? "stream error")
+        case .authenticationFailure: return .authenticationFailed
+        case .noRouteToServer: return .serverNotFound
+        }
+    }
+
+    private static func describe(_ reason: XMPPClient.State.DisconnectionReason) -> String {
+        switch reason {
+        case .none: return "connection closed"
+        case .timeout: return "timeout"
+        case .sslCertError(let trust):
+            var error: CFError?
+            _ = SecTrustEvaluateWithError(trust, &error)
+            let detail = (error as Error?)?.localizedDescription ?? "unknown reason"
+            return "TLS certificate rejected (\(detail))"
+        case .xmlError(let message): return "XML error (\(message ?? "no details"))"
+        case .streamError(let element): return "stream error (\(element.children.first?.name ?? "unknown"))"
+        case .authenticationFailure(let error): return "authentication failed (\(error.localizedDescription))"
+        case .noRouteToServer: return "no route to server"
+        }
+    }
+}

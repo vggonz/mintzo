@@ -1,4 +1,4 @@
-name: Mintza
+name: Mintzo
 
 options:
   bundleIdPrefix: com.denibol
@@ -18,12 +18,12 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 packages:
-  MintzaCore:
-    path: Packages/MintzaCore
-  MintzaXMPP:
-    path: Packages/MintzaXMPP
-  MintzaCalls:
-    path: Packages/MintzaCalls
+  MintzoCore:
+    path: Packages/MintzoCore
+  MintzoXMPP:
+    path: Packages/MintzoXMPP
+  MintzoCalls:
+    path: Packages/MintzoCalls
   # Products of transitive dependencies are declared here as well so Xcode
   # embeds/links them in the app. Versions must match the local packages.
   # WebRTC and OpenSSL are dynamic frameworks (embedded); libsignal links statically.
@@ -38,24 +38,24 @@ packages:
     exactVersion: 3.6.5000
 
 targets:
-  Mintza:
+  Mintzo:
     type: application
     platform: iOS
     sources:
-      - path: Mintza
+      - path: Mintzo
         excludes:
           - Resources/Info.plist
     dependencies:
-      - package: MintzaCore
-      - package: MintzaXMPP
-      - package: MintzaCalls
+      - package: MintzoCore
+      - package: MintzoXMPP
+      - package: MintzoCalls
       - package: libsignal
       - package: WebRTC
       - package: OpenSSL
     info:
-      path: Mintza/Resources/Info.plist
+      path: Mintzo/Resources/Info.plist
       properties:
-        CFBundleDisplayName: Mintza
+        CFBundleDisplayName: Mintzo
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleLocalizations: [en, es]
@@ -69,15 +69,15 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSCameraUsageDescription: Mintza uses the camera to take photos and for video calls.
-        NSLocalNetworkUsageDescription: Mintza connects to your own XMPP server, which can be on your local network.
-        NSLocationWhenInUseUsageDescription: Mintza uses your location only when you choose to share it in a chat.
-        NSMicrophoneUsageDescription: Mintza uses the microphone for voice messages and calls.
-        NSPhotoLibraryAddUsageDescription: Mintza saves received photos and videos to your library when you ask it to.
+        NSCameraUsageDescription: Mintzo uses the camera to take photos and for video calls.
+        NSLocalNetworkUsageDescription: Mintzo connects to your own XMPP server, which can be on your local network.
+        NSLocationWhenInUseUsageDescription: Mintzo uses your location only when you choose to share it in a chat.
+        NSMicrophoneUsageDescription: Mintzo uses the microphone for voice messages and calls.
+        NSPhotoLibraryAddUsageDescription: Mintzo saves received photos and videos to your library when you ask it to.
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.denibol.mintza
-        PRODUCT_NAME: Mintza
+        PRODUCT_BUNDLE_IDENTIFIER: com.denibol.mintzo
+        PRODUCT_NAME: Mintzo
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic

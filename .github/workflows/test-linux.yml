@@ -20,6 +20,6 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install system dependencies
         run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev pkg-config
-      - name: Run MintzaCore tests
-        working-directory: Packages/MintzaCore
+      - name: Run MintzoCore tests
+        working-directory: Packages/MintzoCore
         run: swift test

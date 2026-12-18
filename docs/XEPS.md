@@ -4,7 +4,7 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 
 | Area | XEP / RFC | Source | Status |
 |---|---|---|---|
-| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-1/-SHA-256, DirectTLS 0368 + STARTTLS (TLS 1.2/1.3 through OpenSSL) | Martin + MintzaTLS | 🟨 awaiting device test |
+| XMPP core | RFC 6120/6121, SASL SCRAM-SHA-1/-SHA-256, DirectTLS 0368 + STARTTLS (TLS 1.2/1.3 through OpenSSL) | Martin + MintzoTLS | 🟨 awaiting device test |
 | Stream Management | 0198 | Martin | 🟨 awaiting device test |
 | Client State Indication | 0352 | Martin | 🟨 awaiting device test |
 | Message Carbons | 0280 | Martin | 🟨 awaiting device test |
@@ -16,28 +16,28 @@ Legend: ⬜ pending · 🟨 in progress · ✅ done
 | Receipts / markers | 0184 / 0333 | Martin | 🟨 awaiting device test |
 | Avatars | 0084 / 0292 | Martin | 🟨 0084 compiled; awaiting device test (vCard fallbacks not planned) |
 | MUC | 0045 | Martin + `RoomService` | 🟨 compiled; awaiting device test |
-| Bookmarks | 0402 | Martin + `MintzaBookmarksModule` | 🟨 compiled; awaiting device test |
+| Bookmarks | 0402 | Martin + `MintzoBookmarksModule` | 🟨 compiled; awaiting device test |
 | Direct invitations | 0249 | Martin | 🟨 compiled; awaiting device test |
 | occupant-id | 0421 | Custom | 🟨 compiled; awaiting device test |
-| **Reactions** | **0444** (+ hints 0334) | **Custom** (`MintzaMessageModule`) | 🟨 written; awaiting device test |
+| **Reactions** | **0444** (+ hints 0334) | **Custom** (`MintzoMessageModule`) | 🟨 written; awaiting device test |
 | **OMEMO** (1:1) | **0384 v0.3 (legacy)** | MartinOMEMO + custom stores | 🟨 written; awaiting device test |
 | OMEMO (groups) | 0384 v0.3 | MartinOMEMO + custom stores + `RoomDirectory` | 🟨 written; awaiting device test |
 | **HTTP Upload** | **0363** + OOB 0066 | Martin (`HttpFileUploadModule`) + `FileTransfer` | 🟨 written; awaiting device test |
-| Encrypted files | `aesgcm://` | Custom (`FileTransfer` + `AESGCM` from `MintzaTLS`) | 🟨 written; awaiting device test |
+| Encrypted files | `aesgcm://` | Custom (`FileTransfer` + `AESGCM` from `MintzoTLS`) | 🟨 written; awaiting device test |
 | **Calls** | **Jingle 0166, RTP 0167, ICE-UDP 0176, DTLS-SRTP 0320** | Martin (signaling) + WebRTC + CallKit | 🟨 compiled; awaiting device test |
 | Call initiation | JMI 0353 | Martin + `CallSignalGate` | 🟨 compiled; awaiting device test |
 | STUN/TURN | External Service Discovery 0215 | Martin (`ExternalServiceDiscoveryModule`) + `IceServerURL` | 🟨 compiled; awaiting device test |
 | Push | 0357 | Martin + fpush (server) | ⬜ (activation blocked: paid account; see `docs/PUSH.md`) |
-| Message actions | Corrections 0308, retraction 0424 (v1) + fallback 0428, moderation 0425 | Custom (`MintzaMessageModule`, `RoomService.moderate`) | 🟨 written; awaiting device test |
-| Replies | 0461 + fallback 0428 | Custom (`MintzaMessageModule`, `Replies.swift`) | 🟨 written; awaiting device test |
+| Message actions | Corrections 0308, retraction 0424 (v1) + fallback 0428, moderation 0425 | Custom (`MintzoMessageModule`, `RoomService.moderate`) | 🟨 written; awaiting device test |
+| Replies | 0461 + fallback 0428 | Custom (`MintzoMessageModule`, `Replies.swift`) | 🟨 written; awaiting device test |
 | Search and links | Local FTS5 index; no XEP | `ChatStore.search`, `MessageText.links` | 🟨 written; awaiting device test |
 | Own status | RFC 6121 `show` + `status` (availability and status message, replayed after a reconnect) | Martin (`PresenceModule`) + `OwnStatus` | 🟨 written; awaiting a CI build and device test |
 | Contact status | RFC 6121 presence shown in the chat list, chat header and contact info | `ContactPresence` | 🟨 written; awaiting a CI build and device test |
-| vCard profile | 0054 `vcard-temp` and 0292 vCard 4 (own card editor, contact info) | Custom (`MintzaVCardModule`, `ContactCard`) | 🟨 written; awaiting a CI build and device test |
-| Entity time | 0202 (shown in contact info; answers only when "Share my local time" is on, off by default) | Custom (`MintzaTimeModule`, `EntityTime`) | 🟨 written; awaiting a CI build and device test |
-| Account registration | 0077 In-Band Registration: sign up (simple and data forms), change password, delete account | Custom (`MintzaRegistrationModule`, `AccountRegistrar`) | 🟨 written; awaiting a CI build and device test (CAPTCHA and out-of-band forms are not supported) |
-| Archive preferences | 0313 §6 default archiving policy (everything, contacts only, nothing) | Custom (`MintzaArchivePrefsModule`, `XMPPAccountSession+Profile`) | 🟨 written; awaiting a CI build and device test (only when the server offers it) |
-| Group administration | 0045 §9 affiliations (owner, admin, member, ban), §10 room configuration, kick, destroy | Custom (`RoomService+Admin`, `MintzaMucModule`, `RoomSettings`) | 🟨 written; awaiting a CI build and device test (what is offered depends on the room's owner and server) |
+| vCard profile | 0054 `vcard-temp` and 0292 vCard 4 (own card editor, contact info) | Custom (`MintzoVCardModule`, `ContactCard`) | 🟨 written; awaiting a CI build and device test |
+| Entity time | 0202 (shown in contact info; answers only when "Share my local time" is on, off by default) | Custom (`MintzoTimeModule`, `EntityTime`) | 🟨 written; awaiting a CI build and device test |
+| Account registration | 0077 In-Band Registration: sign up (simple and data forms), change password, delete account | Custom (`MintzoRegistrationModule`, `AccountRegistrar`) | 🟨 written; awaiting a CI build and device test (CAPTCHA and out-of-band forms are not supported) |
+| Archive preferences | 0313 §6 default archiving policy (everything, contacts only, nothing) | Custom (`MintzoArchivePrefsModule`, `XMPPAccountSession+Profile`) | 🟨 written; awaiting a CI build and device test (only when the server offers it) |
+| Group administration | 0045 §9 affiliations (owner, admin, member, ban), §10 room configuration, kick, destroy | Custom (`RoomService+Admin`, `MintzoMucModule`, `RoomSettings`) | 🟨 written; awaiting a CI build and device test (what is offered depends on the room's owner and server) |
 | Optional | OMEMO 2 | — | ⬜ |
 
 ## Conversations parity
@@ -49,7 +49,7 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 |---|---|---|---|---|
 | 0030 | Service Discovery | Martin | 3 | 🟨 awaiting device test |
 | 0045 | Multi-User Chat | Martin + `RoomService` | 5 | 🟨 compiled; awaiting device test |
-| 0048 / 0402 | Bookmarks (legacy `storage:bookmarks` and PEP Native Bookmarks) | Martin (`PEPBookmarksModule`) + `MintzaBookmarksModule` | 5 | 🟨 compiled; awaiting device test |
+| 0048 / 0402 | Bookmarks (legacy `storage:bookmarks` and PEP Native Bookmarks) | Martin (`PEPBookmarksModule`) + `MintzoBookmarksModule` | 5 | 🟨 compiled; awaiting device test |
 | 0084 | User Avatar (vCard4 0292 as fallback) | Martin (`PEPUserAvatarModule`) + `AvatarService` | 4 | 🟨 compiled; awaiting device test |
 | 0115 | Entity Capabilities | Martin | 3 | 🟨 awaiting device test |
 | 0163 | Personal Eventing Protocol | Martin (PubSub) | 4 | 🟨 used by avatars, bookmarks and OMEMO; awaiting device test |
@@ -67,17 +67,17 @@ describes. Martin 3.2.4 coverage was checked in its source; "Custom" means we im
 | 0313 | Message Archive Management | Martin | 4 | 🟨 awaiting device test |
 | 0333 | Chat Markers | Martin | 4 | 🟨 awaiting device test |
 | 0352 | Client State Indication | Martin | 3 | 🟨 awaiting device test |
-| 0425 | Message Moderation (MUC) | Custom (Martin only has the old moderation protocol): IQ from `RoomService.moderate`, notice parsed by `MintzaMessageModule` | 5 | 🟨 written; awaiting device test (offered only in rooms that advertise `urn:xmpp:message-moderate:1` when we are moderator) |
-| 0308 | Last Message Correction | Custom (`MintzaMessageModule`, `ChatStore+MessageActions`) | 4 | 🟨 written; awaiting device test (the last message we sent; OMEMO chats re-encrypt the correction) |
-| 0424 | Message Retraction (v1, `urn:xmpp:message-retract:1`) + fallback 0428 | Custom (`MintzaMessageModule`, `ChatStore+MessageActions`) | 4 | 🟨 written; awaiting device test (own messages; tombstones from the archive and moderation notices are applied) |
-| 0461 | Message Replies (`urn:xmpp:reply:0`) + fallback 0428 | Custom (`MintzaMessageModule`, `Replies.swift`, `ChatStore.fetchReplyContexts`) | 4 | 🟨 written; awaiting device test (text messages; the reference to the message stays in the clear in OMEMO chats) |
+| 0425 | Message Moderation (MUC) | Custom (Martin only has the old moderation protocol): IQ from `RoomService.moderate`, notice parsed by `MintzoMessageModule` | 5 | 🟨 written; awaiting device test (offered only in rooms that advertise `urn:xmpp:message-moderate:1` when we are moderator) |
+| 0308 | Last Message Correction | Custom (`MintzoMessageModule`, `ChatStore+MessageActions`) | 4 | 🟨 written; awaiting device test (the last message we sent; OMEMO chats re-encrypt the correction) |
+| 0424 | Message Retraction (v1, `urn:xmpp:message-retract:1`) + fallback 0428 | Custom (`MintzoMessageModule`, `ChatStore+MessageActions`) | 4 | 🟨 written; awaiting device test (own messages; tombstones from the archive and moderation notices are applied) |
+| 0461 | Message Replies (`urn:xmpp:reply:0`) + fallback 0428 | Custom (`MintzoMessageModule`, `Replies.swift`, `ChatStore.fetchReplyContexts`) | 4 | 🟨 written; awaiting device test (text messages; the reference to the message stays in the clear in OMEMO chats) |
 | Voice messages | Recorded audio sent as a file | UI + HTTP Upload | 8 | 🟨 written; awaiting device test |
 | Location sharing | `geo:` URI in the message body (RFC 5870) | Custom (`GeoURI`, `LocationProvider`) | 8 | 🟨 written; awaiting device test |
 | Multiple accounts | One session per account, unified chat list | Custom | 11 | ⬜ |
 | Channel search | search.jabber.network | Custom | 12 | ⬜ |
 | Dynamic tags | Roster groups shown as tags | UI | 12 | ⬜ |
 | iOS Contacts integration | Match address-book entries with roster contacts | UI | 12 | ⬜ |
-| SASL channel binding | SCRAM-*-PLUS (0440 / RFC 9266): Martin offers SHA-1/-256 only, so this needs a custom SASL mechanism and the TLS exporter, which the OpenSSL engine in `MintzaTLS` can provide (`SSL_export_keying_material`) | **Custom** | 12 | ⬜ |
+| SASL channel binding | SCRAM-*-PLUS (0440 / RFC 9266): Martin offers SHA-1/-256 only, so this needs a custom SASL mechanism and the TLS exporter, which the OpenSSL engine in `MintzoTLS` can provide (`SSL_export_keying_material`) | **Custom** | 12 | ⬜ |
 | 0027 | Current Jabber OpenPGP Usage (legacy, superseded by OMEMO) | **Custom** (needs a PGP library) | 12 | ⬜ |
 | UnifiedPush | Android only | — | — | not applicable |
 

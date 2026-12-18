@@ -1,6 +1,6 @@
 # Push notifications (prepared, not active)
 
-Mintza has no push yet. A free Apple ID cannot use the *Push Notifications* capability, so there is no APNs token to
+Mintzo has no push yet. A free Apple ID cannot use the *Push Notifications* capability, so there is no APNs token to
 register, and the app is suspended in the background: messages arrive when the app is opened (the connection resumes
 through Stream Management and the archive fills the gaps through MAM), and local notifications appear only while the
 app runs. This document lists what changes the day a paid developer account is available.
@@ -8,7 +8,7 @@ app runs. This document lists what changes the day a paid developer account is a
 ## How push works for XMPP (XEP-0357)
 
 ```
- iPhone ──APNs token──▶ Mintza ──<enable/> IQ──▶ XMPP server ──publish──▶ app server (fpush) ──▶ APNs ──▶ iPhone
+ iPhone ──APNs token──▶ Mintzo ──<enable/> IQ──▶ XMPP server ──publish──▶ app server (fpush) ──▶ APNs ──▶ iPhone
 ```
 
 1. The app asks iOS for a device token (`UIApplication.registerForRemoteNotifications`).
@@ -30,12 +30,12 @@ filtered pushes), so the server side of step 3 exists. Settings → Server featu
 | APNs authentication key (`.p8`) | Apple → server | One key serves every app of the team |
 | App server | Your server | [fpush](https://github.com/monal-im/fpush) (monal-im): XEP-0114 component, APNs and FCM modules. It must be reachable by the XMPP server as a component (same host or a private link: the component link is not encrypted) |
 | `aps-environment` entitlement | `project.yml` | `development` for sideloaded builds, `production` for TestFlight/App Store |
-| Enable/disable IQs | `MintzaXMPP` | Martin has a XEP-0357 module (`PushNotificationsModule`); wire it to the token callbacks and send `<disable/>` on sign-out |
+| Enable/disable IQs | `MintzoXMPP` | Martin has a XEP-0357 module (`PushNotificationsModule`); wire it to the token callbacks and send `<disable/>` on sign-out |
 | Server-side XMPP configuration | Server | Tigase: push component and the app server added as a trusted push service; Prosody: `mod_cloud_notify` |
 
 ## What changes in the app
 
-1. **Entitlements and capability:** add `aps-environment`; the bundle ID `com.denibol.mintza` must be registered with the
+1. **Entitlements and capability:** add `aps-environment`; the bundle ID `com.denibol.mintzo` must be registered with the
    Push Notifications capability.
 2. **Token and enable:** `AppDelegate` callbacks for the token; the session enables push after authentication and when the
    token changes, and disables it on sign-out. Keep the feature behind a switch in Settings so it can be turned off.

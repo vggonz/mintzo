@@ -57,7 +57,7 @@ jobs:
       - name: Resolve packages
         run: |
           xcodebuild -resolvePackageDependencies \
-            -project Mintza.xcodeproj -scheme Mintza \
+            -project Mintzo.xcodeproj -scheme Mintzo \
             -clonedSourcePackagesDirPath .build/SourcePackages
 
       - name: Archive (unsigned)
@@ -65,10 +65,10 @@ jobs:
           set -o pipefail
           mkdir -p build
           xcodebuild archive \
-            -project Mintza.xcodeproj -scheme Mintza \
+            -project Mintzo.xcodeproj -scheme Mintzo \
             -configuration "${{ inputs.configuration }}" \
             -destination 'generic/platform=iOS' \
-            -archivePath build/Mintza.xcarchive \
+            -archivePath build/Mintzo.xcarchive \
             -clonedSourcePackagesDirPath .build/SourcePackages \
             -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -77,13 +77,13 @@ jobs:
       - name: Package IPA
         run: |
           mkdir -p build/ipa/Payload
-          cp -R build/Mintza.xcarchive/Products/Applications/Mintza.app build/ipa/Payload/
-          (cd build/ipa && zip -qry ../Mintza-unsigned.ipa Payload)
+          cp -R build/Mintzo.xcarchive/Products/Applications/Mintzo.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../Mintzo-unsigned.ipa Payload)
           {
-            echo "### Mintza-unsigned.ipa"
-            echo "Size: $(du -h build/Mintza-unsigned.ipa | cut -f1)"
+            echo "### Mintzo-unsigned.ipa"
+            echo "Size: $(du -h build/Mintzo-unsigned.ipa | cut -f1)"
             echo '```'
-            ls -1 build/ipa/Payload/Mintza.app/Frameworks 2>/dev/null || echo "(no embedded frameworks)"
+            ls -1 build/ipa/Payload/Mintzo.app/Frameworks 2>/dev/null || echo "(no embedded frameworks)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -95,8 +95,8 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v6
         with:
-          name: Mintza-unsigned-ipa
-          path: build/Mintza-unsigned.ipa
+          name: Mintzo-unsigned-ipa
+          path: build/Mintzo-unsigned.ipa
           retention-days: 3
           if-no-files-found: error
 

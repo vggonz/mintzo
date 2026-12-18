@@ -48,7 +48,7 @@ jobs:
           set -o pipefail
           mkdir -p build
           xcodebuild build \
-            -project Mintza.xcodeproj -scheme Mintza \
+            -project Mintzo.xcodeproj -scheme Mintzo \
             -configuration Debug \
             -destination 'generic/platform=iOS' \
             -clonedSourcePackagesDirPath .build/SourcePackages \
@@ -72,8 +72,8 @@ jobs:
             echo "== errors =="
             grep -E "error:" build/xcodebuild.log | sort -u | head -150 || true
             echo
-            echo "== warnings in Mintza sources =="
-            grep -E "(Mintza|Packages/Mintza[A-Za-z]+)/.*warning:" build/xcodebuild.log | sort -u | head -100 || true
+            echo "== warnings in Mintzo sources =="
+            grep -E "(Mintzo|Packages/Mintzo[A-Za-z]+)/.*warning:" build/xcodebuild.log | sort -u | head -100 || true
           } > "$out/summary.txt"
           gzip -c build/xcodebuild.log > "$out/xcodebuild.log.gz" || true
           cd "$out"

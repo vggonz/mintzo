@@ -1,8 +1,8 @@
-# Mintza
+# Mintzo
 
 Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://github.com/monal-im/), built on open XMPP standards.
 
-- **Bundle ID:** `com.denibol.mintza`
+- **Bundle ID:** `com.denibol.mintzo`
 - **UI languages:** English · Spanish
 - **License:** AGPL-3.0 (see `LICENSE`)
 
@@ -43,13 +43,13 @@ The goal is feature parity with [Conversations](https://conversations.im/); see 
 ## Layout
 
 ```
-project.yml            # XcodeGen → Mintza.xcodeproj (generated, not committed)
-Mintza/                # SwiftUI app
+project.yml            # XcodeGen → Mintzo.xcodeproj (generated, not committed)
+Mintzo/                # SwiftUI app
 Packages/
-  MintzaCore/          # Domain + SQLite (GRDB). Pure Swift: tested on Linux
-  MintzaTLS/           # OpenSSL TLS 1.2/1.3 client engine. Tested on Linux
-  MintzaXMPP/          # Martin + MartinOMEMO + custom modules
-  MintzaCalls/         # Jingle ↔ WebRTC, CallKit
+  MintzoCore/          # Domain + SQLite (GRDB). Pure Swift: tested on Linux
+  MintzoTLS/           # OpenSSL TLS 1.2/1.3 client engine. Tested on Linux
+  MintzoXMPP/          # Martin + MartinOMEMO + custom modules
+  MintzoCalls/         # Jingle ↔ WebRTC, CallKit
 .github/workflows/     # On-demand CI (workflow_dispatch)
 docs/                  # Architecture, XEPs, push plan, sideloading, CI budget
 scripts/               # Local utilities
@@ -59,7 +59,7 @@ scripts/               # Local utilities
 
 There is no local Xcode. The workflow is:
 
-1. **MintzaCore** and **MintzaTLS** are built and tested on Linux with Docker (free):
+1. **MintzoCore** and **MintzoTLS** are built and tested on Linux with Docker (free):
    ```sh
    ./scripts/test-core.sh
    ./scripts/test-tls.sh

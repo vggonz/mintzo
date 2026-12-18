@@ -1,0 +1,112 @@
+import XCTest
+@testable import MintzoCore
+
+final class PresentationTests: XCTestCase {
+    private var calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    // MARK: AvatarStyle
+
+    func testInitialsFromNamesAndJids() {
+        XCTAssertEqual(AvatarStyle.initials(from: "Alice Martin"), "AM")
+        XCTAssertEqual(AvatarStyle.initials(from: "alice@example.org"), "A")
+        XCTAssertEqual(AvatarStyle.initials(from: "alice.martin@example.org"), "AM")
+        XCTAssertEqual(AvatarStyle.initials(from: "Weekend hike with friends"), "WH")
+        XCTAssertEqual(AvatarStyle.initials(from: "  "), "?")
+        XCTAssertEqual(AvatarStyle.initials(from: "éric"), "É")
+    }
+
+    func testPaletteIndexIsStableAndCaseInsensitive() {
+        let index = AvatarStyle.paletteIndex(for: "alice@example.org")
+        XCTAssertEqual(index, AvatarStyle.paletteIndex(for: "Alice@Example.org"))
+        XCTAssertTrue((0..<AvatarStyle.paletteSize).contains(index))
+        // Pinned value: the palette slot must never change between releases.
+        XCTAssertEqual(AvatarStyle.paletteIndex(for: "alice@example.org"), 1)
+    }
+
+    // MARK: MessageTimeline
+
+    private func row(
+        _ id: Int64, at minutes: Double, _ direction: MessageDirection = .incoming,
+        nick: String? = nil, base: Date? = nil, retracted: Bool = false
+    ) -> MessageRow {
+        let start = base ?? Date(timeIntervalSince1970: 1_700_000_000)
+        return MessageRow(message: Message(
+            id: id, conversationId: 1, stanzaId: "m\(id)", senderJid: nick.map { "room/\($0)" } ?? "bob@example.org",
+            senderNick: nick, direction: direction, body: "hi", sentAt: start.addingTimeInterval(minutes * 60),
+            status: .delivered, isRetracted: retracted))
+    }
+
+    private func positions(_ entries: [TimelineEntry]) -> [ClusterPosition] {
+        entries.compactMap { if case .message(let m) = $0 { return m.position } else { return nil } }
+    }
+
+    func testClustersConsecutiveMessagesAndSplitsOnGapAndDirection() {
+        let rows = [
+            row(1, at: 0), row(2, at: 1), row(3, at: 2),
+            row(4, at: 3, .outgoing),
+            row(5, at: 30),
+        ]
+        let entries = MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar)
+        XCTAssertEqual(positions(entries), [.first, .middle, .last, .single, .single])
+    }
+
+    func testInsertsOneSeparatorPerDay() {
+        let rows = [row(1, at: 0), row(2, at: 60 * 24), row(3, at: 60 * 24 + 1)]
+        let entries = MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar)
+        let separators = entries.filter { if case .daySeparator = $0 { return true } else { return false } }
+        XCTAssertEqual(separators.count, 2)
+        guard case .daySeparator = entries.first else { return XCTFail("starts with a separator") }
+        XCTAssertEqual(Set(entries.map(\.id)).count, entries.count, "entry ids must be unique")
+    }
+
+    func testGroupRunsSplitBySenderAndShowNameOnFirstIncoming() {
+        let rows = [
+            row(1, at: 0, nick: "Bea"), row(2, at: 1, nick: "Bea"),
+            row(3, at: 2, nick: "Carlos"),
+            row(4, at: 3, .outgoing),
+        ]
+        let entries = MessageTimeline.build(rows: rows, isGroup: true, calendar: calendar)
+        XCTAssertEqual(positions(entries), [.first, .last, .single, .single])
+        let names = entries.compactMap { entry -> Bool? in
+            if case .message(let m) = entry { return m.showsSenderName } else { return nil }
+        }
+        XCTAssertEqual(names, [true, false, true, false])
+    }
+
+    func testRetractedMessagesBreakRuns() {
+        let rows = [row(1, at: 0), row(2, at: 1, retracted: true), row(3, at: 2)]
+        let entries = MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar)
+        XCTAssertEqual(positions(entries), [.single, .single, .single])
+    }
+
+    // MARK: DemoSeeder
+
+    func testDemoSeederProducesRepresentativeData() async throws {
+        let store = ChatStore(database: try MintzoDatabase.inMemory())
+        let account = try await DemoSeeder.seed(into: store)
+
+        var iterator = store.conversationListStream(accountId: account.id!).makeAsyncIterator()
+        let first = try await iterator.next()
+        let items = try XCTUnwrap(first)
+        XCTAssertEqual(items.count, 4)
+        XCTAssertEqual(items.first?.conversation.kind, .groupchat, "pinned group first")
+        XCTAssertEqual(items.first?.conversation.isPinned, true)
+        XCTAssertEqual(items.map(\.conversation.unreadCount).reduce(0, +), 5)
+        XCTAssertTrue(items.contains { $0.conversation.isMuted() })
+        XCTAssertTrue(items.contains { $0.conversation.omemoEnabled })
+
+        let hike = try XCTUnwrap(items.first?.conversation)
+        let rows = try await store.messageRows(conversationId: hike.id!, myKey: account.jid)
+        let reacted = try XCTUnwrap(rows.first { !$0.reactions.isEmpty })
+        XCTAssertEqual(reacted.reactions.first?.count, 2)
+        XCTAssertTrue(reacted.reactions.contains { $0.reactedByMe })
+
+        let bob = try XCTUnwrap(items.first { $0.conversation.jid == "bob@mintzo.demo" }?.conversation)
+        let bobRows = try await store.messageRows(conversationId: bob.id!, myKey: account.jid)
+        XCTAssertEqual(bobRows.first?.attachments.first?.mimeType, "image/jpeg")
+    }
+}

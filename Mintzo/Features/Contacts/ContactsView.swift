@@ -1,0 +1,235 @@
+import MintzoCore
+import SwiftUI
+
+struct ContactsView: View {
+    let model: AppModel
+    @State private var searchText = ""
+    @State private var showsAddContact = false
+    @State private var contactToRemove: Contact?
+    @State private var contactToInspect: Contact?
+
+    private var filtered: [Contact] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return model.contacts }
+        return model.contacts.filter {
+            $0.displayName.localizedCaseInsensitiveContains(query) || $0.jid.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !model.subscriptionRequests.isEmpty {
+                    Section("Requests") {
+                        ForEach(model.subscriptionRequests, id: \.self) { jid in
+                            RequestRow(model: model, jid: jid)
+                        }
+                    }
+                }
+                Section {
+                    ForEach(filtered) { contact in
+                        NavigationLink(value: contact.jid) {
+                            contactRow(contact)
+                        }
+                        .contextMenu {
+                            Button { contactToInspect = contact } label: {
+                                Label("Contact info", systemImage: "person.crop.circle")
+                            }
+                        }
+                        .swipeActions(edge: .leading) {
+                            if model.supportsBlocking && !model.isDemo {
+                                if model.isBlocked(contact.jid) {
+                                    Button { Task { await model.unblock(jid: contact.jid) } } label: {
+                                        Label("Unblock", systemImage: "hand.raised.slash")
+                                    }
+                                    .tint(.blue)
+                                } else {
+                                    Button { Task { await model.block(jid: contact.jid) } } label: {
+                                        Label("Block", systemImage: "hand.raised")
+                                    }
+                                    .tint(.orange)
+                                }
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            if !model.isDemo {
+                                Button(role: .destructive) {
+                                    contactToRemove = contact
+                                } label: {
+                                    Label("Remove", systemImage: "person.badge.minus")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Contacts")
+            .searchable(text: $searchText, prompt: Text("Search contacts"))
+            .toolbar {
+                if !model.isDemo {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showsAddContact = true } label: { Image(systemName: "person.badge.plus") }
+                            .accessibilityLabel(Text("Add contact"))
+                    }
+                }
+            }
+            .overlay {
+                if model.contacts.isEmpty && model.subscriptionRequests.isEmpty {
+                    ContentUnavailableView(
+                        "No contacts yet", systemImage: "person.2",
+                        description: Text("Your contacts appear here once the server sends your roster."))
+                }
+            }
+            .navigationDestination(for: String.self) { jid in
+                ChatLoaderView(model: model, jid: jid, title: model.contacts.first { $0.jid == jid }?.displayName)
+            }
+            .sheet(isPresented: $showsAddContact) {
+                AddContactSheet(model: model)
+            }
+            .sheet(item: $contactToInspect) { contact in
+                NavigationStack {
+                    ContactProfileView(model: model, jid: contact.jid, name: contact.displayName)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { contactToInspect = nil }
+                            }
+                        }
+                }
+            }
+            .confirmationDialog(
+                "Remove this contact?", isPresented: Binding(
+                    get: { contactToRemove != nil }, set: { if !$0 { contactToRemove = nil } }),
+                titleVisibility: .visible, presenting: contactToRemove
+            ) { contact in
+                Button("Remove", role: .destructive) {
+                    Task { await model.removeContact(jid: contact.jid) }
+                }
+            } message: { contact in
+                Text("\(contact.displayName) will no longer see your presence and you won't see theirs.")
+            }
+        }
+    }
+
+    private func contactRow(_ contact: Contact) -> some View {
+        let presence = model.presence(of: contact.jid)
+        return HStack(spacing: 12) {
+            AvatarView(
+                name: contact.displayName, seed: contact.jid, size: 44,
+                isOnline: model.onlineJids.contains(contact.jid), availability: presence?.availability)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: contact.displayName).font(.headline)
+                Text(verbatim: contact.jid).font(.subheadline).foregroundStyle(.secondary)
+                if let line = presence?.summary {
+                    Text(verbatim: line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if contact.ask {
+                    Text("Waiting for approval").font(.caption).foregroundStyle(.orange)
+                }
+                if model.isBlocked(contact.jid) {
+                    Text("Blocked").font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct RequestRow: View {
+    let model: AppModel
+    let jid: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AvatarView(name: jid, seed: jid, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: jid).font(.headline).lineLimit(1)
+                Text("Wants to see your presence").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Task { await model.declineSubscriptionRequest(from: jid) }
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .accessibilityLabel(Text("Decline"))
+            Button {
+                Task { await model.acceptSubscriptionRequest(from: jid) }
+            } label: {
+                Image(systemName: "checkmark")
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityLabel(Text("Accept"))
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct AddContactSheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var name = ""
+    @State private var errorText: String?
+    @State private var isAdding = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("user@example.org", text: $address)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                    TextField("Name (optional)", text: $name)
+                } header: {
+                    Text("Address")
+                } footer: {
+                    if let errorText {
+                        Text(verbatim: errorText).foregroundStyle(.red)
+                    } else {
+                        Text("They are asked to share their presence with you. Chats work even before they accept.")
+                    }
+                }
+            }
+            .navigationTitle("Add contact")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") { Task { await add() } }
+                        .disabled(isAdding || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func add() async {
+        let jid: JID
+        do {
+            jid = try LoginAddress.parse(address)
+        } catch LoginAddressError.missingUser {
+            errorText = String(localized: "The address must look like user@server.")
+            return
+        } catch {
+            errorText = String(localized: "That doesn't look like a valid address.")
+            return
+        }
+        guard jid.bareString != model.myJid else {
+            errorText = String(localized: "That's your own address.")
+            return
+        }
+        isAdding = true
+        defer { isAdding = false }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if await model.addContact(jid: jid.bareString, name: trimmedName.isEmpty ? nil : trimmedName) {
+            dismiss()
+        }
+    }
+}
+
