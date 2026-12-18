@@ -185,13 +185,16 @@ Decided once, whatever the layout:
   certificate manager already issues and renews (step 2 below); the alternative is a separate certbot certificate for
   that name alone with a deploy hook, which keeps its renewals apart from Snikket's. Layout B has its own certificate
   and hook.
-- **APNs credential** (Linux is enough). In the Apple developer portal register the App ID `com.denibol.mintzo` with Push
-  Notifications, then create an *Apple Push Notification service SSL (Sandbox & Production)* certificate for it using a
-  CSR made with `openssl req -new -newkey rsa:2048 -nodes -keyout apns.key -out apns.csr`. Convert the downloaded file
+- **APNs credential** (Linux is enough; it is configured in the developer portal, not in App Store Connect). In
+  developer.apple.com/account → Certificates, IDs & Profiles → Identifiers, open `com.denibol.mintzo`, tick *Push
+  Notifications* and save. Then, under Certificates → **+**, create an *Apple Push Notification service SSL (Sandbox &
+  Production)* certificate for that App ID, uploading a CSR made with
+  `openssl req -new -newkey rsa:2048 -nodes -keyout apns.key -out apns.csr -subj "/CN=Mintzo APNs"`. Convert the downloaded file
   with `openssl x509 -inform der -in aps.cer -out aps.pem` and
-  `openssl pkcs12 -export -inkey apns.key -in aps.pem -out apns.p12`. fpush's `topic` must be the bundle ID of the
-  **signed** app (the SideStore flow may rewrite it). Use `"environment": "sandbox"` for development-signed builds and
-  `"production"` for TestFlight/App Store.
+  `openssl pkcs12 -export -inkey apns.key -in aps.pem -out apns.p12` (a `.p12` made by OpenSSL 3.5 opens fine with the
+  OpenSSL 3.0 in fpush's image). Keep `apns.key` and `apns.p12` private and out of git. fpush's `topic` must be the
+  bundle ID of the **signed** app (the SideStore flow may rewrite it). Use `"environment": "sandbox"` for
+  development-signed builds and `"production"` for TestFlight/App Store. The certificate lasts one year.
 
 ### Layout A: inside the Snikket's Prosody
 
