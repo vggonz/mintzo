@@ -210,8 +210,9 @@ final class AppModel {
         await perform { try await store.setPinned(conversationId: conversationId, pinned) }
     }
 
-    func setMuted(_ muted: Bool, conversationId: Int64) async {
-        let until = muted ? Date().addingTimeInterval(8 * 3600) : nil
+    /// Mutes for the given time, or lifts the mute when `duration` is nil.
+    func setMuted(_ duration: MuteDuration?, conversationId: Int64) async {
+        let until = duration?.end()
         await perform { try await store.setMuted(conversationId: conversationId, until: until) }
     }
 

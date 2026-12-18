@@ -167,14 +167,19 @@ struct GroupInfoView: View {
 
     private var notificationsSection: some View {
         Section {
-            Toggle(isOn: Binding(
-                get: { conversation.isMuted() },
-                set: { muted in
+            Menu {
+                MuteChoices(isMuted: conversation.isMuted()) { duration in
                     guard let id = conversation.id else { return }
-                    Task { await model.setMuted(muted, conversationId: id) }
+                    Task { await model.setMuted(duration, conversationId: id) }
                 }
-            )) {
-                Label("Mute for 8 hours", systemImage: "bell.slash")
+            } label: {
+                HStack {
+                    Label("Mute", systemImage: conversation.isMuted() ? "bell.slash.fill" : "bell.slash")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    (conversation.muteStatus ?? Text("Notifications on"))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

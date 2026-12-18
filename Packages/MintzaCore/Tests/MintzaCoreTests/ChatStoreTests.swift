@@ -194,6 +194,29 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertNil(items.first { $0.conversation.id == bob }?.conversation.draft)
     }
 
+    func testMuteDurationsExpireOnTheirOwnAndForeverSurvivesTheDatabase() async throws {
+        let bob = try await store.ingest(incoming("mu1", at: 0)).message.conversationId
+        let now = Date()
+
+        try await store.setMuted(conversationId: bob, until: MuteDuration.oneWeek.end(from: now))
+        var items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        var conversation = try XCTUnwrap(items.first { $0.conversation.id == bob }?.conversation)
+        XCTAssertTrue(conversation.isMuted(at: now))
+        XCTAssertFalse(conversation.isMuted(at: now.addingTimeInterval(8 * 24 * 3600)))
+        XCTAssertFalse(conversation.isMutedForever(at: now))
+
+        try await store.setMuted(conversationId: bob, until: MuteDuration.forever.end(from: now))
+        items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        conversation = try XCTUnwrap(items.first { $0.conversation.id == bob }?.conversation)
+        XCTAssertTrue(conversation.isMuted(at: now.addingTimeInterval(20 * 365 * 24 * 3600)))
+        XCTAssertTrue(conversation.isMutedForever(at: now))
+
+        try await store.setMuted(conversationId: bob, until: nil)
+        items = try await firstValue(store.conversationListStream(accountId: account.id!))
+        conversation = try XCTUnwrap(items.first { $0.conversation.id == bob }?.conversation)
+        XCTAssertFalse(conversation.isMuted(at: now))
+    }
+
     // MARK: Reactions
 
     func testReactionsReplaceSenderSetAndAggregate() async throws {

@@ -13,7 +13,18 @@ struct ChatView: View {
     @State private var deletion: PendingDeletion?
     @State private var callFailure: CallManager.StartFailure?
     @State private var prependAnchor: (first: String, last: String?)?
+    @State private var isNearBottom = true
     @Environment(\.dismiss) private var dismiss
+
+    private struct ScrollMetrics: Equatable {
+        var contentHeight: CGFloat
+        var distanceFromBottom: CGFloat
+    }
+
+    private var lastEntryIsOutgoing: Bool {
+        if case .message(let item) = viewModel.entries.last { return item.row.message.direction == .outgoing }
+        return false
+    }
 
     /// `focusMessageId` opens the chat scrolled to that message (a search hit).
     init(model: AppModel, conversation: Conversation, focusMessageId: Int64? = nil) {
@@ -42,9 +53,26 @@ struct ChatView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: viewModel.entries.last?.id) { _, newValue in
+            // Stay hidden until the messages are read, so the chat opens already at its end instead of scrolling there.
+            .opacity(viewModel.hasLoaded ? 1 : 0)
+            .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+                ScrollMetrics(
+                    contentHeight: geometry.contentSize.height,
+                    distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
+            } action: { old, new in
+                // Content growing (a new message, an image arriving) doesn't mean the reader moved away from the end.
+                if abs(old.contentHeight - new.contentHeight) < 1 { isNearBottom = new.distanceFromBottom < 200 }
+            }
+            .onChange(of: viewModel.entries.last?.id) { old, newValue in
                 // While a message is being brought into view, the end of the chat must not take the scroll back.
                 guard let newValue, viewModel.scrollTarget == nil else { return }
+                guard old != nil else {
+                    // The chat has just been loaded: land on its newest message without a visible scroll.
+                    withTransaction(Transaction(animation: nil)) { proxy.scrollTo(newValue, anchor: .bottom) }
+                    return
+                }
+                // Someone reading older messages is not pulled away from them by a new arrival.
+                guard isNearBottom || lastEntryIsOutgoing else { return }
                 withAnimation { proxy.scrollTo(newValue, anchor: .bottom) }
             }
             .onChange(of: viewModel.scrollTarget) { scrollToTarget(proxy) }
@@ -281,10 +309,12 @@ struct ChatView: View {
             } else {
                 Button { viewModel.togglePinned() } label: { Label("Pin", systemImage: "pin") }
             }
-            if viewModel.conversation.isMuted() {
-                Button { viewModel.toggleMuted() } label: { Label("Unmute", systemImage: "bell") }
-            } else {
-                Button { viewModel.toggleMuted() } label: { Label("Mute for 8 hours", systemImage: "bell.slash") }
+            Menu {
+                MuteChoices(isMuted: viewModel.conversation.isMuted()) { viewModel.setMuted($0) }
+            } label: {
+                viewModel.conversation.isMuted()
+                    ? Label("Muted", systemImage: "bell.slash.fill")
+                    : Label("Mute", systemImage: "bell.slash")
             }
             if viewModel.model.supportsEncryption && (!viewModel.isGroup || viewModel.canToggleGroupEncryption) {
                 Toggle(isOn: Binding(

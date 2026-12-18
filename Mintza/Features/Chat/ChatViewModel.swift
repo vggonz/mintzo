@@ -14,6 +14,8 @@ final class ChatViewModel {
     /// The conversation as it was when the chat was opened; `conversation` follows later changes.
     private let opened: Conversation
     private(set) var entries: [TimelineEntry] = []
+    /// Whether the stored messages have been read once, so the view can show the chat already in place.
+    private(set) var hasLoaded = false
     private(set) var isLoadingEarlier = false
     /// Whether the contact can receive OMEMO messages; `nil` until known or when it doesn't apply.
     private(set) var peerEncryption: OMEMOPeerStatus?
@@ -141,6 +143,7 @@ final class ChatViewModel {
             {
                 loadedRows = rows.count
                 entries = MessageTimeline.build(rows: rows, isGroup: isGroup)
+                hasLoaded = true
                 editableMessageId = MessageRow.editableMessageId(in: rows)
                 if let editing, !rows.contains(where: { $0.id == editing.id && $0.canEdit }) { cancelEdit() }
                 if let replyingTo {
@@ -161,6 +164,7 @@ final class ChatViewModel {
         } catch is CancellationError {
             return
         } catch {
+            hasLoaded = true
             model.errorMessage = error.localizedDescription
         }
     }
@@ -402,10 +406,9 @@ final class ChatViewModel {
         Task { await model.setPinned(pinned, conversationId: id) }
     }
 
-    func toggleMuted() {
+    func setMuted(_ duration: MuteDuration?) {
         guard let id = conversation.id else { return }
-        let muted = !conversation.isMuted()
-        Task { await model.setMuted(muted, conversationId: id) }
+        Task { await model.setMuted(duration, conversationId: id) }
     }
 
     func setEncryption(_ enabled: Bool) {

@@ -10,6 +10,7 @@ struct ChatListView: View {
     @State private var path = NavigationPath()
     @State private var sheet: ListSheet?
     @State private var busyInvitation: String?
+    @State private var muteTargetId: Int64?
 
     private enum ListSheet: Identifiable {
         case newChat, newGroup, joinGroup
@@ -132,6 +133,15 @@ struct ChatListView: View {
                     JoinGroupSheet(model: model) { jid in open(jid, kind: .groupchat) }
                 }
             }
+            .confirmationDialog(
+                "Mute notifications", isPresented: Binding(
+                    get: { muteTargetId != nil }, set: { if !$0 { muteTargetId = nil } }),
+                titleVisibility: .visible, presenting: muteTargetId
+            ) { id in
+                MuteChoices(isMuted: false) { duration in
+                    Task { await model.setMuted(duration, conversationId: id) }
+                }
+            }
             .task(id: model.pendingChatJid) {
                 guard let jid = model.pendingChatJid else { return }
                 model.pendingChatJid = nil
@@ -179,14 +189,14 @@ struct ChatListView: View {
         .swipeActions(edge: .trailing) {
             if item.conversation.isMuted() {
                 Button {
-                    Task { await model.setMuted(false, conversationId: item.id) }
+                    Task { await model.setMuted(nil, conversationId: item.id) }
                 } label: {
                     Label("Unmute", systemImage: "bell.fill")
                 }
                 .tint(.indigo)
             } else {
                 Button {
-                    Task { await model.setMuted(true, conversationId: item.id) }
+                    muteTargetId = item.id
                 } label: {
                     Label("Mute", systemImage: "bell.slash.fill")
                 }
