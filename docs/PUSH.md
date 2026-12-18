@@ -19,8 +19,10 @@ app runs. This document lists what changes the day a paid developer account is a
 5. iOS wakes the app (or its notification service extension), which reconnects, fetches what is new and shows a
    notification.
 
-The server being used advertises `urn:xmpp:push:0` (and Tigase's `tigase:push:*` features, which include encrypted and
-filtered pushes), so the server side of step 3 exists. Settings → Server features shows the `Push` row.
+The server being used (a Snikket, that is Prosody) advertises `urn:xmpp:push:0` plus the `tigase:push:*` features (encrypted
+and filtered pushes, originally defined by Tigase and implemented by Prosody's `mod_cloud_notify_extensions`, which
+Snikket enables together with `mod_push2`), so the server side of step 3 exists. Settings → Server features shows the
+`Push` row.
 
 ## What is needed
 
@@ -31,7 +33,7 @@ filtered pushes), so the server side of step 3 exists. Settings → Server featu
 | App server | One per app, run by its publisher | [fpush](https://github.com/monal-im/fpush) (monal-im): XEP-0114 component, APNs and FCM modules. See "Who runs the app server" below |
 | `aps-environment` entitlement | `project.yml` | `development` for sideloaded builds, `production` for TestFlight/App Store |
 | Enable/disable IQs | `MintzoXMPP` | Martin has a XEP-0357 module (`PushNotificationsModule`); wire it to the token callbacks and send `<disable/>` on sign-out |
-| Server-side XMPP configuration | Server | Tigase: push component and the app server added as a trusted push service; Prosody: `mod_cloud_notify` |
+| Server-side XMPP configuration | Server | Prosody (Snikket): `mod_cloud_notify` and `mod_cloud_notify_extensions` are already enabled; the app server is added as a component (see below) |
 
 ## Who runs the app server
 
@@ -48,14 +50,38 @@ Other clients do the same, each with its own service:
 
 For Mintzo that means **one** fpush instance under a domain of its own (for example `push.example.org`), with:
 
-- a DNS record, a valid TLS certificate and an open s2s port (5269) for that domain, so that every user's server can reach it;
+- a DNS record, a valid TLS certificate and an open s2s port (5269, or another one published through an SRV record) for
+  that domain, so that every user's server can reach it;
 - fpush connected as an XEP-0114 component to an XMPP server that handles those s2s connections (the component link is
   not encrypted: same host or a private network such as WireGuard).
 
-The simplest layout is a small dedicated stack (fpush plus a minimal Prosody with a single `Component` entry) on its own
-domain, independent of any community server. Hosting the component on an existing server (a Snikket instance, for
-example) is possible in principle but not tested: Snikket loads extra Prosody config from `/snikket/prosody/*.cfg.lua`,
-yet it is not designed for external components, and its certificate would have to cover the component's domain.
+### Layouts with a Snikket server (nothing here has been tried yet)
+
+Snikket's Prosody already owns the s2s port (5269) and runs with host networking. Two layouts avoid a port clash:
+
+1. **Component inside the Snikket Prosody (preferred).** Snikket includes `/snikket/prosody/*.cfg.lua` at the end of its
+   config (`SNIKKET_TWEAK_EXTRA_CONFIG`). A file there declares the external component, which needs no global option:
+
+   ```lua
+   Component "push.chat.example.org"
+       component_secret = "a long random secret"
+   ```
+
+   Prosody accepts XEP-0114 components on port 5347, by default only on `127.0.0.1`. Because the Snikket containers use
+   host networking, an fpush container with `network_mode: host` (or fpush on the host) reaches it on localhost and the
+   unencrypted component link never leaves the machine. Remote servers reach the component through the existing 5269.
+   Needs a DNS record for `push.chat.example.org` and a **certificate that covers it**: Snikket's certificate is set up
+   for its domain and the `groups.` and `share.` subdomains, and Snikket sets `s2s_secure_auth = true`.
+   `SNIKKET_CERTBOT_OPTIONS` may allow an extra name, but that is unverified and Snikket warns that such tweaks can break
+   a setup.
+2. **Dedicated Prosody on another s2s port.** A second small stack (fpush plus a minimal Prosody with the same single
+   `Component` entry) on its own domain, listening on a free port such as 5270, published with an
+   `_xmpp-server._tcp` SRV record (`0 5 5270 host.example.org.`) and a router/firewall rule for that port. Its certificate
+   can be issued with a DNS-01 challenge, so it does not depend on Snikket's web server. A second machine or IP works too.
+
+Snikket also lists `isolate_except_domains = { "push.snikket.net", "push-ios.snikket.net" }` so that *restricted*
+accounts can reach push servers; a restricted account would probably need our domain added there. Regular accounts
+should not be affected.
 
 If the server in use does not advertise `urn:xmpp:push:0`, there is no push for that account whatever the app does.
 
