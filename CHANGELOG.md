@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- One-to-one and group chat with delivery receipts, read markers, typing notifications, replies, edits, deletion,
+  reactions, drafts and message search.
+- OMEMO end-to-end encryption in one-to-one chats and groups, with QR code verification and device management.
+- Voice and video calls with CallKit, including incoming calls while the app is closed.
+- File sharing with HTTP File Upload, encrypted files in OMEMO conversations, voice notes and location sharing.
+- Push notifications through XEP-0357, with a notification service extension that provides the message text,
+  per-conversation grouping and the unread badge.
+- Group notifications read from the room archives without joining the rooms.
+- Room administration and moderation, roster management, profiles and account management.
+- Optional tips as consumable in-app purchases.
+- English and Spanish localization.
+
+[Unreleased]: https://github.com/vggonz/mintzo/commits/main

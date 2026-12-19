@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement or an XMPP extension to support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard or impossible to do today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: How it should work from the user's point of view.
+    validations:
+      required: true
+  - type: input
+    id: xep
+    attributes:
+      label: Related standard
+      description: The XEP or RFC, if the request is about protocol support.
+      placeholder: XEP-0000
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

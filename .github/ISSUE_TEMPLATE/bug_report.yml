@@ -1,0 +1,57 @@
+name: Bug report
+description: Report something that does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report security vulnerabilities here; see the [security policy](https://github.com/vggonz/mintzo/security/policy).
+        Do not include passwords, keys or private message content.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mintzo version and build
+      description: Settings → About → Version.
+    validations:
+      required: true
+  - type: input
+    id: ios
+    attributes:
+      label: iOS version and device
+      placeholder: iOS 26.1, iPhone 15
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: XMPP server software
+      description: For example Prosody, ejabberd or Openfire, with the version if known.
+  - type: input
+    id: other-client
+    attributes:
+      label: Other client involved
+      description: The client of the other party, if the problem concerns a conversation or a call.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics
+      description: |
+        The connection log from Settings → About → Diagnostics, if the problem concerns connection or notifications.
+        It contains no stanzas or credentials, but review it before posting.
+      render: text
