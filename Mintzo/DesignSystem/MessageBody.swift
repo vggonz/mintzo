@@ -6,6 +6,8 @@ import SwiftUI
 struct MessageBody: View {
     let text: String
     let isOutgoing: Bool
+    /// Names the author of a quote, for chats where an address is shown as the name of the person.
+    var authorName: (String) -> String = { $0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -17,7 +19,7 @@ struct MessageBody: View {
                     QuoteFrame(isOutgoing: isOutgoing) {
                         VStack(alignment: .leading, spacing: 1) {
                             if let author {
-                                Text(verbatim: author).font(.caption.weight(.semibold))
+                                Text(verbatim: authorName(author)).font(.caption.weight(.semibold))
                             }
                             if !value.isEmpty {
                                 Text(verbatim: value).font(.caption).lineLimit(8)

@@ -52,6 +52,19 @@ public enum ReplyFallback {
         return (author, lines.joined(separator: "\n"))
     }
 
+    /// How to name the author of a quote in a one-to-one chat. Only two people talk there, so an address written by
+    /// another client (`anna@example.org`, or with a resource) is replaced by the name the contact goes by, or by
+    /// `myName` for the account's own address. Any other author is returned as it is; in a room the address (or
+    /// nickname) is what tells people apart, so this is not meant for rooms.
+    public static func displayAuthor(
+        _ author: String, peerJid: String, peerName: String, myJid: String, myName: String
+    ) -> String {
+        let address = (author.split(separator: "/", maxSplits: 1).first.map(String.init) ?? author).lowercased()
+        if address == peerJid.lowercased() { return peerName }
+        if address == myJid.lowercased() { return myName }
+        return author
+    }
+
     /// Removes a leading "Anna wrote:" line and returns the name in it.
     static func takeAuthor(from lines: inout [String]) -> String? {
         guard let first = lines.first, first.hasSuffix(" wrote:"), first.count > " wrote:".count else { return nil }

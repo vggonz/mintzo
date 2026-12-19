@@ -250,7 +250,7 @@ struct ChatView: View {
         MessageBubbleView(
             item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
             linkPreviews: showsLinkPreviews ? viewModel.model.linkPreviews : nil,
-            peerName: conversation.displayTitle,
+            peerName: conversation.displayTitle, peerJid: conversation.jid, myJid: viewModel.model.myJid,
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
             reactionEmojis: ReactionPalette(encoded: reactionPaletteData).emojis,
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },

@@ -5,6 +5,8 @@ import SwiftUI
 struct ReplyQuoteView: View {
     let context: ReplyContext
     let isOutgoing: Bool
+    /// Names the author, for chats where an address is shown as the name of the person.
+    var authorName: (String) -> String = { $0 }
     var onTap: ((Int64) -> Void)?
 
     var body: some View {
@@ -23,7 +25,7 @@ struct ReplyQuoteView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var author: String? { context.isFromMe ? String(localized: "You") : context.author }
+    private var author: String? { context.isFromMe ? String(localized: "You") : context.author.map(authorName) }
 
     @ViewBuilder
     private var preview: some View {

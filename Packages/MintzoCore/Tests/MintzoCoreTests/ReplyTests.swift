@@ -48,6 +48,19 @@ final class ReplyTests: XCTestCase {
         XCTAssertEqual(bare.text, "just text")
     }
 
+    func testAQuoteInAOneToOneChatNamesThePeopleInsteadOfTheirAddresses() {
+        func name(_ author: String) -> String {
+            ReplyFallback.displayAuthor(
+                author, peerJid: "Anna@example.org", peerName: "Anna B.", myJid: "me@example.org", myName: "You")
+        }
+        XCTAssertEqual(name("anna@example.org"), "Anna B.")
+        XCTAssertEqual(name("anna@example.org/phone"), "Anna B.", "a resource does not matter")
+        XCTAssertEqual(name("me@example.org/laptop"), "You")
+        XCTAssertEqual(name("Anna"), "Anna", "a name already is one")
+        XCTAssertEqual(name("room@muc.example.org/anna@example.org"), "room@muc.example.org/anna@example.org")
+        XCTAssertEqual(name("bob@example.org"), "bob@example.org", "somebody else keeps the address")
+    }
+
     // MARK: Interpreting
 
     private func reply(_ id: String, quote: String? = nil) -> InboundReply {

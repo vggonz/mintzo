@@ -8,8 +8,10 @@ struct MessageBubbleView: View {
     let attachments: AttachmentCoordinator
     /// Present when previews of linked pages are switched on.
     var linkPreviews: LinkPreviews?
-    /// The other side of a one-to-one chat, named in "/me" actions.
+    /// The other side of a one-to-one chat, named in "/me" actions and in quotes.
     var peerName = ""
+    var peerJid = ""
+    var myJid = ""
     var allowsReactions = true
     /// The emojis offered in the long-press menu.
     var reactionEmojis = ReactionPalette.defaultEmojis
@@ -34,6 +36,15 @@ struct MessageBubbleView: View {
     private var actionAuthor: String {
         if isOutgoing { return String(localized: "You") }
         return message.senderNick ?? peerName
+    }
+
+    /// In a one-to-one chat the people in a quote are named; in a room an address or nickname is what tells people apart.
+    private var quoteAuthorName: (String) -> String {
+        guard !isGroup, !peerJid.isEmpty else { return { $0 } }
+        let peerJid = peerJid, peerName = peerName, myJid = myJid, you = String(localized: "You")
+        return {
+            ReplyFallback.displayAuthor($0, peerJid: peerJid, peerName: peerName, myJid: myJid, myName: you)
+        }
     }
 
     var body: some View {
@@ -89,7 +100,7 @@ struct MessageBubbleView: View {
     private var bubble: some View {
         VStack(alignment: .trailing, spacing: 4) {
             if let context = row.replyTo, !message.isRetracted {
-                ReplyQuoteView(context: context, isOutgoing: isOutgoing, onTap: onShowReplied)
+                ReplyQuoteView(context: context, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTap: onShowReplied)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(row.attachments) { attachment in
@@ -108,7 +119,7 @@ struct MessageBubbleView: View {
                     .italic()
                     .multilineTextAlignment(.leading)
             } else if !message.body.isEmpty {
-                MessageBody(text: message.body, isOutgoing: isOutgoing)
+                MessageBody(text: message.body, isOutgoing: isOutgoing, authorName: quoteAuthorName)
                     .task(id: previewURL) { await startLinkPreview() }
                 if let previewURL, let linkPreviews {
                     LinkPreviewCard(url: previewURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
