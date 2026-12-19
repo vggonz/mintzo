@@ -44,6 +44,56 @@ the repository or in GitHub; Xcode has Apple create them the first time and reus
    if it ever leaks.
 7. **Add yourself as an internal tester** (App Store Connect → Users and Access, then TestFlight → Internal Testing →
    a new group) and install the *TestFlight* app on the iPhone.
+8. **Only if the name on your developer account has non-ASCII characters** (á, ñ, ü, ç…): create a local distribution
+   certificate and profile and add three more secrets, as described in the next section. Without it Apple rejects every
+   upload with error 90035 (*Invalid Signature*).
+
+## Signing with a local distribution certificate
+
+Cloud-managed signing has an Xcode bug: when the certificate holder's name contains a non-ASCII character, the export
+passes the signing requirement to `codesign` with that character in decomposed Unicode (`i` + combining accent), while the
+certificate stores it precomposed. The signature then never satisfies its own requirement: `codesign --verify` on the
+exported app says *does not satisfy its designated Requirement* and App Store Connect rejects the upload with 90035 for
+the app binary and each embedded framework. Renaming the account is not a practical fix (existing certificates keep their
+name, and the legal name of an individual account is not freely editable). A certificate created by you is not signed
+through that code path, so it works.
+
+1. **Create a key and a certificate signing request** on any machine with OpenSSL (the private key never leaves it):
+
+   ```sh
+   openssl req -new -newkey rsa:2048 -nodes -keyout mintzo-dist.key -out mintzo-dist.csr \
+     -subj "/emailAddress=<your Apple Account email>/CN=Mintzo Distribution/C=<two-letter country>"
+   ```
+
+2. **Create the certificate**: developer.apple.com → Certificates, Identifiers & Profiles → Certificates → **+** →
+   *Apple Distribution* → upload `mintzo-dist.csr` → download `distribution.cer`.
+3. **Build the `.p12`**. The legacy encryption options are needed because macOS cannot import the default PKCS#12
+   encryption of OpenSSL 3. Choose a password and remember it.
+
+   ```sh
+   openssl x509 -inform der -in distribution.cer -out distribution.pem
+   openssl pkcs12 -export -inkey mintzo-dist.key -in distribution.pem -name "Mintzo Distribution" \
+     -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 -out mintzo-dist.p12
+   ```
+
+4. **Create the provisioning profile**: Profiles → **+** → *App Store Connect* (under Distribution) → App ID
+   `com.denibol.mintzo` → select the certificate from step 2 → a name without accents (e.g. `Mintzo App Store`) →
+   Generate → download the `.mobileprovision`. The App ID must have *Push Notifications* enabled, otherwise the profile
+   lacks `aps-environment` and the export fails.
+5. **Add three repository secrets**:
+
+   | Secret | Value |
+   |---|---|
+   | `DIST_CERT_P12` | `base64 -w0 mintzo-dist.p12` |
+   | `DIST_CERT_PASSWORD` | The password from step 3 |
+   | `DIST_PROFILE` | `base64 -w0 <the downloaded>.mobileprovision` |
+
+The workflow switches to this mode by itself when all three secrets exist (and fails if only some do). The archive step is
+unchanged; the export step then creates a temporary keychain, imports the certificate, checks that the profile matches
+the bundle ID, is an App Store profile and contains the certificate, and signs locally. Keep `mintzo-dist.key` safe: if
+it is lost, revoke the certificate and repeat the steps. Certificate and profile expire after a year; repeat steps 1-5
+(or 4-5 for the profile alone) before then. Apple allows only a few distribution certificates per account, so reuse this
+one rather than creating a new one for every release.
 
 ## Running it
 

@@ -46,6 +46,9 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           ASC_KEY: ${{ secrets.APPSTORE_API_KEY }}
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DIST_P12: ${{ secrets.DIST_CERT_P12 }}
+          DIST_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          DIST_PROFILE: ${{ secrets.DIST_PROFILE }}
           INPUT_VERSION: ${{ inputs.marketing_version }}
           INPUT_BUILD: ${{ inputs.build_number }}
         run: |
@@ -56,6 +59,19 @@ jobs:
           [ -n "$TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
           if [ -n "$missing" ]; then
             echo "::error::Missing repository secrets:$missing (see docs/RELEASING.md)"
+            exit 1
+          fi
+          # The three DIST_* secrets switch the export to a local distribution certificate (see docs/RELEASING.md).
+          dist_set=0
+          [ -z "$DIST_P12" ] || dist_set=$((dist_set + 1))
+          [ -z "$DIST_PASSWORD" ] || dist_set=$((dist_set + 1))
+          [ -z "$DIST_PROFILE" ] || dist_set=$((dist_set + 1))
+          if [ "$dist_set" -eq 3 ]; then
+            echo "SIGNING_MODE=manual" >> "$GITHUB_ENV"
+          elif [ "$dist_set" -eq 0 ]; then
+            echo "SIGNING_MODE=cloud" >> "$GITHUB_ENV"
+          else
+            echo "::error::Set all of DIST_CERT_P12, DIST_CERT_PASSWORD and DIST_PROFILE, or none of them"
             exit 1
           fi
           if [ -n "$INPUT_VERSION" ] && ! echo "$INPUT_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
@@ -138,22 +154,146 @@ jobs:
             "${settings[@]}" \
             2>&1 | tee build/xcodebuild-archive.log
 
+      # Cloud-managed distribution signing hands codesign a requirement string with non-ASCII characters of the
+      # certificate name (e.g. "García") in decomposed Unicode, so Apple rejects the upload with error 90035. A local
+      # certificate avoids that code path. Used when the three DIST_* secrets are set (docs/RELEASING.md).
+      - name: Install distribution certificate and profile
+        if: env.SIGNING_MODE == 'manual'
+        env:
+          DIST_P12: ${{ secrets.DIST_CERT_P12 }}
+          DIST_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          DIST_PROFILE_B64: ${{ secrets.DIST_PROFILE }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/dist.keychain-db"
+          keychain_password="$(uuidgen)"
+          printf '%s' "$DIST_P12" | base64 -D > "$RUNNER_TEMP/dist.p12"
+          printf '%s' "$DIST_PROFILE_B64" | base64 -D > "$RUNNER_TEMP/dist.mobileprovision"
+
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          # The identity only counts as valid when Apple's intermediate certificate is present.
+          for ca in AppleWWDRCAG3 AppleWWDRCAG6; do
+            if curl -fsSL -o "$RUNNER_TEMP/$ca.cer" "https://www.apple.com/certificateauthority/$ca.cer"; then
+              security import "$RUNNER_TEMP/$ca.cer" -k "$keychain" || echo "::warning::Could not import $ca"
+            else
+              echo "::warning::Could not download $ca"
+            fi
+          done
+          security import "$RUNNER_TEMP/dist.p12" -k "$keychain" -P "$DIST_PASSWORD" -f pkcs12 -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          identity_line="$(security find-identity -v -p codesigning "$keychain" | grep "Apple Distribution" | head -1 || true)"
+          if [ -z "$identity_line" ]; then
+            echo "::error::The p12 has no valid Apple Distribution identity (wrong password, missing private key, or not a distribution certificate)"
+            security find-identity -p codesigning "$keychain" || true
+            exit 1
+          fi
+          identity_hash="$(echo "$identity_line" | awk '{print $2}')"
+          echo "Signing identity: $identity_line"
+
+          profile="$RUNNER_TEMP/dist-profile.plist"
+          security cms -D -i "$RUNNER_TEMP/dist.mobileprovision" > "$profile"
+          pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$profile"; }
+          profile_name="$(pb Name)"
+          profile_uuid="$(pb UUID)"
+          app_id="$(pb Entitlements:application-identifier)"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleIdentifier' build/Mintzo.xcarchive/Info.plist)"
+          echo "Profile: $profile_name ($profile_uuid), expires $(pb ExpirationDate), app id $app_id"
+          if [ "$app_id" != "$TEAM_ID.$bundle_id" ]; then
+            echo "::error::The provisioning profile is for $app_id, but the app is $TEAM_ID.$bundle_id"
+            exit 1
+          fi
+          if /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$profile" > /dev/null 2>&1; then
+            echo "::error::The profile lists devices (Development or Ad Hoc). Create an App Store Connect distribution profile."
+            exit 1
+          fi
+          included=0
+          i=0
+          while plutil -extract "DeveloperCertificates.$i" raw -o - "$profile" > "$RUNNER_TEMP/profile-cert.b64" 2>/dev/null; do
+            fingerprint="$(base64 -D -i "$RUNNER_TEMP/profile-cert.b64" | openssl dgst -sha1 | awk '{print toupper($NF)}')"
+            [ "$fingerprint" != "$identity_hash" ] || included=1
+            i=$((i + 1))
+          done
+          if [ "$included" -ne 1 ]; then
+            echo "::error::The profile does not include this distribution certificate. Recreate the profile and select the certificate."
+            exit 1
+          fi
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$RUNNER_TEMP/dist.mobileprovision" "$dir/$profile_uuid.mobileprovision"
+          done
+          rm -f "$RUNNER_TEMP/dist.p12"
+          {
+            echo "DIST_KEYCHAIN=$keychain"
+            echo "DIST_IDENTITY=$identity_hash"
+            echo "DIST_PROFILE_NAME=$profile_name"
+            echo "DIST_BUNDLE_ID=$bundle_id"
+          } >> "$GITHUB_ENV"
+
       # Export to a local IPA first so its signature can be inspected before uploading.
       - name: Export IPA
         env:
           ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -o pipefail
+          export_args=()
+          if [ "$SIGNING_MODE" = manual ]; then
+            options="$RUNNER_TEMP/ExportOptions-manual.plist"
+            cp release/ExportOptions.plist "$options"
+            pb=/usr/libexec/PlistBuddy
+            "$pb" -c "Set :signingStyle manual" "$options"
+            "$pb" -c "Add :signingCertificate string $DIST_IDENTITY" "$options"
+            "$pb" -c "Add :teamID string $TEAM_ID" "$options"
+            "$pb" -c "Add :provisioningProfiles dict" "$options"
+            "$pb" -c "Add :provisioningProfiles:$DIST_BUNDLE_ID string $DIST_PROFILE_NAME" "$options"
+          else
+            options=release/ExportOptions.plist
+            export_args=(
+              -allowProvisioningUpdates
+              -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+              -authenticationKeyID "$ASC_KEY_ID"
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            )
+          fi
           xcodebuild -exportArchive \
             -archivePath build/Mintzo.xcarchive \
-            -exportOptionsPlist release/ExportOptions.plist \
+            -exportOptionsPlist "$options" \
             -exportPath build/export \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            "${export_args[@]}" \
             2>&1 | tee build/xcodebuild-export.log
+
+      # Safety net for the manual mode: if Xcode's export still produced a signature that does not satisfy its own
+      # requirement, sign the exported app again with codesign directly.
+      - name: Re-sign exported IPA if its signature is invalid
+        if: env.SIGNING_MODE == 'manual'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/resign"
+          rm -rf "$work"
+          mkdir -p "$work"
+          unzip -q build/export/Mintzo.ipa -d "$work"
+          app="$work/Payload/Mintzo.app"
+          if codesign --verify --deep --strict "$app"; then
+            echo "The exported signature is valid"
+            exit 0
+          fi
+          echo "::warning::The exported signature is invalid; signing again with codesign"
+          codesign -d --entitlements :- "$app" > "$work/entitlements.plist" 2> /dev/null
+          for framework in "$app"/Frameworks/*.framework; do
+            codesign --force --sign "$DIST_IDENTITY" --keychain "$DIST_KEYCHAIN" \
+              --preserve-metadata=identifier,flags,runtime "$framework"
+          done
+          codesign --force --sign "$DIST_IDENTITY" --keychain "$DIST_KEYCHAIN" \
+            --entitlements "$work/entitlements.plist" --generate-entitlement-der "$app"
+          codesign --verify --deep --strict -vv "$app"
+          (cd "$work" && zip -qry "$RUNNER_TEMP/Mintzo-resigned.ipa" Payload)
+          mv "$RUNNER_TEMP/Mintzo-resigned.ipa" build/export/Mintzo.ipa
 
       - name: Inspect exported signature
         if: always()
@@ -220,9 +360,11 @@ jobs:
         run: |
           grep -h -E "error:|ERROR|warning: unable to|Communication with Apple failed|No profiles|no devices" build/*.log | sort -u | head -60 || true
 
-      - name: Remove API key
+      - name: Remove API key and signing material
         if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
+        run: |
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/dist.mobileprovision"
+          if [ -n "${DIST_KEYCHAIN:-}" ]; then security delete-keychain "$DIST_KEYCHAIN" || true; fi
 
       - name: Upload build logs
         if: always()
