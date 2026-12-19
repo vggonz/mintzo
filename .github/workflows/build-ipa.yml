@@ -1,6 +1,6 @@
 name: Build IPA
 
-# Manual only: macOS minutes are scarce on a private repository (see docs/CI-BUDGET.md).
+# Manual only. Builds an unsigned IPA of the app (see "Build and CI" in the README).
 on:
   workflow_dispatch:
     inputs:

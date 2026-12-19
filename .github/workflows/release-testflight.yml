@@ -1,7 +1,8 @@
 name: Release to TestFlight
 
-# Manual only. Needs a paid Apple Developer account and four repository secrets (docs/RELEASING.md).
-# Signing is cloud-managed through an App Store Connect API key, so no certificate or profile is stored here.
+# Manual only. Builds, signs and uploads the app to TestFlight; the required repository secrets are listed in the README
+# ("Build and CI"). By default signing is cloud-managed through an App Store Connect API key; when the DIST_* secrets are
+# set, the export uses a local distribution certificate and provisioning profiles instead.
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +24,7 @@ on:
         type: boolean
         default: true
       notifications:
-        description: Build with the notification service extension (message text, grouping and badge for pushes). Needs the App Group, the extension's App ID and profile (docs/RELEASING.md); the app's data then moves to the shared container for good
+        description: Build with the notification service extension (message text, grouping and badge for pushes). Needs the App Group, the extension's App ID and its provisioning profile; the app's data then moves to the shared container for good
         type: boolean
         default: false
 
@@ -71,10 +72,10 @@ jobs:
           [ -n "$ASC_KEY" ] || missing="$missing APPSTORE_API_KEY"
           [ -n "$TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
           if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing (see docs/RELEASING.md)"
+            echo "::error::Missing repository secrets:$missing"
             exit 1
           fi
-          # The three DIST_* secrets switch the export to a local distribution certificate (see docs/RELEASING.md).
+          # The three DIST_* secrets switch the export to a local distribution certificate.
           dist_set=0
           [ -z "$DIST_P12" ] || dist_set=$((dist_set + 1))
           [ -z "$DIST_PASSWORD" ] || dist_set=$((dist_set + 1))
@@ -99,7 +100,7 @@ jobs:
           # both on its own, which is the signing path that breaks the upload (see below).
           if [ "$INPUT_NOTIFICATIONS" = "true" ]; then
             if [ "$dist_set" -ne 3 ] || [ -z "$DIST_PROFILE_NSE" ]; then
-              echo "::error::The notification extension is signed with the local certificate: set DIST_CERT_P12, DIST_CERT_PASSWORD, DIST_PROFILE and DIST_PROFILE_NSE (see docs/RELEASING.md)"
+              echo "::error::The notification extension is signed with the local certificate: set DIST_CERT_P12, DIST_CERT_PASSWORD, DIST_PROFILE and DIST_PROFILE_NSE"
               exit 1
             fi
             if [ "$INPUT_PUSH" != "true" ]; then
@@ -153,9 +154,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
 
-      # Cloud-managed distribution signing hands codesign a requirement string with non-ASCII characters of the
-      # certificate name (e.g. "García") in decomposed Unicode, so Apple rejects the upload with error 90035. A local
-      # certificate avoids that code path. Used when the three DIST_* secrets are set (docs/RELEASING.md). It also keeps
+      # Cloud-managed distribution signing hands codesign a requirement string in which the non-ASCII characters of the
+      # certificate name are in decomposed Unicode, so Apple rejects the upload with error 90035. A local
+      # certificate avoids that code path. Used when the three DIST_* secrets are set. It also keeps
       # the build off Apple's cloud signing, which would create a new "Created via API" development certificate on
       # every run because the runner is discarded together with that certificate's private key.
       - name: Install distribution certificate and profile
