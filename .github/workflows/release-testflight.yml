@@ -503,7 +503,7 @@ jobs:
       # repository can be downloaded by anyone, so a successful release leaves nothing behind.
       - name: Upload build logs
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: release-logs
           path: |
