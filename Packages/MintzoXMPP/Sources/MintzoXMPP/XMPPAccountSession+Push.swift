@@ -2,7 +2,7 @@ import Foundation
 import Martin
 import MintzoCore
 
-/// Push notifications (XEP-0357): while the app is not connected, the server tells an app server (fpush) about new
+/// Push notifications (XEP-0357): while the app is not connected, the server tells a push app server about new
 /// messages and that one wakes the phone through APNs.
 ///
 /// The server keeps a registration until it is told otherwise, so two things are tracked: what the server confirmed

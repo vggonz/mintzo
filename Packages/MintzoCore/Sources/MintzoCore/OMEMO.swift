@@ -66,7 +66,7 @@ public struct OMEMOIdentity: Sendable, Equatable, Identifiable {
     public var firstSeenAt: Date?
     /// When the device last sent us a message we could read.
     public var lastSeenAt: Date?
-    /// The resource it last wrote from, which usually names the client ("Conversations.x7Kq").
+    /// The resource it last wrote from, which usually names the client ("Client.x7Kq").
     public var lastResource: String?
 
     public var id: String { "\(name)/\(deviceId)" }
@@ -87,7 +87,7 @@ public struct OMEMOIdentity: Sendable, Equatable, Identifiable {
     }
 }
 
-/// Fingerprint formatting and the `xmpp:` URI exchanged in QR codes (the format Conversations uses).
+/// Fingerprint formatting and the `xmpp:` URI exchanged in QR codes (the format common OMEMO clients use).
 public enum OMEMOFingerprint {
     private static let keyTypePrefix: UInt8 = 0x05
 

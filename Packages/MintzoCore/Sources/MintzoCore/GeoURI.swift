@@ -1,7 +1,7 @@
 import Foundation
 
-/// A place on Earth in the `geo:` URI form (RFC 5870) that Conversations, Dino and Gajim send as the whole body of a
-/// message to share a location.
+/// A place on Earth in the `geo:` URI form (RFC 5870) that XMPP clients send as the whole body of a message to share a
+/// location.
 public struct GeoURI: Sendable, Equatable {
     public let latitude: Double
     public let longitude: Double

@@ -11,7 +11,7 @@ final class RemotePush {
 
     /// The APNs token as lowercase hex, once iOS has issued it.
     private(set) var token: String?
-    /// Why iOS refused to issue a token. Builds signed without the push entitlement (sideloaded ones) always end here.
+    /// Why iOS refused to issue a token. Builds signed without the push entitlement always end here.
     private(set) var failure: String?
     /// Called when the token or the failure changes.
     @ObservationIgnored var onChange: (@MainActor () -> Void)?

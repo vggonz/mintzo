@@ -11,7 +11,7 @@ private enum ProcessorError: Error {
 /// Runs the TLS session of a Martin connection on OpenSSL.
 ///
 /// Martin's default connector uses CFStream, which sits on SecureTransport: it stops at TLS 1.2, and a server
-/// that requires TLS 1.3 (Snikket's default) makes it fail with `errSSLPeerProtocolVersion` (-9836), reported as
+/// that requires TLS 1.3 makes it fail with `errSSLPeerProtocolVersion` (-9836), reported as
 /// a plain timeout. This processor sits in the network stack of `SocketConnectorNetwork`, which gives it the
 /// bytes before and after the encryption for both Direct TLS and a STARTTLS upgrade.
 ///

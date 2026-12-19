@@ -4,8 +4,8 @@ import MintzoCore
 /// Where the app keeps what it stores, and how that is shared with the notification extension.
 ///
 /// With the App Group, the database (OMEMO keys, sessions, messages), downloaded files and avatars live in the group
-/// container, so the extension can read and write them. Without it (sideloaded builds, or builds made before the group
-/// existed) everything stays in the app's own container and there is no extension.
+/// container, so the extension can read and write them. Without it (builds signed without the group, or builds made
+/// before the group existed) everything stays in the app's own container and there is no extension.
 enum SharedContainer {
     static let groupIdentifier = "group.com.denibol.mintzo"
     private static let directoryName = "Mintzo"

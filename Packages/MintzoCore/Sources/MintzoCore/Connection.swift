@@ -89,7 +89,7 @@ public struct ServerCapabilities: Sendable, Equatable {
     /// In-band registration (XEP-0077): changing the password and deleting the account.
     public var supportsRegistration: Bool { features.contains("jabber:iq:register") }
     public var supportsVCard: Bool { !features.isDisjoint(with: ["vcard-temp", "urn:ietf:params:xml:ns:vcard-4.0"]) }
-    /// XEP-0402 servers advertise the `#compat` variants (what Conversations checks) rather than the bare namespace.
+    /// XEP-0402 servers advertise the `#compat` variants rather than the bare namespace.
     public var supportsBookmarks: Bool {
         !features.isDisjoint(with: ["urn:xmpp:bookmarks:1", "urn:xmpp:bookmarks:1#compat", "urn:xmpp:bookmarks:1#compat-pep"])
     }

@@ -68,7 +68,7 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
         return presence.presences(for: BareJID(peer), context: client).compactMap { entry -> Device? in
             guard (entry.type ?? .available) == .available, let jid = entry.from,
                   let node = entry.capsNode, let features = capabilities.getFeatures(for: node) else { return nil }
-            // What Conversations, Dino, Monal and Siskin all announce for calls.
+            // The features a peer announces when it can take part in a call.
             let needed = [JingleModule.XMLNS, Jingle.Transport.ICEUDPTransport.XMLNS, "urn:xmpp:jingle:apps:dtls:0", "urn:xmpp:jingle:apps:rtp:1"]
             guard needed.allSatisfy(features.contains) else { return nil }
             let audio = features.contains("urn:xmpp:jingle:apps:rtp:audio")

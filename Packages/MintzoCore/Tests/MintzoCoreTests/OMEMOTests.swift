@@ -103,16 +103,16 @@ final class OMEMOStoreTests: XCTestCase {
         XCTAssertNil(first?.lastSeenAt)
 
         let t1 = Date(timeIntervalSince1970: 1_700_000_000)
-        store.recordActivity(name: "bob@example.org", deviceId: 7, resource: "Conversations.x7Kq", at: t1)
+        store.recordActivity(name: "bob@example.org", deviceId: 7, resource: "Client.x7Kq", at: t1)
         store.recordActivity(name: "bob@example.org", deviceId: 7, resource: "Old", at: t1.addingTimeInterval(-3600))
         var device = store.identity(name: "bob@example.org", deviceId: 7)
         XCTAssertEqual(device?.lastSeenAt, t1, "older history does not move it back")
-        XCTAssertEqual(device?.lastResource, "Conversations.x7Kq")
+        XCTAssertEqual(device?.lastResource, "Client.x7Kq")
 
         store.recordActivity(name: "bob@example.org", deviceId: 7, resource: nil, at: t1.addingTimeInterval(60))
         device = store.identity(name: "bob@example.org", deviceId: 7)
         XCTAssertEqual(device?.lastSeenAt, t1.addingTimeInterval(60))
-        XCTAssertEqual(device?.lastResource, "Conversations.x7Kq", "a message without a resource keeps the known one")
+        XCTAssertEqual(device?.lastResource, "Client.x7Kq", "a message without a resource keeps the known one")
     }
 
     func testForgettingADeviceDropsItsSessionButNeverTheOwnDevice() {
@@ -199,7 +199,7 @@ final class OMEMOFingerprintTests: XCTestCase {
         XCTAssertEqual(OMEMOFingerprint.grouped(""), "")
     }
 
-    func testQRRoundTripKeepsTheConversationsFormat() throws {
+    func testQRRoundTripKeepsTheInteropFormat() throws {
         let uri = OMEMOFingerprint.qrURI(jid: "bob@example.org", deviceId: 123, publicKey: key)
         XCTAssertTrue(uri.hasPrefix("xmpp:bob@example.org?omemo-sid-123=05"))
         let parsed = try XCTUnwrap(OMEMOFingerprint.parse(uri: uri))

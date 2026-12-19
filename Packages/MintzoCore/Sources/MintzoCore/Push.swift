@@ -2,7 +2,7 @@ import Foundation
 
 /// The APNs device token as the app server wants it: lowercase hex, used as the node of the push registration.
 public enum PushToken {
-    /// fpush ignores tokens shorter than 64 or longer than 512 characters.
+    /// Push app servers commonly ignore tokens shorter than 64 or longer than 512 characters.
     public static let hexLengths = 64...512
 
     public static func hex(from data: Data) -> String {

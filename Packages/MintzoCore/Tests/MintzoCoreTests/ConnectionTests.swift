@@ -101,7 +101,7 @@ final class ConnectionTests: XCTestCase {
     }
 
     func testLoginAddressParsing() throws {
-        XCTAssertEqual(try LoginAddress.parse("  Martin@Snikket.Example.org ").bareString, "martin@snikket.example.org")
+        XCTAssertEqual(try LoginAddress.parse("  Martin@Chat.Example.org ").bareString, "martin@chat.example.org")
         XCTAssertEqual(try LoginAddress.parse("xmpp:ana@example.org").bareString, "ana@example.org")
         XCTAssertEqual(try LoginAddress.parse("ana@example.org/phone").description, "ana@example.org")
         XCTAssertThrowsError(try LoginAddress.parse("   ")) { XCTAssertEqual($0 as? LoginAddressError, .empty) }

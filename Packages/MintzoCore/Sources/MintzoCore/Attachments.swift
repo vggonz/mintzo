@@ -29,11 +29,11 @@ struct ParsedAttachment: Equatable {
 }
 
 /// Reading and writing the links that carry files in messages: plain HTTPS links announced with out-of-band data
-/// (XEP-0066) and `aesgcm://` links, the way Conversations, Dino and Monal share encrypted files over OMEMO.
+/// (XEP-0066) and `aesgcm://` links, the way common clients share encrypted files over OMEMO.
 public enum AttachmentLinks {
     /// Bytes of the AES-256 key that follow the IV in the `aesgcm://` fragment.
     public static let keyLength = 32
-    /// IV lengths found in the wild: 12 bytes (Conversations, Dino, Monal) and 16 bytes (older clients).
+    /// IV lengths found in the wild: 12 bytes (current clients) and 16 bytes (older clients).
     public static let ivLengths = [12, 16]
 
     /// Reads a message's body and out-of-band URL. Returns `nil` when the message is not a file share. Only HTTPS

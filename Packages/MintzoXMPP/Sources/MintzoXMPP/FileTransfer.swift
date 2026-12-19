@@ -35,7 +35,7 @@ struct UploadedFile: Sendable {
 }
 
 /// Uploads files to the server's HTTP upload service (XEP-0363) and downloads the files others share, decrypting the
-/// `aesgcm://` ones (OMEMO Media Sharing, the format Conversations, Dino and Monal use).
+/// `aesgcm://` ones (OMEMO Media Sharing, the format common clients use).
 @MainActor
 final class FileTransfer {
     /// The biggest file handled. Encryption and decryption work in memory.
