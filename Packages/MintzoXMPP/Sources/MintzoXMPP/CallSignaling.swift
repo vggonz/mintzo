@@ -25,8 +25,21 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
     public var onMissedCall: ((MissedCallNotice) -> Void)?
     /// Short, content-free trace for the connection log.
     var log: ((String) -> Void)?
+    /// Whether the person with this bare address may ring the phone. Without it nobody may.
+    var mayRing: ((String) -> Bool)?
 
     public init() {}
+
+    private func allowsIncomingCall(from jid: Martin.JID) -> Bool {
+        lock.lock()
+        let policy = mayRing
+        lock.unlock()
+        guard policy?(jid.bareJid.description) == true else {
+            log?("Call: ignored a call from someone who isn't a contact")
+            return false
+        }
+        return true
+    }
 
     func attach(client: XMPPClient, presence: PresenceStore, capabilities: CapabilitiesCache, gate: CallSignalGate) {
         lock.lock()
@@ -204,7 +217,7 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
         case .propose(let sid, let descriptions):
             guard !fromOwnAccount, session(sid: sid) == nil, !hasEnded(sid: sid) else { return }
             let kinds = mediaKinds(descriptions.map(\.media))
-            guard !kinds.isEmpty else { return }
+            guard !kinds.isEmpty, allowsIncomingCall(from: jid) else { return }
             if let sent = gate?.delayedProposalDate(sid: sid), Date().timeIntervalSince(sent) > CallSignalGate.staleAfter {
                 log?("Call: an old call proposal was logged as missed")
                 notifyMissed(MissedCallNotice(sid: sid, peer: jid.bareJid.description, media: kinds.contains(.video) ? .video : .audio, date: sent))
@@ -242,6 +255,7 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
         guard jid.bareJid != context.userBareJid, session(sid: sid) == nil else { throw XMPPError.conflict() }
         // The call was already ended or declined here; this is the caller's initiation still on its way.
         guard !hasEnded(sid: sid) else { throw XMPPError.item_not_found }
+        guard allowsIncomingCall(from: jid) else { throw XMPPError.not_allowed() }
         let kinds = mediaKinds(contents.compactMap { ($0.description as? Jingle.RTP.Description)?.media })
         let session = open(context: context, jid: jid, sid: sid, role: .responder, type: .iq, direction: .incoming, media: kinds)
         session.jingle.initiated(contents: contents, bundle: bundle)

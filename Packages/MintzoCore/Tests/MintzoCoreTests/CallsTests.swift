@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 @testable import MintzoCore
 
@@ -28,6 +29,55 @@ final class CallOutcomeTests: XCTestCase {
         XCTAssertEqual(CallRecord.formatDuration(5), "0:05")
         XCTAssertEqual(CallRecord.formatDuration(125), "2:05")
         XCTAssertEqual(CallRecord.formatDuration(3723), "1:02:03")
+    }
+}
+
+final class ContactTrustTests: XCTestCase {
+    func testOnlyContactsWithASubscriptionAreTrusted() {
+        func contact(_ subscription: ContactSubscription, ask: Bool = false) -> Contact {
+            Contact(accountId: 1, jid: "a@example.org", subscription: subscription, ask: ask)
+        }
+        XCTAssertFalse(contact(.none).isTrusted)
+        XCTAssertFalse(contact(.none, ask: true).isTrusted)
+        for subscription in [ContactSubscription.to, .from, .both] {
+            XCTAssertTrue(contact(subscription).isTrusted)
+        }
+    }
+
+    func testFilesAreFetchedOnTheWordOfTrustedSendersOnly() async throws {
+        let store = ChatStore(database: try MintzoDatabase.inMemory())
+        let accountId = try await store.upsertAccount(jid: "me@example.org").id!
+        try await store.upsertContact(Contact(accountId: accountId, jid: "friend@example.org", subscription: .both))
+
+        func file(
+            in conversation: String, kind: ConversationKind = .chat, from sender: String? = nil,
+            direction: MessageDirection = .incoming
+        ) async throws -> Attachment {
+            let id = UUID().uuidString
+            let draft = AttachmentDraft(url: "https://up.example.org/\(id).jpg", mimeType: "image/jpeg", fileName: "a.jpg")
+            let message = try await store.ingest(
+                IncomingMessage(
+                    accountId: accountId, conversationJid: conversation, kind: kind, stanzaId: id,
+                    senderJid: sender ?? conversation, direction: direction, body: "", sentAt: Date(),
+                    attachments: [draft])
+            ).message
+            return try await store.database.writer.read {
+                try Attachment.filter(Column("messageId") == message.id!).fetchOne($0)!
+            }
+        }
+
+        let fromFriend = try await file(in: "friend@example.org")
+        let fromStranger = try await file(in: "stranger@example.org")
+        let fromMember = try await file(in: "room@conference.example.org", kind: .groupchat, from: "room@conference.example.org/eve")
+        let fromMe = try await file(in: "stranger@example.org", from: "me@example.org", direction: .outgoing)
+        let trustedFriend = try await store.isTrustedSource(of: fromFriend)
+        let trustedStranger = try await store.isTrustedSource(of: fromStranger)
+        let trustedMember = try await store.isTrustedSource(of: fromMember)
+        let trustedMe = try await store.isTrustedSource(of: fromMe)
+        XCTAssertTrue(trustedFriend)
+        XCTAssertFalse(trustedStranger)
+        XCTAssertTrue(trustedMember)
+        XCTAssertTrue(trustedMe)
     }
 }
 

@@ -14,19 +14,26 @@ final class AttachmentCoordinator {
         case failed(FileDownloadError)
     }
 
-    /// What is fetched without asking: small images and voice messages from the user's own server.
+    /// What is fetched without asking: small images and voice messages from the user's own server, sent by
+    /// contacts, people in the user's groups or the user. The size limit is enforced while the file arrives.
     private static let automaticLimit: Int64 = 15 * 1024 * 1024
 
     let files: AttachmentFiles
     private(set) var phases: [Int64: Phase] = [:]
     @ObservationIgnored private let ownDomain: String
     @ObservationIgnored private let fetch: (@MainActor (Attachment, Int64?) async throws -> Void)?
+    /// Whether the sender may have this file fetched without asking (see `ChatStore.isTrustedSource`).
+    @ObservationIgnored private let isTrustedSource: @MainActor (Attachment) async -> Bool
 
     /// `fetch` is `nil` without a live account (demo mode): nothing can be downloaded.
-    init(files: AttachmentFiles, ownDomain: String, fetch: (@MainActor (Attachment, Int64?) async throws -> Void)?) {
+    init(
+        files: AttachmentFiles, ownDomain: String, fetch: (@MainActor (Attachment, Int64?) async throws -> Void)?,
+        isTrustedSource: @escaping @MainActor (Attachment) async -> Bool = { _ in false }
+    ) {
         self.files = files
         self.ownDomain = ownDomain.lowercased()
         self.fetch = fetch
+        self.isTrustedSource = isTrustedSource
     }
 
     var canDownload: Bool { fetch != nil }
@@ -70,6 +77,11 @@ final class AttachmentCoordinator {
         phases[id] = .downloading
         let limit = automatic ? Self.automaticLimit : nil
         Task { [weak self] in
+            if automatic, let trusted = self?.isTrustedSource, !(await trusted(attachment)) {
+                // Not fetched on a stranger's word; the file stays one tap away.
+                self?.phases[id] = nil
+                return
+            }
             do {
                 try await fetch(attachment, limit)
                 self?.phases[id] = .done

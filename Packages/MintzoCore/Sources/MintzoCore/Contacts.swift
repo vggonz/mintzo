@@ -53,6 +53,10 @@ public struct Contact: Codable, Sendable, Equatable, Identifiable, FetchableReco
         return jid
     }
 
+    /// The user has a subscription with this contact in either direction (they added them, or accepted them).
+    /// Anyone else on the network can still write, but must not ring the phone or have files fetched on their word.
+    public var isTrusted: Bool { subscription != .none }
+
     private static func encode(groups: [String]) -> String {
         guard let data = try? JSONEncoder().encode(groups), let text = String(data: data, encoding: .utf8) else { return "[]" }
         return text
@@ -124,6 +128,25 @@ extension ChatStore {
     public func contactBlocking(accountId: Int64, jid: String) throws -> Contact? {
         try database.writer.read { db in
             try Contact.filter(Column("accountId") == accountId && Column("jid") == jid).fetchOne(db)
+        }
+    }
+
+    /// Whether a file may be fetched without asking: it came from the user's own device, from a member of a group
+    /// the user is in, or from a trusted contact (`Contact.isTrusted`).
+    public func isTrustedSource(of attachment: Attachment) async throws -> Bool {
+        try await database.writer.read { db in
+            guard let message = try Message.fetchOne(db, key: attachment.messageId),
+                let conversation = try Conversation.fetchOne(db, key: message.conversationId)
+            else { return false }
+            if message.direction == .outgoing { return true }
+            switch conversation.kind {
+            case .groupchat: return true
+            case .chat:
+                let contact = try Contact
+                    .filter(Column("accountId") == conversation.accountId && Column("jid") == conversation.jid)
+                    .fetchOne(db)
+                return contact?.isTrusted == true
+            }
         }
     }
 

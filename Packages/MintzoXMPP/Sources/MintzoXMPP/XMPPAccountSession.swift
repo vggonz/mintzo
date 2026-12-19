@@ -198,6 +198,9 @@ public final class XMPPAccountSession {
         transport.log = { [weak self] text in self?.record(text) }
         rooms.log = { [weak self] text in self?.record(text) }
         calls.log = { [weak self] text in Task { @MainActor [weak self] in self?.record(text) } }
+        calls.mayRing = { [store] peer in
+            (try? store.contactBlocking(accountId: accountId, jid: peer))?.isTrusted == true
+        }
         avatars.log = { [weak self] text in self?.record(text) }
         peerNames.log = { [weak self] text in self?.record(text) }
         observeClient()

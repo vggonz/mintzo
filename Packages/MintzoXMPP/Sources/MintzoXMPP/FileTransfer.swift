@@ -44,6 +44,7 @@ final class FileTransfer {
     private let client: XMPPClient
     private let files: AttachmentFiles
     private let session: URLSession
+    private let downloader = GuardedDownloader()
     private var component: HttpFileUploadModule.UploadComponent?
 
     /// Headers a slot may ask for. Anything else could let a service steer the request somewhere it should not.
@@ -56,6 +57,11 @@ final class FileTransfer {
         configuration.timeoutIntervalForRequest = 60
         configuration.waitsForConnectivity = false
         self.session = URLSession(configuration: configuration)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+        downloader.invalidate()
     }
 
     /// Deletes files that are no longer needed, by their names in the files directory.
@@ -209,17 +215,16 @@ final class FileTransfer {
         var request = URLRequest(url: url)
         request.timeoutInterval = 60
         let temporary: URL
-        let response: URLResponse
-        do {
-            let result = try await session.download(for: request)
-            temporary = result.0
-            response = result.1
-        } catch {
-            throw FileDownloadError.failed
+        let response: HTTPURLResponse
+        switch await downloader.download(request, limit: limit) {
+        case .file(let file, let result):
+            temporary = file
+            response = result
+        case .tooLarge: throw FileDownloadError.tooLarge
+        case .failed: throw FileDownloadError.failed
         }
         defer { try? FileManager.default.removeItem(at: temporary) }
-        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw FileDownloadError.failed }
-        switch status {
+        switch response.statusCode {
         case 200: break
         case 404, 410: throw FileDownloadError.notFound
         default: throw FileDownloadError.failed

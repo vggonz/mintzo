@@ -218,7 +218,8 @@ final class AppLaunch {
             attachments: files, avatarFiles: avatars)
         let coordinator = AttachmentCoordinator(
             files: files, ownDomain: JID(account.jid)?.domain ?? "",
-            fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) })
+            fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) },
+            isTrustedSource: { attachment in (try? await store.isTrustedSource(of: attachment)) ?? false })
         let model = AppModel(
             store: store, account: account, session: session, attachments: coordinator,
             avatars: AvatarStore(files: avatars), notifications: notifications)
@@ -234,6 +235,7 @@ final class AppLaunch {
     }
 
     private static func openAvatarFiles() throws -> AttachmentFiles {
+        try prepareAppDirectory()
         try FileManager.default.createDirectory(
             at: avatarsDirectory, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -247,6 +249,7 @@ final class AppLaunch {
     }
 
     private static func openAttachmentFiles() throws -> AttachmentFiles {
+        try prepareAppDirectory()
         try FileManager.default.createDirectory(
             at: attachmentsDirectory, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -264,11 +267,22 @@ final class AppLaunch {
             os: "\(device.systemName) \(device.systemVersion)")
     }
 
-    private static func databaseURL() throws -> URL {
-        let directory = URL.applicationSupportDirectory.appending(path: "Mintzo", directoryHint: .isDirectory)
+    /// The directory that holds everything the app stores: the database (OMEMO keys, sessions, messages), downloaded
+    /// files and avatars. It is left out of iCloud and Finder backups, because a restore on another phone would clone
+    /// this OMEMO device and put its keys outside the protection of the device. The flag covers the whole tree.
+    @discardableResult
+    private static func prepareAppDirectory() throws -> URL {
+        var directory = URL.applicationSupportDirectory.appending(path: "Mintzo", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        return directory.appending(path: "mintzo.sqlite")
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        return directory
+    }
+
+    private static func databaseURL() throws -> URL {
+        try prepareAppDirectory().appending(path: "mintzo.sqlite")
     }
 }
