@@ -8,6 +8,7 @@ import SwiftUI
 struct DiagnosticsView: View {
     let session: XMPPAccountSession?
     @State private var checks: [Check] = []
+    @State private var extensionLog: [String] = []
 
     /// How many of the newest log entries the list shows; sharing includes the whole log.
     private static let shownEntries = 40
@@ -71,6 +72,35 @@ struct DiagnosticsView: View {
                     .disabled(session.log.isEmpty)
                 }
             }
+
+            if SharedContainer.isShared {
+                Section {
+                    if extensionLog.isEmpty {
+                        Text("Nothing logged yet.").foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(extensionLog.suffix(Self.shownEntries).reversed().enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: line).font(.caption.monospaced())
+                    }
+                } header: {
+                    Text("Notification extension")
+                } footer: {
+                    Text("What the extension did when a push arrived. It never records messages or passwords, and it is trimmed when it grows.")
+                }
+
+                Section {
+                    ShareLink(item: extensionLog.joined(separator: "\n")) {
+                        Label("Share notification log", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(extensionLog.isEmpty)
+                    Button(role: .destructive) {
+                        ExtensionLog.clear()
+                        extensionLog = []
+                    } label: {
+                        Label("Clear notification log", systemImage: "trash")
+                    }
+                    .disabled(extensionLog.isEmpty)
+                }
+            }
         }
         .navigationTitle("Diagnostics")
         .navigationBarTitleDisplayMode(.inline)
@@ -78,6 +108,7 @@ struct DiagnosticsView: View {
             if checks.isEmpty { ProgressView() }
         }
         .task { await runChecks() }
+        .onAppear { extensionLog = ExtensionLog.read().split(separator: "\n").map(String.init) }
     }
 
     private func runChecks() async {

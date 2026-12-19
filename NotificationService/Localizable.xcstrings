@@ -1,0 +1,13 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "📷 Photo" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "📷 Foto" } } } },
+    "🎥 Video" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "🎥 Vídeo" } } } },
+    "🎤 Audio" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "🎤 Audio" } } } },
+    "📎 File" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "📎 Archivo" } } } },
+    "📍 Location" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "📍 Ubicación" } } } },
+    "New message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje nuevo" } } } },
+    "Encrypted message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje cifrado" } } } }
+  },
+  "version" : "1.0"
+}
