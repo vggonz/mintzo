@@ -114,9 +114,8 @@ After a successful run the build appears in TestFlight once Apple finishes proce
 expire after **90 days**, so upload a new one before that. The signed build is not kept as an artifact (only the logs, for
 3 days); it lives in App Store Connect.
 
-Expected cost: the build of the unsigned IPA takes about 2 billed minutes (≈$0.12), and archive + export + upload should
-be roughly twice that. This is an estimate, not a measurement; record the real figure in
-[`CI-BUDGET.md`](CI-BUDGET.md) after the first run. The first upload may also surface App Store validation errors
+Expected cost: a successful run (archive + export + upload) took about 3 billed minutes (≈$0.19), measured on the first
+one that worked; see [`CI-BUDGET.md`](CI-BUDGET.md). The first upload may also surface App Store validation errors
 (icons, missing Info.plist keys) that the unsigned build never checks, so budget one or two extra runs.
 
 ## Things to decide or check

@@ -5,7 +5,7 @@ On private repositories macOS minutes count ~10× compared to Linux (≈$0.062/m
 ## Rules
 
 - Every workflow is `workflow_dispatch` (never on push/PR), with one exception: **Compile check**, which runs only for pushes to `check/**` branches (never main, tags or PRs). It builds the app for the device SDK without packaging an IPA (~2 billed macOS minutes, ≈$0.12) and force-pushes `summary.txt` (errors and warnings) plus the gzipped `xcodebuild.log.gz` to the orphan `ci-results` branch, so compile errors can be read with `git fetch origin ci-results` without opening the Actions UI. Use it sparingly, once per batch of compile-blind changes.
-- **Release to TestFlight** (`release-testflight.yml`, see [`RELEASING.md`](RELEASING.md)) is manual and only usable with a paid Apple account. Archive + export + upload should cost roughly twice a Build IPA run (not measured yet).
+- **Release to TestFlight** (`release-testflight.yml`, see [`RELEASING.md`](RELEASING.md)) is manual and only usable with a paid Apple account. A successful run (archive + export + upload) took about 3 minutes (≈$0.19).
 - `concurrency` with cancellation and `timeout-minutes` on every job.
 - Cache SwiftPM/DerivedData (caching does not consume minutes).
 - Artifacts with `retention-days: 3`.
@@ -21,6 +21,7 @@ GitHub bills each job rounded up to whole minutes, times the macOS multiplier (1
 |---|---|---|---|---|---|
 | 2026-12-17 | Build IPA (Release) | xcode-27 (Xcode 27.1, SDK iphoneos27.1) | 1m 52s | ≈20 (2 min × 10) | Cold cache; hello app + Martin, MartinOMEMO, GRDB, WebRTC. IPA 8 MB. |
 | 2026-12-17 | Build IPA (Release) | xcode-27 | 1m 48s | ≈20 (2 min × 10) | UI shell on demo data; zero compiler warnings; IPA 8.3 MB. |
+| 2026-12-19 | Release to TestFlight | xcode-27 | ≈3 min (as reported by the user) | ≈30 (3 min × 10), ≈$0.19 | First successful run: archive + export + upload, local distribution certificate. The two earlier runs failed at the upload with error 90035 (cloud signing bug) and cost ≈5 min each. |
 
 ## Billing view (confirmed)
 
