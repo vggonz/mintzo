@@ -451,6 +451,24 @@ treated as a refusal and is retried with the next stream.
 Pointing the app at another push service is a matter of changing `MintzoPushServiceJID`. The push service sees which
 server notifies which device and when, and nothing else; the alert it sends has no sender, text or conversation.
 
+### Forks and push notifications
+
+The `MintzoPushServiceJID` in this repository belongs to the push service of the official App Store and TestFlight
+builds, and it only works for them. APNs delivers a notification only to a device token issued for the bundle ID of
+the credential that sends it, and that credential is tied to the Apple Developer account that owns the bundle ID. The
+credential is not part of this repository.
+
+A fork that ships under its own bundle ID therefore cannot reuse the official push service: its device tokens are
+rejected by Apple, and the app gets no push notifications. To have them, a fork needs:
+
+1. its own bundle ID, registered in a paid Apple Developer Program account (also for the extensions and the App Group
+   in `project-extensions.yml`);
+2. an APNs credential for that bundle ID and its own push service, as described in the table above;
+3. `MintzoPushServiceJID` in `project.yml` set to the JID of that service.
+
+Without a push service the app still works: it receives messages while it is open and catches up from the server's
+archive the next time it is opened.
+
 ### What the device does with a push
 
 The extension is given about 30 seconds in a separate process with a small memory budget. Its run:
