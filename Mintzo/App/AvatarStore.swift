@@ -52,14 +52,17 @@ final class AvatarStore {
     private func apply(_ records: [AvatarRecord], files: AttachmentFiles) async {
         let current = Dictionary(records.map { ($0.jid, $0.hash) }, uniquingKeysWith: { $1 })
         var updated = images
+        var changed = false
         for jid in updated.keys where current[jid] == nil {
             updated[jid] = nil
             loadedHashes[jid] = nil
+            changed = true
         }
         for (jid, hash) in current where loadedHashes[jid] != hash {
             let url = files.url(for: hash)
             let image = await Task.detached(priority: .utility) { Self.thumbnail(at: url) }.value
             if Task.isCancelled { return }
+            changed = true
             if let image {
                 updated[jid] = image
                 loadedHashes[jid] = hash
@@ -68,7 +71,8 @@ final class AvatarStore {
                 loadedHashes[jid] = nil
             }
         }
-        images = updated
+        // Every avatar view reads `images`; leave it alone when nothing about the pictures changed.
+        if changed { images = updated }
     }
 
     private nonisolated static func thumbnail(at url: URL) -> UIImage? {

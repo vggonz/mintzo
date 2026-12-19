@@ -45,7 +45,8 @@ final class AppLaunch {
             self.store = store
             attachmentFiles = try Self.openAttachmentFiles()
             avatarFiles = try Self.openAvatarFiles()
-            await sweepAttachmentFiles(olderThan: 3600)
+            // Housekeeping can wait until the first screen is up.
+            defer { Task { [self] in await sweepAttachmentFiles(olderThan: 3600) } }
             let accounts = try await store.accounts()
             suggestedAddress = accounts.first?.jid ?? ""
             for account in accounts {

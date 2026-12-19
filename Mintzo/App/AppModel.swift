@@ -28,6 +28,8 @@ final class AppModel {
     private(set) var isAppActive = true
 
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
+    /// The number last handed to the system; the list is observed on every change, the badge rarely changes.
+    @ObservationIgnored private var shownBadge = -1
     @ObservationIgnored private var storedConversations: [ConversationListItem] = []
     @ObservationIgnored private var storedContacts: [Contact] = []
     @ObservationIgnored private var publishedNames: [PeerNameRecord] = []
@@ -144,6 +146,7 @@ final class AppModel {
         calls?.hangUp()
         notifications?.onOpenChat = nil
         notifications?.setBadge(0)
+        shownBadge = -1
         RemotePush.shared.onChange = nil
     }
 
@@ -190,8 +193,9 @@ final class AppModel {
     }
 
     private func updateBadge() {
-        guard !isDemo else { return }
-        notifications?.setBadge(unreadTotal)
+        guard !isDemo, shownBadge != unreadTotal else { return }
+        shownBadge = unreadTotal
+        notifications?.setBadge(shownBadge)
     }
 
     /// Roster names win; for contacts without one, and for the conversations with them, the name they publish is shown.
