@@ -87,10 +87,14 @@ the current form and address on cyber.gouv.fr before sending.
 
 ## Info.plist
 
-`project.yml` sets `ITSAppUsesNonExemptEncryption: false` today. Apple says `NO` is right when the app uses encryption
+`project.yml` sets `ITSAppUsesNonExemptEncryption: false`. Apple says `NO` is right when the app uses encryption
 that is *exempt from the documentation requirements*; with France excluded (path A) that is the case, and the
-questionnaire should end with "no documentation required". With path B the keys change as in step 6. Follow what the
-questionnaire concludes for this app.
+questionnaire should end with "no documentation required". **Path A is the current choice: France has been removed
+from the app's availability, so the key stays `false` and no further change is needed.** With path B the keys change as
+in step 6. If App Store Connect's questionnaire ever concludes otherwise for this app, follow its conclusion.
+
+If France is added back to the availability later, do B first: otherwise `false` would be wrong for French
+distribution.
 
 ## United States
 
