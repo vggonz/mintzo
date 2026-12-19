@@ -1,0 +1,124 @@
+import XCTest
+
+@testable import MintzoCore
+
+final class NotificationPlannerTests: XCTestCase {
+    private func body(
+        _ text: String = "hi", unreadable: Bool = false, kind: AttachmentKind? = nil, previews: Bool = true
+    ) -> NotificationBody {
+        NotificationBody(text: text, isUnreadable: unreadable, attachmentKind: kind, showsPreview: previews)
+    }
+
+    private func plan(_ text: String, jid: String = "bob@example.org") -> NotificationPlan {
+        NotificationPlan(conversationJid: jid, title: "Bob", body: .text(text))
+    }
+
+    func testBodyKinds() {
+        XCTAssertEqual(body("hello"), .text("hello"))
+        XCTAssertEqual(body("", kind: .image), .attachment(.image))
+        XCTAssertEqual(body("look at this", kind: .image), .text("look at this"))
+        XCTAssertEqual(body("geo:40.4,-3.7"), .location)
+        XCTAssertEqual(body("", unreadable: true), .unreadable)
+    }
+
+    func testHiddenPreviewsRevealNothingAboutTheMessage() {
+        XCTAssertEqual(body("secret", previews: false), .hidden)
+        XCTAssertEqual(body("", unreadable: true, previews: false), .hidden)
+        XCTAssertEqual(body("", kind: .video, previews: false), .hidden)
+    }
+
+    func testLongTextIsCut() {
+        guard case .text(let text) = body(String(repeating: "a", count: 5_000)) else { return XCTFail("expected text") }
+        XCTAssertEqual(text.count, NotificationBody.maxTextLength)
+    }
+
+    func testAlertsOfAConversationShareAThread() {
+        XCTAssertEqual(plan("x", jid: "room@muc.example.org").threadIdentifier, "room@muc.example.org")
+    }
+
+    func testNewestMessageIsShownAndOlderOnesAreKeptInOrder() {
+        let news = [plan("1"), plan("2"), plan("3")]
+        XCTAssertEqual(
+            PushPlanner.decide(news: news, fetched: true, canSuppress: false, badge: 3),
+            .show(latest: plan("3"), earlier: [plan("1"), plan("2")], badge: 3))
+    }
+
+    func testOnlyTheNewestEarlierAlertsAreKept() {
+        let news = (1...10).map { plan("\($0)") }
+        guard case .show(let latest, let earlier, _) = PushPlanner.decide(news: news, fetched: true, canSuppress: true, badge: 10)
+        else { return XCTFail("expected show") }
+        XCTAssertEqual(latest, plan("10"))
+        XCTAssertEqual(earlier, (4...9).suffix(PushPlanner.maxEarlier).map { plan("\($0)") })
+    }
+
+    func testNothingNewIsDroppedOnlyWhenAllowed() {
+        XCTAssertEqual(PushPlanner.decide(news: [], fetched: true, canSuppress: true, badge: 2), .suppress(badge: 2))
+        XCTAssertEqual(PushPlanner.decide(news: [], fetched: true, canSuppress: false, badge: 2), .generic(badge: 2))
+    }
+
+    func testFailedFetchLeavesTheServersAlertAndTheBadgeAlone() {
+        XCTAssertEqual(PushPlanner.decide(news: [], fetched: false, canSuppress: true, badge: 2), .generic(badge: nil))
+        XCTAssertEqual(PushPlanner.decide(news: [plan("1")], fetched: false, canSuppress: false, badge: 2), .generic(badge: nil))
+    }
+}
+
+final class NotificationStoreTests: XCTestCase {
+    private var store: ChatStore!
+    private var account: Account!
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    override func setUp() async throws {
+        store = ChatStore(database: try MintzoDatabase.inMemory())
+        account = try await store.upsertAccount(jid: "me@example.org")
+    }
+
+    private func receive(_ id: String, from jid: String, kind: ConversationKind = .chat) async throws {
+        _ = try await store.ingest(
+            IncomingMessage(
+                accountId: account.id!, conversationJid: jid, kind: kind, stanzaId: id, serverId: nil, senderJid: jid,
+                direction: .incoming, body: "hello", sentAt: t0, countsAsUnread: true))
+    }
+
+    func testBadgeCountsUnreadOfConversationsThatAreNotMuted() async throws {
+        try await receive("a1", from: "bob@example.org")
+        try await receive("a2", from: "bob@example.org")
+        try await receive("b1", from: "carol@example.org")
+        try await receive("c1", from: "dave@example.org")
+        let carol = try await store.conversation(accountId: account.id!, jid: "carol@example.org", kind: .chat)
+        try await store.setMuted(conversationId: carol.id!, until: t0.addingTimeInterval(3_600))
+        let dave = try await store.conversation(accountId: account.id!, jid: "dave@example.org", kind: .chat)
+        try await store.setMuted(conversationId: dave.id!, until: t0.addingTimeInterval(-3_600))
+
+        let badge = try await store.unreadBadgeCount(accountId: account.id!, now: t0)
+        XCTAssertEqual(badge, 3)
+    }
+
+    func testBadgeIsZeroWithoutConversations() async throws {
+        let badge = try await store.unreadBadgeCount(accountId: account.id!)
+        XCTAssertEqual(badge, 0)
+    }
+
+    func testTitleIsTheRosterNameThenThePublishedOneThenTheAddress() async throws {
+        let id = account.id!
+        try await receive("a1", from: "bob@example.org")
+        let unnamed = try await store.notificationTitle(accountId: id, jid: "bob@example.org")
+        XCTAssertEqual(unnamed, "bob@example.org")
+
+        try await store.setPeerName(accountId: id, jid: "bob@example.org", name: "Bobby")
+        let published = try await store.notificationTitle(accountId: id, jid: "bob@example.org")
+        XCTAssertEqual(published, "Bobby")
+
+        try await store.upsertContact(
+            Contact(accountId: id, jid: "bob@example.org", name: "Robert", subscription: .both, ask: false))
+        let roster = try await store.notificationTitle(accountId: id, jid: "bob@example.org")
+        XCTAssertEqual(roster, "Robert")
+    }
+
+    func testTitleOfARoomIsItsOwnName() async throws {
+        let id = account.id!
+        _ = try await store.conversation(accountId: id, jid: "room@muc.example.org", kind: .groupchat, title: "Hikers")
+        try await store.setPeerName(accountId: id, jid: "room@muc.example.org", name: "Someone")
+        let title = try await store.notificationTitle(accountId: id, jid: "room@muc.example.org")
+        XCTAssertEqual(title, "Hikers")
+    }
+}

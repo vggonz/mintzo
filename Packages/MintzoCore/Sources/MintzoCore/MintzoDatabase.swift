@@ -1,33 +1,75 @@
 import Foundation
 import GRDB
 
-/// SQLite database access (GRDB). The location is abstracted so it can be moved
-/// to an App Group once a paid Apple developer account is available.
+/// SQLite database access (GRDB). The file lives in the container the app shares with its notification extension
+/// when the app is signed with the App Group; both processes open it through a `DatabasePool` (WAL mode).
 public final class MintzoDatabase: Sendable {
     public let writer: any DatabaseWriter
 
-    private init(writer: any DatabaseWriter) throws {
+    /// Who opens the database: the app owns the schema; the extension only uses what the app has made.
+    public enum Role: Sendable {
+        case app
+        case appExtension
+    }
+
+    public enum OpenFailure: Error, Equatable {
+        /// The app has not created the database yet (nobody has signed in).
+        case missing
+        /// The app has not migrated the database to the schema this build expects.
+        case needsMigration
+    }
+
+    private init(writer: any DatabaseWriter, migrating: Bool = true) throws {
         self.writer = writer
-        try Self.migrator.migrate(writer)
+        if migrating { try Self.migrator.migrate(writer) }
     }
 
     public static func inMemory() throws -> MintzoDatabase {
         try MintzoDatabase(writer: DatabaseQueue())
     }
 
-    public static func open(at url: URL) throws -> MintzoDatabase {
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    public static func open(at url: URL, role: Role = .app) throws -> MintzoDatabase {
+        if role == .appExtension {
+            // An extension has little time and memory: it never creates or upgrades what the app owns.
+            guard FileManager.default.fileExists(atPath: url.path) else { throw OpenFailure.missing }
+        } else {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
         var configuration = Configuration()
         configuration.busyMode = .timeout(5)
+        // The app and the extension write to the same file: see `suspendAll()`.
+        configuration.observesSuspensionNotifications = true
         configuration.prepareDatabase { db in
             // A burst of writes (history catch-up) must not leave a multi-megabyte write-ahead log behind.
             try db.execute(sql: "PRAGMA journal_size_limit = 4194304")
         }
-        let database = try MintzoDatabase(writer: DatabasePool(path: url.path, configuration: configuration))
-        // Refreshes the planner's statistics where the data changed a lot since the last run; cheap when nothing did.
-        try database.writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
+        let pool = try DatabasePool(path: url.path, configuration: configuration)
+        let database = try MintzoDatabase(writer: pool, migrating: role == .app)
+        switch role {
+        case .app:
+            // Refreshes the planner's statistics where the data changed a lot since the last run; cheap when nothing did.
+            try database.writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
+        case .appExtension:
+            guard try pool.read({ db in try migrator.hasCompletedMigrations(db) }) else { throw OpenFailure.needsMigration }
+        }
         return database
+    }
+
+    /// iOS kills a suspended process that holds a lock on a database in a shared container (0xDEAD10CC). After this,
+    /// the databases of the process take no new locks and fail with an interruption until `resumeAll()`.
+    public static func suspendAll() {
+        NotificationCenter.default.post(name: Database.suspendNotification, object: nil)
+    }
+
+    public static func resumeAll() {
+        NotificationCenter.default.post(name: Database.resumeNotification, object: nil)
+    }
+
+    /// Whether `error` is only the database being suspended; what failed can be tried again after `resumeAll()`.
+    public static func isSuspension(_ error: Error) -> Bool {
+        guard let error = error as? DatabaseError else { return false }
+        return error.resultCode == .SQLITE_INTERRUPT || error.resultCode == .SQLITE_ABORT
     }
 
     static var migrator: DatabaseMigrator {

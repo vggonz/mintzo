@@ -1,0 +1,111 @@
+import Foundation
+import GRDB
+
+/// What a notification says about a message, before it is put into the user's language (that happens at the edges,
+/// so each target uses its own strings).
+public enum NotificationBody: Sendable, Equatable {
+    /// The text of the message, as far as it is worth showing.
+    case text(String)
+    /// A file, with no caption.
+    case attachment(AttachmentKind)
+    case location
+    /// Encrypted content that could not be read.
+    case unreadable
+    /// The user keeps previews off: only the fact that something arrived.
+    case hidden
+
+    /// The longest text shown; the system cuts it further to fit.
+    public static let maxTextLength = 400
+
+    public init(text: String, isUnreadable: Bool, attachmentKind: AttachmentKind?, showsPreview: Bool) {
+        guard showsPreview else {
+            self = .hidden
+            return
+        }
+        if isUnreadable {
+            self = .unreadable
+        } else if GeoURI.parse(body: text) != nil {
+            self = .location
+        } else if text.isEmpty, let attachmentKind {
+            self = .attachment(attachmentKind)
+        } else {
+            self = .text(String(text.prefix(Self.maxTextLength)))
+        }
+    }
+}
+
+/// One alert about a message, ready to be shown.
+public struct NotificationPlan: Sendable, Equatable {
+    public var conversationJid: String
+    public var title: String
+    /// Who wrote it, for messages in a room.
+    public var senderNick: String?
+    public var body: NotificationBody
+
+    public init(conversationJid: String, title: String, senderNick: String? = nil, body: NotificationBody) {
+        self.conversationJid = conversationJid
+        self.title = title
+        self.senderNick = senderNick
+        self.body = body
+    }
+
+    /// Alerts of one conversation are shown together under this.
+    public var threadIdentifier: String { conversationJid }
+}
+
+/// What the notification extension does with a push once it has looked at the archive.
+public enum PushDecision: Sendable, Equatable {
+    /// Show `latest` instead of the generic alert; `earlier` are the other new messages, oldest first.
+    case show(latest: NotificationPlan, earlier: [NotificationPlan], badge: Int)
+    /// There is nothing to tell the user: everything was read, muted or already known. Needs the filtering entitlement.
+    case suppress(badge: Int)
+    /// Leave the alert as the server worded it.
+    case generic(badge: Int?)
+}
+
+public enum PushPlanner {
+    /// More than this many earlier alerts at once are only noise; the newest ones are kept.
+    public static let maxEarlier = 5
+
+    /// - Parameters:
+    ///   - news: alerts for the messages found new, oldest first (muted conversations left out).
+    ///   - fetched: whether the archive could be read; when it could not, nothing is known about the push.
+    ///   - canSuppress: whether the app may drop an alert (the notification filtering entitlement).
+    ///   - badge: the unread count to show on the icon.
+    public static func decide(news: [NotificationPlan], fetched: Bool, canSuppress: Bool, badge: Int) -> PushDecision {
+        guard fetched else { return .generic(badge: nil) }
+        guard let latest = news.last else {
+            return canSuppress ? .suppress(badge: badge) : .generic(badge: badge)
+        }
+        let earlier = Array(news.dropLast().suffix(maxEarlier))
+        return .show(latest: latest, earlier: earlier, badge: badge)
+    }
+}
+
+extension ChatStore {
+    /// The number for the icon badge: unread messages of the conversations that are not muted.
+    public func unreadBadgeCount(accountId: Int64, now: Date = Date()) async throws -> Int {
+        try await database.writer.read { db in
+            try Int.fetchOne(
+                db,
+                sql: """
+                    SELECT COALESCE(SUM(unreadCount), 0) FROM conversation
+                    WHERE accountId = ? AND (mutedUntil IS NULL OR mutedUntil <= ?)
+                    """,
+                arguments: [accountId, now]) ?? 0
+        }
+    }
+
+    /// What an alert about `jid` is titled: the roster name, else the name the person publishes, else the title of
+    /// the conversation (a room's own name), else the address.
+    public func notificationTitle(accountId: Int64, jid: String) async throws -> String {
+        try await database.writer.read { db in
+            let contact = try Contact.filter(Column("accountId") == accountId && Column("jid") == jid).fetchOne(db)
+            let published = try PeerNameRecord.filter(Column("accountId") == accountId && Column("jid") == jid).fetchOne(db)
+            let conversation = try Conversation.filter(Column("accountId") == accountId && Column("jid") == jid).fetchOne(db)
+            let directory = PeerDirectory(contacts: contact.map { [$0] } ?? [], published: published.map { [$0] } ?? [])
+            if conversation?.kind != .groupchat, let name = directory.name(for: jid) { return name }
+            return conversation?.displayTitle ?? directory.name(for: jid) ?? jid
+        }
+    }
+}
