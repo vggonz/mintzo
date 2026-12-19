@@ -1,0 +1,76 @@
+import Foundation
+import MintzoCore
+
+/// Where the app keeps what it stores, and how that is shared with the notification extension.
+///
+/// With the App Group, the database (OMEMO keys, sessions, messages), downloaded files and avatars live in the group
+/// container, so the extension can read and write them. Without it (sideloaded builds, or builds made before the group
+/// existed) everything stays in the app's own container and there is no extension.
+enum SharedContainer {
+    static let groupIdentifier = "group.com.denibol.mintzo"
+    private static let directoryName = "Mintzo"
+
+    /// The App Group container; `nil` when this build is not signed with the group.
+    static var groupURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
+    }
+
+    static var isShared: Bool { groupURL != nil }
+
+    private static var legacyDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: directoryName, directoryHint: .isDirectory)
+    }
+
+    static var directory: URL {
+        groupURL?.appending(path: directoryName, directoryHint: .isDirectory) ?? legacyDirectory
+    }
+
+    static var databaseURL: URL { directory.appending(path: StorageMigration.databaseFileName) }
+    static var attachmentsDirectory: URL { directory.appending(path: "Attachments", directoryHint: .isDirectory) }
+    static var avatarsDirectory: URL { directory.appending(path: "Avatars", directoryHint: .isDirectory) }
+    /// The lock that orders OMEMO decryption between the two processes.
+    static var omemoLockURL: URL { directory.appending(path: "omemo.lock") }
+    /// What the extension reports about its runs, for Settings → Diagnostics.
+    static var extensionLogURL: URL { directory.appending(path: "extension.log") }
+
+    /// Creates the directory that holds everything the app stores, moving the data there from the app's own container
+    /// when the group has just been enabled. It is left out of iCloud and Finder backups, because a restore on another
+    /// phone would clone this OMEMO device and put its keys outside the protection of the device. The flag covers the
+    /// whole tree.
+    @discardableResult
+    static func prepare() throws -> URL {
+        if let groupURL {
+            let destination = groupURL.appending(path: directoryName, directoryHint: .isDirectory)
+            // A failed move leaves the data where it was, and the app starts without history rather than not at all.
+            _ = try? StorageMigration.adopt(legacy: legacyDirectory, into: destination)
+        }
+        var url = directory
+        try FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        return url
+    }
+}
+
+/// The few settings the notification extension needs, kept in a defaults suite both processes can read.
+enum SharedSettings {
+    /// The key Settings writes the "show previews" choice to (read back with `Preferences.showsNotificationPreviews`).
+    static let notificationPreviewsKey = "notificationPreviews"
+
+    private static var suite: UserDefaults? {
+        SharedContainer.isShared ? UserDefaults(suiteName: SharedContainer.groupIdentifier) : nil
+    }
+
+    /// Without a value the extension keeps previews off: showing text nobody agreed to show can't be taken back.
+    static var showsNotificationPreviews: Bool {
+        suite?.object(forKey: notificationPreviewsKey) as? Bool ?? false
+    }
+
+    /// Copies the choice from where Settings writes it. Called at launch and whenever the app is about to leave.
+    static func mirror(showsNotificationPreviews: Bool) {
+        suite?.set(showsNotificationPreviews, forKey: notificationPreviewsKey)
+    }
+}

@@ -8,6 +8,14 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     func activate() {
         center.delegate = self
+        // The notification extension tags rich alerts with this category: it supplies the text shown when previews are
+        // hidden on the lock screen and the "N more messages" line a conversation's stack ends with.
+        let category = UNNotificationCategory(
+            identifier: NotificationKeys.category, actions: [], intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: String(localized: "New message"),
+            categorySummaryFormat: NSLocalizedString("%u more messages from %@", comment: "Notification stack summary"),
+            options: [])
+        center.setNotificationCategories([category])
         Task { _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound]) }
     }
 
@@ -17,7 +25,8 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
         content.body = body
         content.sound = .default
         content.threadIdentifier = jid
-        content.userInfo = ["jid": jid]
+        content.categoryIdentifier = NotificationKeys.category
+        content.userInfo = [NotificationKeys.jid: jid]
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
@@ -31,11 +40,15 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Removes the generic alerts the push server sent while the app was closed.
+    /// Removes the generic alerts the push server sent while the app was closed. The ones the notification extension
+    /// rewrote name their conversation and stay until that conversation is opened.
     func clearRemote() {
         Task {
             let ids = await center.deliveredNotifications()
-                .filter { $0.request.trigger is UNPushNotificationTrigger }
+                .filter {
+                    $0.request.trigger is UNPushNotificationTrigger
+                        && $0.request.content.userInfo[NotificationKeys.jid] == nil
+                }
                 .map(\.request.identifier)
             center.removeDeliveredNotifications(withIdentifiers: ids)
         }
@@ -58,7 +71,7 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         // Push alerts carry no conversation: opening one just opens the app, which then catches up.
-        guard let jid = response.notification.request.content.userInfo["jid"] as? String else { return }
+        guard let jid = response.notification.request.content.userInfo[NotificationKeys.jid] as? String else { return }
         await MainActor.run { onOpenChat?(jid) }
     }
 }

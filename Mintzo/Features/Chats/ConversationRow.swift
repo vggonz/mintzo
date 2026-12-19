@@ -39,8 +39,8 @@ struct ConversationRow: View {
     }
 
     private var previewText: String {
-        let body = item.lastBody.map { AppModel.previewText(forBody: $0) } ?? ""
-        let parts = [item.lastAttachmentKind.map { AppModel.attachmentSummary($0) }, body.isEmpty ? nil : body]
+        let body = item.lastBody.map { PreviewText.previewText(forBody: $0) } ?? ""
+        let parts = [item.lastAttachmentKind.map { PreviewText.attachmentSummary($0) }, body.isEmpty ? nil : body]
         let text = parts.compactMap { $0 }.joined(separator: " ")
         return item.lastDirection == .outgoing ? String(localized: "You: \(text)") : text
     }

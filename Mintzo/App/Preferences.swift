@@ -6,7 +6,7 @@ enum Preferences {
     static let readMarkersKey = "sendReadMarkers"
     static let typingStateKey = "sendTypingState"
     static let omemoByDefaultKey = "omemoByDefault"
-    static let notificationPreviewsKey = "notificationPreviews"
+    static let notificationPreviewsKey = SharedSettings.notificationPreviewsKey
     static let sharesLocalTimeKey = "shareLocalTime"
     static let pushNotificationsKey = "pushNotifications"
     /// The reaction palette as saved by `ReactionPalette.encoded` (read with `ReactionPalette(encoded:)`).

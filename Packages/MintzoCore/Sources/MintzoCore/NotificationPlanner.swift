@@ -26,8 +26,9 @@ public enum NotificationBody: Sendable, Equatable {
             self = .unreadable
         } else if GeoURI.parse(body: text) != nil {
             self = .location
-        } else if text.isEmpty, let attachmentKind {
-            self = .attachment(attachmentKind)
+        } else if text.isEmpty {
+            // Nothing readable to show (a message made only of an unsupported element).
+            if let attachmentKind { self = .attachment(attachmentKind) } else { self = .hidden }
         } else {
             self = .text(String(text.prefix(Self.maxTextLength)))
         }
@@ -83,6 +84,12 @@ public enum PushPlanner {
 }
 
 extension ChatStore {
+    /// Tells the observers (`ValueObservation`) that another process, the notification extension, changed the database:
+    /// GRDB can't see the writes of other processes by itself.
+    public func notifyExternalChanges() async throws {
+        try await database.writer.write { db in try db.notifyChanges(in: DatabaseRegion.fullDatabase) }
+    }
+
     /// The number for the icon badge: unread messages of the conversations that are not muted.
     public func unreadBadgeCount(accountId: Int64, now: Date = Date()) async throws -> Int {
         try await database.writer.read { db in

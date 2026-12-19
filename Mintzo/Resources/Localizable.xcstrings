@@ -238,6 +238,7 @@
     "Location access is off. Turn it on for Mintzo in Settings." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "El acceso a la ubicación está desactivado. Actívalo para Mintzo en Ajustes." } } } },
     "Your location couldn't be determined." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "No se ha podido determinar tu ubicación." } } } },
     "New message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje nuevo" } } } },
+    "%u more messages from %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "%u mensajes más de %@" } } } },
     "Open-source licenses" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Licencias de código abierto" } } } },
     "Mintzo is free software. The full licence texts are in each project's repository." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintzo es software libre. Los textos completos de las licencias están en el repositorio de cada proyecto." } } } },
     "Send" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Enviar" } } } },

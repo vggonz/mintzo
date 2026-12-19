@@ -35,14 +35,21 @@ final class AppLaunch {
     @ObservationIgnored private let notifications = LocalNotifications()
     @ObservationIgnored private var isCallActive = false
     @ObservationIgnored private var isInBackground = false
+    /// Hears the notification extension (a separate process) when it stores messages while the app is running.
+    @ObservationIgnored private var extensionSignal: DatabaseChangeSignal.Observer?
 
     // MARK: Start-up
 
     func bootstrap() async {
         guard case .launching = phase else { return }
         do {
-            let store = ChatStore(database: try MintzoDatabase.open(at: try Self.databaseURL()))
+            try SharedContainer.prepare()
+            let store = ChatStore(database: try MintzoDatabase.open(at: SharedContainer.databaseURL))
             self.store = store
+            SharedSettings.mirror(showsNotificationPreviews: Preferences.showsNotificationPreviews)
+            extensionSignal = DatabaseChangeSignal.Observer {
+                Task { try? await store.notifyExternalChanges() }
+            }
             attachmentFiles = try Self.openAttachmentFiles()
             avatarFiles = try Self.openAvatarFiles()
             // Housekeeping can wait until the first screen is up.
@@ -174,6 +181,12 @@ final class AppLaunch {
     // MARK: Lifecycle
 
     func scenePhaseChanged(_ scenePhase: ScenePhase) {
+        SharedSettings.mirror(showsNotificationPreviews: Preferences.showsNotificationPreviews)
+        if scenePhase == .active {
+            MintzoDatabase.resumeAll()
+            // What the notification extension stored while the app was away.
+            if let store { Task { try? await store.notifyExternalChanges() } }
+        }
         guard case .ready(let model) = phase else { return }
         if scenePhase == .active || scenePhase == .background {
             model.setAppActive(scenePhase == .active)
@@ -190,10 +203,17 @@ final class AppLaunch {
             // A call keeps the connection up (the audio background mode keeps the app running).
             guard !isCallActive else { return }
             session.setAppActive(false)
-            grace.begin { await session.suspend() }
+            grace.begin { [weak self] in await self?.suspendConnection(session) }
         default:
             break
         }
+    }
+
+    /// Drops the connection, then lets go of the database: a process suspended while it holds a lock on a database in
+    /// the shared container is killed by iOS. Not when the app came back to the foreground in the meantime.
+    private func suspendConnection(_ session: XMPPAccountSession) async {
+        await session.suspend()
+        if isInBackground { MintzoDatabase.suspendAll() }
     }
 
     /// A call started or ended. When the last one ends while the app is in the background, the usual grace period starts.
@@ -206,14 +226,14 @@ final class AppLaunch {
         }
         guard isInBackground else { return }
         session.setAppActive(false)
-        grace.begin { await session.suspend() }
+        grace.begin { [weak self] in await self?.suspendConnection(session) }
     }
 
     // MARK: Helpers
 
     private func makeLiveModel(account: Account, password: String, store: ChatStore) -> (XMPPAccountSession, AppModel) {
-        let files = attachmentFiles ?? AttachmentFiles(directory: Self.attachmentsDirectory)
-        let avatars = avatarFiles ?? AttachmentFiles(directory: Self.avatarsDirectory)
+        let files = attachmentFiles ?? AttachmentFiles(directory: SharedContainer.attachmentsDirectory)
+        let avatars = avatarFiles ?? AttachmentFiles(directory: SharedContainer.avatarsDirectory)
         let session = XMPPAccountSession(
             accountId: account.id ?? 0, jid: account.jid, password: password, store: store, appInfo: Self.appInfo,
             attachments: files, avatarFiles: avatars)
@@ -231,30 +251,22 @@ final class AppLaunch {
         return (session, model)
     }
 
-    private static var avatarsDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: "Mintzo/Avatars", directoryHint: .isDirectory)
-    }
-
     private static func openAvatarFiles() throws -> AttachmentFiles {
-        try prepareAppDirectory()
+        try SharedContainer.prepare()
         try FileManager.default.createDirectory(
-            at: avatarsDirectory, withIntermediateDirectories: true,
+            at: SharedContainer.avatarsDirectory, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        let files = AttachmentFiles(directory: avatarsDirectory)
+        let files = AttachmentFiles(directory: SharedContainer.avatarsDirectory)
         try files.prepare()
         return files
     }
 
-    private static var attachmentsDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: "Mintzo/Attachments", directoryHint: .isDirectory)
-    }
-
     private static func openAttachmentFiles() throws -> AttachmentFiles {
-        try prepareAppDirectory()
+        try SharedContainer.prepare()
         try FileManager.default.createDirectory(
-            at: attachmentsDirectory, withIntermediateDirectories: true,
+            at: SharedContainer.attachmentsDirectory, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        let files = AttachmentFiles(directory: attachmentsDirectory)
+        let files = AttachmentFiles(directory: SharedContainer.attachmentsDirectory)
         try files.prepare()
         return files
     }
@@ -266,24 +278,5 @@ final class AppLaunch {
             name: info?["CFBundleName"] as? String ?? "Mintzo",
             version: info?["CFBundleShortVersionString"] as? String ?? "0",
             os: "\(device.systemName) \(device.systemVersion)")
-    }
-
-    /// The directory that holds everything the app stores: the database (OMEMO keys, sessions, messages), downloaded
-    /// files and avatars. It is left out of iCloud and Finder backups, because a restore on another phone would clone
-    /// this OMEMO device and put its keys outside the protection of the device. The flag covers the whole tree.
-    @discardableResult
-    private static func prepareAppDirectory() throws -> URL {
-        var directory = URL.applicationSupportDirectory.appending(path: "Mintzo", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true,
-            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try directory.setResourceValues(values)
-        return directory
-    }
-
-    private static func databaseURL() throws -> URL {
-        try prepareAppDirectory().appending(path: "mintzo.sqlite")
     }
 }

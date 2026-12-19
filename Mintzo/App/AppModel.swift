@@ -99,21 +99,22 @@ final class AppModel {
     /// Starts the long-lived observation of the conversation list and the roster.
     func start() {
         guard observationTasks.isEmpty else { return }
+        let store = store, accountId = accountId
         observationTasks = [
-            observe(store.conversationListStream(accountId: accountId)) {
+            observe({ store.conversationListStream(accountId: accountId) }) {
                 $0.storedConversations = $1
                 $0.applyNames()
                 $0.updateBadge()
             },
-            observe(store.contactsStream(accountId: accountId)) {
+            observe({ store.contactsStream(accountId: accountId) }) {
                 $0.storedContacts = $1
                 $0.applyNames()
             },
-            observe(store.peerNamesStream(accountId: accountId)) {
+            observe({ store.peerNamesStream(accountId: accountId) }) {
                 $0.publishedNames = $1
                 $0.applyNames()
             },
-            observe(store.invitationsStream(accountId: accountId)) { $0.invitations = $1 },
+            observe({ store.invitationsStream(accountId: accountId) }) { $0.invitations = $1 },
         ]
         avatars.start(store: store, accountId: accountId)
         guard let session, let notifications else { return }
@@ -225,12 +226,12 @@ final class AppModel {
         let title = item?.conversation.displayTitle
             ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
             ?? notice.conversationJid
-        let text = notice.isUnreadable
-            ? String(localized: "Encrypted message")
-            : notice.body.isEmpty ? Self.attachmentSummary(notice.attachmentKind) : Self.previewText(forBody: notice.body)
-        let preview = notice.senderNick.map { "\($0): \(text)" } ?? text
-        let body = Preferences.showsNotificationPreviews ? preview : String(localized: "New message")
-        notifications?.post(title: title, body: body, jid: notice.conversationJid)
+        let body = NotificationBody(
+            text: notice.body, isUnreadable: notice.isUnreadable, attachmentKind: notice.attachmentKind,
+            showsPreview: Preferences.showsNotificationPreviews)
+        notifications?.post(
+            title: title, body: PreviewText.notificationText(for: body, senderNick: notice.senderNick),
+            jid: notice.conversationJid)
     }
 
     private func notifyMissedCall(_ record: CallRecord) {
@@ -238,19 +239,28 @@ final class AppModel {
         notifications?.post(title: displayName(for: record.peerJid), body: body, jid: record.peerJid)
     }
 
+    /// Follows a stream of stored values. When the database is suspended with the app (see `AppLaunch`), the stream
+    /// ends with an interruption: it is simply started again once the app is back.
     private func observe<Value: Sendable>(
-        _ stream: AsyncThrowingStream<Value, Error>, apply: @escaping @MainActor (AppModel, Value) -> Void
+        _ makeStream: @escaping @Sendable () -> AsyncThrowingStream<Value, Error>,
+        apply: @escaping @MainActor (AppModel, Value) -> Void
     ) -> Task<Void, Never> {
         Task { [weak self] in
-            do {
-                for try await value in stream {
-                    guard let self else { return }
-                    apply(self, value)
+            while !Task.isCancelled {
+                do {
+                    for try await value in makeStream() {
+                        guard let self else { return }
+                        apply(self, value)
+                    }
+                    return
+                } catch is CancellationError {
+                    return
+                } catch where MintzoDatabase.isSuspension(error) {
+                    try? await Task.sleep(for: .seconds(1))
+                } catch {
+                    self?.errorMessage = error.localizedDescription
+                    return
                 }
-            } catch is CancellationError {
-                return
-            } catch {
-                self?.errorMessage = error.localizedDescription
             }
         }
     }
@@ -516,21 +526,6 @@ final class AppModel {
             encrypted = Preferences.usesOMEMOByDefault && status != .unavailable
         }
         return encrypted
-    }
-
-    nonisolated static func attachmentSummary(_ kind: AttachmentKind?) -> String {
-        switch kind {
-        case .image: String(localized: "📷 Photo")
-        case .video: String(localized: "🎥 Video")
-        case .audio: String(localized: "🎤 Audio")
-        case .file: String(localized: "📎 File")
-        case nil: ""
-        }
-    }
-
-    /// A message body as it reads in the chat list and in notifications: a shared position says "Location".
-    nonisolated static func previewText(forBody body: String) -> String {
-        GeoURI.parse(body: body) == nil ? body : String(localized: "📍 Location")
     }
 
     /// Queues a failed message again. `unencrypted` is the user's explicit choice to send it without OMEMO.

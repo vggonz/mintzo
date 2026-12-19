@@ -25,6 +25,7 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(body("secret", previews: false), .hidden)
         XCTAssertEqual(body("", unreadable: true, previews: false), .hidden)
         XCTAssertEqual(body("", kind: .video, previews: false), .hidden)
+        XCTAssertEqual(body(""), .hidden)
     }
 
     func testLongTextIsCut() {
