@@ -173,9 +173,9 @@ one that worked; see [`CI-BUDGET.md`](CI-BUDGET.md). The first upload may also s
   `<enable/>` to `MintzoPushServiceJID` (see [`PUSH.md`](PUSH.md)). To check it after installing from TestFlight:
   Settings → Notifications should say push is on, and the connection log should show the registration.
 - **Export compliance.** `project.yml` sets `ITSAppUsesNonExemptEncryption: false`, which tells Apple the app uses no
-  encryption beyond what iOS provides. Mintzo embeds OpenSSL and libsignal (OMEMO), so check that this declaration is
-  accurate for your case before the first upload; if it is not, change the key and answer App Store Connect's encryption
-  questions. It is a legal statement made by the account holder.
+  encryption that needs documentation. Mintzo embeds OpenSSL and libsignal (OMEMO), so check that this is accurate for
+  your case before publishing; see [`EXPORT-COMPLIANCE.md`](EXPORT-COMPLIANCE.md). It is a legal statement made by the
+  account holder, and internal TestFlight testing does not depend on it.
 - **Privacy.** The App Store and external TestFlight testing require a privacy policy URL and the privacy
   questionnaire; internal testing does not.
 - **Tips.** The in-app tips (coffee, star) need the Paid Apps Agreement, two consumable products and, for the first
@@ -222,12 +222,8 @@ belong to others, and any of their holders could in principle object. What reduc
 3. Keep the licence list in Settings → Licenses up to date when dependencies change.
 4. Add a privacy policy, a support URL and the source-code link to the App Store listing.
 5. Optionally ask Tigase about permission or a commercial licence (above).
-6. **Export compliance (decision pending).** The Info.plist key `ITSAppUsesNonExemptEncryption` is `false` for now, which
-   is not strictly accurate: Mintzo ships OMEMO (libsignal), WebRTC and OpenSSL, which are standard algorithms that
-   iOS does not provide. Before the first App Store submission, remove the key (or set it to `true`), answer App
-   Store Connect's encryption questions truthfully, and decide about France: either leave it out of the app's
-   availability or upload the French encryption declaration. Apple's table:
-   [Export compliance documentation](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption).
-   For the US side, the public source (item 1) is what keeps standard encryption out of the EAR; the BIS email
-   notification for it was dropped in 2021. If the repository stayed private, an annual self-classification report
-   would apply instead.
+6. **Export compliance (decision pending).** Mintzo ships OMEMO (libsignal), WebRTC and OpenSSL, standard algorithms that
+   iOS does not provide, so App Store Connect's encryption questionnaire has to be answered truthfully and France has to
+   be decided: leave it out of the availability, or declare to ANSSI and upload the receipt. What to answer, the draft
+   description, the ANSSI steps and the Info.plist keys are in [`EXPORT-COMPLIANCE.md`](EXPORT-COMPLIANCE.md). For the US
+   side, the public source (item 1) is what keeps the encryption out of the EAR.
