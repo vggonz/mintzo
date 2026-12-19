@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 
 /// The preview of the page a message links to, shown under the text. It loads by itself only when the sender is
-/// trusted (a contact, a group, the user); otherwise a button asks first, since loading lets the linked site see this
-/// device's address. It is left out when the page cannot be read or has nothing to say.
+/// trusted (a contact, a group, the user) and the link leads to the public internet; otherwise a button asks first,
+/// since loading lets the linked site see this device's address. When nothing can be shown the card is left out,
+/// except after the person asked for it, which says so.
 struct LinkPreviewCard: View {
     let url: URL
     let messageId: Int64
@@ -20,10 +21,12 @@ struct LinkPreviewCard: View {
 
     private enum Phase {
         case checking
-        case askToLoad
+        /// `isPrivate`: the name leads into a private network, which is never contacted without asking.
+        case askToLoad(isPrivate: Bool)
         case loading
         case ready(Loaded)
         case hidden
+        case unavailable
     }
 
     @State private var phase = Phase.checking
@@ -41,18 +44,30 @@ struct LinkPreviewCard: View {
         switch phase {
         case .checking, .hidden:
             EmptyView()
-        case .askToLoad:
-            Button {
-                Task { await load() }
-            } label: {
-                Label("Load link preview", systemImage: "link")
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(tint, in: Capsule())
+        case .askToLoad(let isPrivate):
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    Task { await load(requested: true) }
+                } label: {
+                    Label("Load link preview", systemImage: "link")
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(tint, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                if isPrivate {
+                    Text("This link leads to an address on a private network.")
+                        .font(.caption2)
+                        .opacity(0.7)
+                }
             }
-            .buttonStyle(.plain)
             .frame(width: Self.width, alignment: .leading)
+        case .unavailable:
+            Text("No preview available")
+                .font(.caption)
+                .opacity(0.7)
+                .frame(width: Self.width, alignment: .leading)
         case .loading:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
@@ -114,19 +129,20 @@ struct LinkPreviewCard: View {
             phase = .hidden
         case .missing:
             if await previews.isTrusted(messageId: messageId) {
-                await load()
+                await load(requested: false)
             } else {
-                phase = .askToLoad
+                phase = .askToLoad(isPrivate: false)
             }
         }
     }
 
-    private func load() async {
+    /// `requested` is a tap on the button: it may reach a private network and, if nothing comes of it, says so.
+    private func load(requested: Bool) async {
         phase = .loading
-        if let record = await previews.preview(for: url) {
-            phase = .ready(Self.loaded(record))
-        } else {
-            phase = .hidden
+        switch await previews.preview(for: url, allowPrivate: requested) {
+        case .ready(let record): phase = .ready(Self.loaded(record))
+        case .nothing: phase = requested ? .unavailable : .hidden
+        case .privateAddress: phase = .askToLoad(isPrivate: true)
         }
     }
 

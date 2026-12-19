@@ -236,7 +236,9 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   trusts (the user, roster contacts and members of the user's rooms); for anyone else a tap loads it. Messages with
   attachments and quoted links get none. Because the device contacts the linked site, that site sees the address and
   the time of the request. A host name is checked when the request is made; a name that resolves to a private address
-  only afterwards (DNS rebinding) is not detected.
+  only afterwards (DNS rebinding) is not detected. A public-looking name that resolves to a private address (a
+  self-hosted site seen from its own network) is never contacted automatically: the preview waits for a tap, which
+  allows that one host.
 - **Contact names.** The roster name wins, then the contact's published nickname, then the vCard name, then the address.
   Published names are sanitised (control and bidirectional characters removed, length capped) and never written to the
   roster.
