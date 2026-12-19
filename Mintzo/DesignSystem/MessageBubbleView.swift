@@ -24,6 +24,8 @@ struct MessageBubbleView: View {
     var onShowReplied: ((Int64) -> Void)?
     let onReact: (String) -> Void
 
+    @State private var linkPreview = LinkPreviewModel()
+
     private var row: MessageRow { item.row }
     private var message: Message { row.message }
     private var isOutgoing: Bool { message.direction == .outgoing }
@@ -70,6 +72,20 @@ struct MessageBubbleView: View {
         }
     }
 
+    /// The link of this message that gets a preview, when previews are switched on.
+    private var previewURL: URL? {
+        guard linkPreviews != nil, row.attachments.isEmpty else { return nil }
+        return LinkPreviewPolicy.eligibleURL(in: message.body)
+    }
+
+    private func startLinkPreview() async {
+        guard let url = previewURL, let linkPreviews, let id = message.id else {
+            linkPreview.reset()
+            return
+        }
+        await linkPreview.start(url: url, messageId: id, previews: linkPreviews)
+    }
+
     private var bubble: some View {
         VStack(alignment: .trailing, spacing: 4) {
             if let context = row.replyTo, !message.isRetracted {
@@ -93,8 +109,9 @@ struct MessageBubbleView: View {
                     .multilineTextAlignment(.leading)
             } else if !message.body.isEmpty {
                 MessageBody(text: message.body, isOutgoing: isOutgoing)
-                if let linkPreviews, row.attachments.isEmpty, let id = message.id, let url = LinkPreviewPolicy.eligibleURL(in: message.body) {
-                    LinkPreviewCard(url: url, messageId: id, isOutgoing: isOutgoing, previews: linkPreviews)
+                    .task(id: previewURL) { await startLinkPreview() }
+                if let previewURL, let linkPreviews {
+                    LinkPreviewCard(url: previewURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
                 }
             }
             footer

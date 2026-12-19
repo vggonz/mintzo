@@ -7,8 +7,10 @@ import SwiftUI
 /// Reachable from Settings → About.
 struct DiagnosticsView: View {
     let session: XMPPAccountSession?
+    var previews: LinkPreviews?
     @State private var checks: [Check] = []
     @State private var extensionLog: [String] = []
+    @State private var previewLog: [LinkPreviews.Entry] = []
 
     /// How many of the newest log entries the list shows; sharing includes the whole log.
     private static let shownEntries = 40
@@ -73,6 +75,32 @@ struct DiagnosticsView: View {
                 }
             }
 
+            if previews != nil {
+                Section {
+                    if Preferences.showsLinkPreviews {
+                        Text("Switched on")
+                    } else {
+                        Text("Switched off in Settings, Chats")
+                    }
+                    if previewLog.isEmpty {
+                        Text("Nothing logged yet.").foregroundStyle(.secondary)
+                    }
+                    ForEach(previewLog.suffix(Self.shownEntries).reversed()) { entry in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: entry.text).font(.footnote)
+                            Text(verbatim: entry.date.formatted(date: .abbreviated, time: .standard))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                } header: {
+                    Text("Link previews")
+                } footer: {
+                    Text("The site each link preview request went to and how it ended, never the full address or the message. The list is kept in memory and starts empty each time the app is opened.")
+                }
+            }
+
             if SharedContainer.isShared {
                 Section {
                     if extensionLog.isEmpty {
@@ -108,7 +136,10 @@ struct DiagnosticsView: View {
             if checks.isEmpty { ProgressView() }
         }
         .task { await runChecks() }
-        .onAppear { extensionLog = ExtensionLog.read().split(separator: "\n").map(String.init) }
+        .onAppear {
+            extensionLog = ExtensionLog.read().split(separator: "\n").map(String.init)
+            previewLog = previews?.history ?? []
+        }
     }
 
     private func runChecks() async {

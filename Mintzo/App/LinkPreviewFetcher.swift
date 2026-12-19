@@ -25,8 +25,8 @@ final class LinkPreviewFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
     /// network, which depends on where the device is and so is not remembered either.
     private enum Fetch {
         case page(Page)
-        case refused
-        case unreachable
+        case refused(String)
+        case unreachable(String)
         case privateAddress
     }
 
@@ -53,6 +53,8 @@ final class LinkPreviewFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
         var truncated = false
         var exceeded = false
         var serverError = false
+        /// Why the response was turned down, for the diagnostics list.
+        var note: String?
     }
 
     /// A browser's identity: some sites only describe themselves to browsers, and a distinctive one would single out
@@ -88,28 +90,29 @@ final class LinkPreviewFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
     /// could not be reached at all says nothing about the page and is worth trying again later. With `allowPrivate`
     /// the host of `url` (and only that one) may be on a private network, as with a site on the local network that
     /// has a public name.
-    func fetchPreview(for url: URL, allowPrivate: Bool = false) async -> Outcome {
-        guard LinkPreviewPolicy.isSafeToFetch(url) else { return .page(.failure(url: url)) }
+    /// `note` says in a few words how it went, for the diagnostics list; it holds no part of the page.
+    func fetchPreview(for url: URL, allowPrivate: Bool = false) async -> (outcome: Outcome, note: String) {
+        guard LinkPreviewPolicy.isSafeToFetch(url) else { return (.page(.failure(url: url)), "link not allowed") }
         let privateHost = allowPrivate ? url.host?.lowercased() : nil
         let page: Page
         switch await get(url, kind: .html, privateHost: privateHost) {
         case .page(let found): page = found
-        case .refused: return .page(.failure(url: url))
-        case .unreachable: return .unreachable
-        case .privateAddress: return .privateAddress
+        case .refused(let note): return (.page(.failure(url: url)), note)
+        case .unreachable(let note): return (.unreachable, note)
+        case .privateAddress: return (.privateAddress, "private network address")
         }
         let metadata = LinkMetadataParser.parse(html: page.data, charset: page.charset, baseURL: page.finalURL ?? url)
-        guard !metadata.isEmpty else { return .page(.failure(url: url)) }
+        guard !metadata.isEmpty else { return (.page(.failure(url: url)), "page has no title or description") }
         var image: Data?
         if let imageURL = metadata.imageURL,
             case .page(let picture) = await get(imageURL, kind: .image, privateHost: privateHost)
         {
             image = await Task.detached(priority: .utility) { Self.downsized(picture.data) }.value
         }
-        return .page(
-            LinkPreviewRecord(
-                url: url.absoluteString, title: metadata.title, summary: metadata.summary, siteName: metadata.siteName,
-                imageData: image))
+        let record = LinkPreviewRecord(
+            url: url.absoluteString, title: metadata.title, summary: metadata.summary, siteName: metadata.siteName,
+            imageData: image)
+        return (.page(record), image == nil ? "preview ready" : "preview ready, with picture")
     }
 
     /// The picture as a small JPEG that fits what a preview keeps, or `nil` when it is not an ordinary picture.
@@ -158,7 +161,7 @@ final class LinkPreviewFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
         case .publicOnly: break
         case .privateAddress:
             guard let privateHost, url.host?.lowercased() == privateHost else { return .privateAddress }
-        case .failed: return .unreachable
+        case .failed: return .unreachable("name could not be looked up")
         }
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
@@ -283,10 +286,24 @@ final class LinkPreviewFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
             jobs[dataTask.taskIdentifier]?.serverError = true
             lock.unlock()
         }
-        guard let job, status == 200,
-            Self.isAcceptable(contentType: contentType, for: job.kind),
-            job.kind == .html || response.expectedContentLength <= Int64(job.limit)
-        else {
+        guard let job else {
+            completionHandler(.cancel)
+            return
+        }
+        let refusal: String?
+        if status != 200 {
+            refusal = "HTTP \(status.map(String.init) ?? "?")"
+        } else if !Self.isAcceptable(contentType: contentType, for: job.kind) {
+            refusal = "unexpected content type \(contentType.map { String($0.prefix(40)) } ?? "none")"
+        } else if job.kind == .image, response.expectedContentLength > Int64(job.limit) {
+            refusal = "picture too large"
+        } else {
+            refusal = nil
+        }
+        if let refusal {
+            lock.lock()
+            jobs[dataTask.taskIdentifier]?.note = refusal
+            lock.unlock()
             completionHandler(.cancel)
             return
         }
@@ -326,10 +343,20 @@ final class LinkPreviewFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
         if finished {
             job.continuation.resume(returning: .page(Page(data: job.data, charset: job.charset, finalURL: task.response?.url)))
         } else if job.serverError || (error.map(Self.isTransient) ?? false) {
-            job.continuation.resume(returning: .unreachable)
+            job.continuation.resume(returning: .unreachable(Self.describe(job, error)))
         } else {
-            job.continuation.resume(returning: .refused)
+            job.continuation.resume(returning: .refused(Self.describe(job, error)))
         }
+    }
+
+    private static func describe(_ job: Job, _ error: Error?) -> String {
+        if let note = job.note { return note }
+        if job.exceeded { return "picture too large" }
+        if let error {
+            let failure = error as NSError
+            return "\(failure.domain) \(failure.code)"
+        }
+        return "empty response"
     }
 }
 
@@ -354,9 +381,20 @@ final class LinkPreviews {
         let allowPrivate: Bool
     }
 
+    /// One line of the diagnostics list: which site and how it went, never the address or anything of the page.
+    struct Entry: Identifiable {
+        let id = UUID()
+        let date: Date
+        let text: String
+    }
+
+    private static let maxHistory = 30
+
     private let store: ChatStore
     private let fetcher = LinkPreviewFetcher()
     private var running: [Request: Task<LinkPreviewFetcher.Outcome, Never>] = [:]
+    /// The latest requests and their results, newest last; kept in memory only.
+    private(set) var history: [Entry] = []
     /// Links that could not be reached, and when to try them again; kept in memory only.
     private var retryAfter: [URL: Date] = [:]
     /// Links that lead into a private network, so the lookup is not repeated every time a bubble appears.
@@ -370,6 +408,14 @@ final class LinkPreviews {
 
     deinit {
         fetcher.invalidate()
+    }
+
+    /// Adds a line to the diagnostics list.
+    func note(_ url: URL, _ text: String) {
+        let line = "\(url.host(percentEncoded: false) ?? "?"): \(text)"
+        if history.last?.text == line { return }
+        history.append(Entry(date: Date(), text: line))
+        if history.count > Self.maxHistory { history.removeFirst(history.count - Self.maxHistory) }
     }
 
     /// What is already known about a link; nothing is requested from the network.
@@ -396,7 +442,8 @@ final class LinkPreviews {
         } else {
             task = Task { [self] in
                 await acquire()
-                let outcome = await fetcher.fetchPreview(for: url, allowPrivate: allowPrivate)
+                let (outcome, detail) = await fetcher.fetchPreview(for: url, allowPrivate: allowPrivate)
+                note(url, allowPrivate ? "\(detail) (asked for)" : detail)
                 switch outcome {
                 case .page(let record):
                     try? await store.saveLinkPreview(record)
@@ -429,6 +476,7 @@ final class LinkPreviews {
     func clear() async {
         retryAfter = [:]
         privateUntil = [:]
+        history = []
         try? await store.clearLinkPreviews()
     }
 

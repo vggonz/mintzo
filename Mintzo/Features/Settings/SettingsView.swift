@@ -188,7 +188,7 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Version", value: appVersion)
-                    NavigationLink("Diagnostics") { DiagnosticsView(session: model.session) }
+                    NavigationLink("Diagnostics") { DiagnosticsView(session: model.session, previews: model.linkPreviews) }
                     NavigationLink("Open-source licenses") { LicensesView() }
                 } header: {
                     Text("About")

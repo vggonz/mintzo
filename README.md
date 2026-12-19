@@ -199,7 +199,8 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   Background delivery is handled by [push notifications](#push-notifications).
 - **Diagnostics.** A short in-memory connection log (latest 300 entries, empty at every launch, never containing stanzas
   or credentials) is available under Settings → About → Diagnostics, together with self-checks of the native
-  dependencies.
+  dependencies and, for link previews, the site each request went to and how it ended (an HTTP status, a refusal reason
+  or an error code, never the address or the page).
 
 ### Messaging
 
