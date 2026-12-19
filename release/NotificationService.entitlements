@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The container the app and the notification extension share (database, OMEMO keys, files). -->
+	<!-- The container the app and its extensions share (database, OMEMO keys, files). -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.com.denibol.mintzo</string>
@@ -14,6 +14,6 @@
 	</array>
 	<!-- Once Apple grants the notification filtering entitlement, add it here (and to the extension's App ID):
 	     <key>com.apple.developer.usernotifications.filtering</key><true/>
-	     and set MintzoCanSuppress to true in project-notifications.yml. -->
+	     and set MintzoCanSuppress to true in project-extensions.yml. -->
 </dict>
 </plist>

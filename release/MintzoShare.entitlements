@@ -2,15 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Replaced by "production" when the archive is exported for TestFlight / the App Store. -->
-	<key>aps-environment</key>
-	<string>development</string>
-	<!-- The container the app shares with its notification extension (database, OMEMO keys, files). -->
+	<!-- The container the app and its extensions share (database, OMEMO keys, files). -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.com.denibol.mintzo</string>
 	</array>
-	<!-- The Keychain group the app already used by default, now named so the extension can read the password. -->
+	<!-- The password of the account is read from the Keychain item the app saved. -->
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)com.denibol.mintzo</string>

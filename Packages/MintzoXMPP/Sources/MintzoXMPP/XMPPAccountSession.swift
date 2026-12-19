@@ -99,7 +99,7 @@ public final class XMPPAccountSession {
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, appInfo: AppInfo,
-        attachments: AttachmentFiles, avatarFiles: AttachmentFiles, omemoLockURL: URL? = nil,
+        attachments: AttachmentFiles, avatarFiles: AttachmentFiles, omemoLockURL: URL? = nil, outboxLockURL: URL? = nil,
         policy: ReconnectPolicy = ReconnectPolicy()
     ) {
         self.accountId = accountId
@@ -171,7 +171,7 @@ public final class XMPPAccountSession {
         let me = MintzoCore.JID(jid) ?? MintzoCore.JID(local: nil, domain: domain)!
         let transport = ChatTransport(
             accountId: accountId, me: me, store: store, client: client, omemo: omemo,
-            transfer: FileTransfer(client: client, files: attachments))
+            transfer: FileTransfer(client: client, files: attachments), outboxLock: outboxLockURL.map { ProcessLock(url: $0) })
         modules.register(transport.messageModule)
         let rooms = RoomService(
             accountId: accountId, ownJid: jid, store: store, client: client, transport: transport,
@@ -461,33 +461,10 @@ public final class XMPPAccountSession {
         let domain = BareJID(jid).domain
         livenessTask = Task { [weak self] in
             guard let self else { return }
-            let alive = await Self.ping(client: self.client, domain: domain, timeout: 6)
+            let alive = await MinimalSession.ping(client: self.client, domain: domain, timeout: 6)
             guard !Task.isCancelled, !alive, self.status == .connected else { return }
             self.record("Connection check failed, reconnecting")
             try? await self.client.disconnect(force: true)
-        }
-    }
-
-    /// Martin's IQ continuation cannot be cancelled (it only ends on its own 30–60 s timeout), so the
-    /// ping and the timer race through a once-only gate instead of a task group, which would wait for both.
-    private nonisolated static func ping(client: XMPPClient, domain: String, timeout: TimeInterval) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let gate = OnceGate()
-            Task {
-                let alive: Bool
-                do {
-                    try await client.module(.ping).ping(Martin.JID(domain))
-                    alive = true
-                } catch {
-                    // An error reply still proves the connection works.
-                    alive = (error as? XMPPError) != .remote_server_timeout
-                }
-                if gate.claim() { continuation.resume(returning: alive) }
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(timeout))
-                if gate.claim() { continuation.resume(returning: false) }
-            }
         }
     }
 

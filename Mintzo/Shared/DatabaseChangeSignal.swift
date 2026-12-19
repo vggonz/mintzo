@@ -1,6 +1,6 @@
 import Foundation
 
-/// Tells the other process that the shared database changed. The notification extension posts it after it has stored
+/// Tells the other process that the shared database changed. An extension posts it after it has stored
 /// messages; the app, if it is running, refreshes what it shows. Darwin notifications carry no data, and nothing is
 /// delivered to a process that is suspended (it catches up when it comes back).
 enum DatabaseChangeSignal {

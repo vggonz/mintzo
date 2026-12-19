@@ -49,6 +49,12 @@ final class AvatarStore {
         return nil
     }
 
+    /// Where the picture of a person is stored, or `nil` when they have none.
+    func fileURL(for address: String) -> URL? {
+        guard let files, let hash = loadedHashes[address] else { return nil }
+        return files.url(for: hash)
+    }
+
     private func apply(_ records: [AvatarRecord], files: AttachmentFiles) async {
         let current = Dictionary(records.map { ($0.jid, $0.hash) }, uniquingKeysWith: { $1 })
         var updated = images

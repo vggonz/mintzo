@@ -5,7 +5,7 @@ import MintzoCore
 enum Preferences {
     static let readMarkersKey = "sendReadMarkers"
     static let typingStateKey = "sendTypingState"
-    static let omemoByDefaultKey = "omemoByDefault"
+    static let omemoByDefaultKey = SharedSettings.omemoByDefaultKey
     static let notificationPreviewsKey = SharedSettings.notificationPreviewsKey
     static let sharesLocalTimeKey = "shareLocalTime"
     static let pushNotificationsKey = "pushNotifications"

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the notification extension reports about its runs, one line per event, for Settings → Diagnostics. The file
+/// What the app's extensions report about their runs, one line per event, for Settings → Diagnostics. The file
 /// is capped so it never grows without bound; it never holds message text.
 enum ExtensionLog {
     private static let maxBytes = 24_000

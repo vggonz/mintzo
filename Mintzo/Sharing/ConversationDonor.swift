@@ -1,0 +1,54 @@
+import ImageIO
+import Intents
+import UIKit
+
+/// Tells the system which conversations the user writes to, so that it can offer them as targets in the share sheet.
+/// The donations stay on this device; nothing about them is sent anywhere.
+enum ConversationDonor {
+    /// The side of the picture handed over with a donation, in pixels.
+    private static let avatarPixels = 192
+
+    /// Records that a message went to the one-to-one conversation with `jid`. `avatarFile` is the person's picture, if any.
+    static func donate(jid: String, title: String, avatarFile: URL?) {
+        Task.detached(priority: .utility) {
+            let image = avatarFile.flatMap(avatarData(at:)).map { INImage(imageData: $0) }
+            let person = INPerson(
+                personHandle: INPersonHandle(value: jid, type: .unknown), nameComponents: nil, displayName: title,
+                image: image, contactIdentifier: nil, customIdentifier: jid)
+            let intent = INSendMessageIntent(
+                recipients: [person], outgoingMessageType: .outgoingMessageText, content: nil, speakableGroupName: nil,
+                conversationIdentifier: jid, serviceName: nil, sender: nil, attachments: nil)
+            let interaction = INInteraction(intent: intent, response: nil)
+            interaction.direction = .outgoing
+            interaction.groupIdentifier = jid
+            try? await interaction.donate()
+        }
+    }
+
+    /// The conversation with `jid` is gone: it must not be offered any more.
+    static func forget(jid: String) {
+        // Donations are grouped by JID; the array overload would match interaction identifiers instead.
+        Task.detached(priority: .utility) { try? await INInteraction.delete(with: jid) }
+    }
+
+    /// Signing out: nothing about this account may remain in the suggestions.
+    static func forgetAll() {
+        Task.detached(priority: .utility) { try? await INInteraction.deleteAll() }
+    }
+
+    /// The conversation a share sheet suggestion stands for, when the extension was opened from one.
+    static func conversationJid(of intent: INIntent?) -> String? {
+        (intent as? INSendMessageIntent)?.conversationIdentifier
+    }
+
+    private static func avatarData(at url: URL) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: avatarPixels,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image).pngData()
+    }
+}

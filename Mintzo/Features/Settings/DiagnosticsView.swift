@@ -82,9 +82,9 @@ struct DiagnosticsView: View {
                         Text(verbatim: line).font(.caption.monospaced())
                     }
                 } header: {
-                    Text("Notification extension")
+                    Text("Extensions")
                 } footer: {
-                    Text("What the extension did when a push arrived. It never records messages or passwords, and it is trimmed when it grows.")
+                    Text("What the extensions did when a push arrived or something was shared. They never record messages or passwords, and the log is trimmed when it grows.")
                 }
 
                 Section {

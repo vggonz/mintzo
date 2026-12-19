@@ -122,13 +122,8 @@ public final class PushCatchUp {
         guard await lock.acquire(timeout: min(10, timeout / 2)) else { throw Failure.busy }
         defer { lock.release() }
 
-        let client = XMPPClient()
-        client.connectionConfiguration.userJid = BareJID(jid)
-        client.connectionConfiguration.credentials = .password(password: password, authenticationName: nil, cache: nil)
-        let selector = EndpointSelector()
-        selector.onEvent = log
+        let (client, selector) = MinimalSession.makeClient(jid: jid, password: password, log: log)
         let domain = BareJID(jid).domain
-        ConnectorSetup.configure(client, domain: domain, selector: selector)
 
         // Encrypted room messages name their sender by nickname only; what the app learned about who is who is needed.
         let directory = RoomDirectory(store: store, accountId: accountId)
@@ -202,14 +197,9 @@ public final class PushCatchUp {
     private static func register(
         on client: XMPPClient, omemo: OMEMOService?, messages: MintzoMessageModule, appInfo: XMPPAccountSession.AppInfo
     ) {
-        let modules = client.modulesManager
-        modules.register(SecureAuthModule(isEncrypted: { [weak client] in client.map(ConnectorSetup.isEncrypted) ?? false }))
-        modules.register(StreamFeaturesModule())
-        modules.register(SaslModule())
-        modules.register(ResourceBinderModule())
-        modules.register(SessionEstablishmentModule())
+        MinimalSession.registerCore(on: client, appInfo: appInfo)
         // The archive and OMEMO learn what the server supports from service discovery and publish through PEP.
-        modules.register(DiscoveryModule(identity: DiscoveryModule.Identity(category: "client", type: "phone", name: appInfo.name)))
+        let modules = client.modulesManager
         modules.register(MessageArchiveManagementModule())
         modules.register(PubSubModule())
         if let omemo { modules.register(omemo.module) }
@@ -217,31 +207,10 @@ public final class PushCatchUp {
     }
 
     private func connect(_ client: XMPPClient, selector: EndpointSelector, deadline: Date) async throws {
-        // A stream that never gets ready would otherwise wait for ever.
-        let watchdog = Task { [client] in
-            try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
-            if !Task.isCancelled, client.state != .connected() { try? await client.disconnect(force: true) }
-        }
-        defer { watchdog.cancel() }
-
-        while true {
-            do {
-                try await client.loginAndWait()
-                // Martin carries on without TLS when the server's STARTTLS offer is stripped; nothing has been sent yet.
-                guard ConnectorSetup.isEncrypted(client) else {
-                    try? await client.disconnect(force: true)
-                    throw XMPPClient.State.DisconnectionReason.none
-                }
-                selector.markWorking()
-                return
-            } catch let reason as XMPPClient.State.DisconnectionReason {
-                let failure = XMPPAccountSession.failure(from: reason)
-                guard failure.isTransportFailure, deadline > Date(), selector.markCurrentFailed() else {
-                    throw Failure.connection(Date() >= deadline ? .timeout : failure)
-                }
-                // Martin publishes the new state before the client is ready for another login.
-                try? await Task.sleep(for: .milliseconds(150))
-            }
+        do {
+            try await MinimalSession.connect(client, selector: selector, deadline: deadline)
+        } catch let error as MinimalSession.ConnectError {
+            throw Failure.connection(error.failure)
         }
     }
 

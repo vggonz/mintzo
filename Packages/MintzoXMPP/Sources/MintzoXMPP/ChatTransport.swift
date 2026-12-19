@@ -91,6 +91,10 @@ final class ChatTransport {
     @ObservationIgnored private var pipelineTask: Task<Void, Never>?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
     @ObservationIgnored private var flushRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var flushRetryDue: Date?
+    /// Held for a whole pass over the outbox: the share extension sends queued messages too, and a message must go out
+    /// once. `nil` when there is no extension.
+    @ObservationIgnored private let outboxLock: ProcessLock?
     @ObservationIgnored private var tracker = TypingTracker()
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var lastSentState: [String: ChatStateKind] = [:]
@@ -111,13 +115,14 @@ final class ChatTransport {
 
     init(
         accountId: Int64, me: MintzoCore.JID, store: MintzoCore.ChatStore, client: XMPPClient, omemo: OMEMOService?,
-        transfer: FileTransfer
+        transfer: FileTransfer, outboxLock: ProcessLock? = nil
     ) {
         self.accountId = accountId
         self.store = store
         self.client = client
         self.omemo = omemo
         self.transfer = transfer
+        self.outboxLock = outboxLock
         self.interpreter = MessageInterpreter(accountId: accountId, me: me)
 
         let (stream, continuation) = AsyncStream<PipelineItem>.makeStream()
@@ -374,6 +379,15 @@ final class ChatTransport {
 
     private func runFlush() async {
         defer { isFlushing = false }
+        guard flushRequested, isConnected else { return }
+        if let outboxLock {
+            guard outboxLock.tryAcquire() else {
+                // The extension is sending; what it leaves undone is picked up on the next pass.
+                scheduleFlushRetry(after: Self.outboxBusyRetry)
+                return
+            }
+        }
+        defer { outboxLock?.release() }
         while flushRequested {
             flushRequested = false
             guard isConnected else { return }
@@ -528,14 +542,20 @@ final class ChatTransport {
 
     /// Encrypted messages depend on the contact's server answering, and files on the upload service; try again a
     /// little later.
-    private func scheduleFlushRetry() {
+    private func scheduleFlushRetry(after delay: TimeInterval = 30) {
+        let due = Date().addingTimeInterval(delay)
+        // A retry that is already due sooner stays.
+        if let existing = flushRetryDue, existing > Date(), existing <= due { return }
         flushRetryTask?.cancel()
+        flushRetryDue = due
         flushRetryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
             self?.flushOutbox()
         }
     }
+
+    private static let outboxBusyRetry: TimeInterval = 5
 
     // MARK: Archive (XEP-0313)
 

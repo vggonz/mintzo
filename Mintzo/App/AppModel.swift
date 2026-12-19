@@ -375,6 +375,7 @@ final class AppModel {
     func removeContact(jid: String) async {
         guard let session else { return }
         await perform { try await session.removeContact(jid: jid) }
+        ConversationDonor.forget(jid: jid)
     }
 
     /// The contact book as the screens list it: the roster plus ourselves, so the chat with oneself is one more
@@ -465,9 +466,17 @@ final class AppModel {
         }
         if let session {
             session.sendQueuedMessages()
+            donateSuggestion(for: conversation)
         } else {
             await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
         }
+    }
+
+    /// The conversations the user writes to are offered as targets in the share sheet.
+    private func donateSuggestion(for conversation: Conversation) {
+        guard conversation.kind == .chat else { return }
+        let title = isSelf(conversation.jid) ? String(localized: "Notes to yourself") : displayName(for: conversation.jid)
+        ConversationDonor.donate(jid: conversation.jid, title: title, avatarFile: avatars.fileURL(for: conversation.jid))
     }
 
     /// How a message is named in a quote of it: by nickname in a group, by name in a chat.
@@ -504,9 +513,7 @@ final class AppModel {
         }
         let stanzaId = UUID().uuidString
         let encrypted = await shouldEncrypt(conversation)
-        let draft = AttachmentDraft(
-            url: "", localPath: file.localPath, mimeType: file.mimeType, fileName: file.fileName,
-            byteSize: file.byteSize, width: file.width, height: file.height, durationMs: file.durationMs)
+        let draft = file.draft
         await perform {
             _ = try await store.queueOutgoing(
                 accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
@@ -514,6 +521,7 @@ final class AppModel {
         }
         if let session {
             session.sendQueuedMessages()
+            donateSuggestion(for: conversation)
         } else {
             await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
         }
@@ -521,11 +529,14 @@ final class AppModel {
 
     /// Unknown (offline, slow server) counts as encrypted: a message must not go out in the clear by accident.
     private func shouldEncrypt(_ conversation: Conversation) async -> Bool {
-        var encrypted = supportsEncryption && conversation.omemoEnabled
-        if !encrypted, !conversation.omemoPinned, let status = await resolveEncryption(for: conversation) {
-            encrypted = Preferences.usesOMEMOByDefault && status != .unavailable
-        }
-        return encrypted
+        let usesByDefault = Preferences.usesOMEMOByDefault
+        let needsPeer = EncryptionPolicy.needsPeerStatus(
+            supportsOMEMO: supportsEncryption, omemoEnabled: conversation.omemoEnabled,
+            omemoPinned: conversation.omemoPinned, usesByDefault: usesByDefault)
+        let peer = needsPeer ? await resolveEncryption(for: conversation) : nil
+        return EncryptionPolicy.shouldEncrypt(
+            supportsOMEMO: supportsEncryption, omemoEnabled: conversation.omemoEnabled,
+            omemoPinned: conversation.omemoPinned, usesByDefault: usesByDefault, peer: peer)
     }
 
     /// Queues a failed message again. `unencrypted` is the user's explicit choice to send it without OMEMO.

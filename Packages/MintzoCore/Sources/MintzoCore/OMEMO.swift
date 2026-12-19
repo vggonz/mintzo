@@ -22,6 +22,39 @@ public enum SendErrorCode {
     public static let uploadFailed = "upload.failed"
 }
 
+/// Whether a contact can receive OMEMO messages.
+public enum OMEMOPeerStatus: Sendable, Equatable {
+    /// The contact published at least one device.
+    case available
+    /// The contact published no devices (or no device list at all).
+    case unavailable
+    /// The answer could not be obtained (offline, server error).
+    case unknown
+}
+
+/// Whether a message to a conversation goes out encrypted. The app and the share extension must agree on this, so
+/// it lives here.
+public enum EncryptionPolicy {
+    /// Whether the contact's server has to be asked before the choice can be made: the conversation is not already
+    /// encrypted, the user has not switched encryption off for it, and encrypting by default is on.
+    public static func needsPeerStatus(
+        supportsOMEMO: Bool, omemoEnabled: Bool, omemoPinned: Bool, usesByDefault: Bool
+    ) -> Bool {
+        supportsOMEMO && !omemoEnabled && !omemoPinned && usesByDefault
+    }
+
+    /// `peer` is what asking the contact's server returned, `nil` when it was not asked. Unknown (offline, slow server)
+    /// counts as encrypted: a message must not go out in the clear by accident.
+    public static func shouldEncrypt(
+        supportsOMEMO: Bool, omemoEnabled: Bool, omemoPinned: Bool, usesByDefault: Bool, peer: OMEMOPeerStatus?
+    ) -> Bool {
+        guard supportsOMEMO else { return false }
+        if omemoEnabled { return true }
+        guard !omemoPinned, let peer else { return false }
+        return usesByDefault && peer != .unavailable
+    }
+}
+
 /// How much we trust one OMEMO device key. Raw values match MartinOMEMO's `IdentityStatus`
 /// (the trust value, plus one when the device is inactive).
 public enum OMEMOTrust: Int, Sendable, Equatable {

@@ -16,6 +16,8 @@ All notable changes to this project are documented in this file. The format foll
 - Push notifications through XEP-0357, with a notification service extension that provides the message text,
   per-conversation grouping and the unread badge.
 - Group notifications read from the room archives without joining the rooms.
+- Share extension: Mintzo appears in the share sheet of other apps for images, videos, files, text and links, sends to
+  a chosen contact directly or queues the content for the app, and donates direct share suggestions.
 - Room administration and moderation, roster management, profiles and account management.
 - Optional tips as consumable in-app purchases.
 - English and Spanish localization.

@@ -74,9 +74,15 @@ final class AppLaunch {
             try SharedContainer.prepare()
             let store = try self.store ?? ChatStore(database: try MintzoDatabase.open(at: SharedContainer.databaseURL))
             self.store = store
-            SharedSettings.mirror(showsNotificationPreviews: Preferences.showsNotificationPreviews)
-            extensionSignal = DatabaseChangeSignal.Observer {
-                Task { try? await store.notifyExternalChanges() }
+            SharedSettings.mirror(
+                showsNotificationPreviews: Preferences.showsNotificationPreviews,
+                usesOMEMOByDefault: Preferences.usesOMEMOByDefault)
+            extensionSignal = DatabaseChangeSignal.Observer { [weak self] in
+                Task {
+                    try? await store.notifyExternalChanges()
+                    // The share extension may have left messages for the app to send.
+                    await self?.sendQueuedMessages()
+                }
             }
             attachmentFiles = try attachmentFiles ?? Self.openAttachmentFiles()
             avatarFiles = try avatarFiles ?? Self.openAvatarFiles()
@@ -174,6 +180,7 @@ final class AppLaunch {
         CredentialVault.delete(for: model.myJid)
         try? await model.store.removeAccount(id: model.accountId)
         await sweepAttachmentFiles(olderThan: 0)
+        ConversationDonor.forgetAll()
         if let avatarFiles { try? FileManager.default.removeItem(at: avatarFiles.directory) }
         avatarFiles = try? Self.openAvatarFiles()
         suggestedAddress = address
@@ -212,7 +219,9 @@ final class AppLaunch {
     // MARK: Lifecycle
 
     func scenePhaseChanged(_ scenePhase: ScenePhase) {
-        SharedSettings.mirror(showsNotificationPreviews: Preferences.showsNotificationPreviews)
+        SharedSettings.mirror(
+            showsNotificationPreviews: Preferences.showsNotificationPreviews,
+            usesOMEMOByDefault: Preferences.usesOMEMOByDefault)
         if scenePhase == .active {
             MintzoDatabase.resumeAll()
             // What the notification extension stored while the app was away.
@@ -311,13 +320,19 @@ final class AppLaunch {
 
     // MARK: Helpers
 
+    private func sendQueuedMessages() {
+        guard case .ready(let model) = phase, let session = model.session else { return }
+        session.sendQueuedMessages()
+    }
+
     private func makeLiveModel(account: Account, password: String, store: ChatStore) -> (XMPPAccountSession, AppModel) {
         let files = attachmentFiles ?? AttachmentFiles(directory: SharedContainer.attachmentsDirectory)
         let avatars = avatarFiles ?? AttachmentFiles(directory: SharedContainer.avatarsDirectory)
         let session = XMPPAccountSession(
             accountId: account.id ?? 0, jid: account.jid, password: password, store: store, appInfo: Self.appInfo,
             attachments: files, avatarFiles: avatars,
-            omemoLockURL: SharedContainer.isShared ? SharedContainer.omemoLockURL : nil)
+            omemoLockURL: SharedContainer.isShared ? SharedContainer.omemoLockURL : nil,
+            outboxLockURL: SharedContainer.isShared ? SharedContainer.outboxLockURL : nil)
         let coordinator = AttachmentCoordinator(
             files: files, ownDomain: JID(account.jid)?.domain ?? "",
             fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) },

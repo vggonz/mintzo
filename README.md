@@ -36,6 +36,9 @@ implements.
   while the app is closed.
 - **Files and media.** Photo library, camera, documents, voice notes and location, uploaded with HTTP File Upload and
   encrypted in OMEMO conversations.
+- **Share sheet.** Mintzo is offered in the share sheet of other apps (Photos, Files, Safari and so on) for images,
+  videos, files, text and links: pick a contact, add an optional note and send. Recent conversations appear as direct
+  share suggestions.
 - **Push notifications.** Message text, per-conversation grouping and an unread badge produced on the device by a
   notification service extension, so message content never reaches a push service.
 - **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking and optional sharing of
@@ -140,6 +143,8 @@ flowchart LR
     UI --> Calls
     NSE["NotificationService<br/>extension"] --> XMPP
     NSE --> Core
+    Share["MintzoShare<br/>share extension"] --> XMPP
+    Share --> Core
 ```
 
 | Component | Role |
@@ -147,9 +152,10 @@ flowchart LR
 | `Mintzo/` | SwiftUI app: start-up and accounts, design system, one folder per feature, localized resources. Never talks to the XMPP library directly; it reads the database and the observable account session. |
 | `Packages/MintzoCore` | Models, migrations, the chat store, outbox, interpretation of inbound messages and every decision that does not need an Apple framework. Depends only on GRDB, so it builds and is tested on Linux. |
 | `Packages/MintzoTLS` | A sans-IO TLS client engine on OpenSSL memory BIOs (bytes in, bytes out) plus AES-GCM. Tested on Linux against `openssl s_server`. |
-| `Packages/MintzoXMPP` | The connection, `XMPPAccountSession` (one main-actor `@Observable` object per account), custom XMPP modules, OMEMO stores and the notification catch-up session. |
+| `Packages/MintzoXMPP` | The connection, `XMPPAccountSession` (one main-actor `@Observable` object per account), custom XMPP modules, OMEMO stores, and the minimal sessions used by the extensions (notification catch-up and share sending). |
 | `Packages/MintzoCalls` | Call state machine, `RTCPeerConnection` handling, camera capture and CallKit integration. |
 | `NotificationService/` | Notification service extension (see [below](#notification-extension-and-shared-storage)). |
+| `MintzoShare/` | Share extension (see [below](#share-extension)). |
 
 ### Persistence
 
@@ -293,15 +299,48 @@ the real alert. Most of its logic is in MintzoCore and MintzoXMPP, where it can 
   `appExtension` only uses it), `CallProposalTracker` and `CallLedger`.
 - **MintzoXMPP:** `PushCatchUp`, a minimal session without presence that connects, reads the newest archive items,
   decrypts OMEMO with the same stores as the app, stores the messages and reports what is new.
-- **`Mintzo/Shared`:** sources compiled into both targets: `SharedContainer`, `CredentialVault`, `PreviewText`,
-  `DatabaseChangeSignal` (a Darwin notification telling the app to re-read what the extension wrote, since GRDB cannot
-  see another process's writes) and `ExtensionLog`.
-- **App Group.** The app and the extension read and write the same SQLite file and OMEMO state, which live in the App
+- **`Mintzo/Shared`:** sources compiled into the app and both extensions: `SharedContainer`, `CredentialVault`,
+  `PreviewText`, `DatabaseChangeSignal` (a Darwin notification telling the app to re-read what an extension wrote, since
+  GRDB cannot see another process's writes) and `ExtensionLog`.
+- **App Group.** The app and the extensions read and write the same SQLite file and OMEMO state, which live in the App
   Group container `group.com.denibol.mintzo`. The first launch of a build that has the group moves the existing data into
   it. The database is closed before the app is suspended, because iOS terminates an app that holds a lock on a SQLite
-  file in a shared container while suspended (`0xdead10cc`). The extension opens the database with a short busy timeout
-  and never creates or migrates the schema.
-- **Keychain.** The extension reads the account password from the Keychain through the app's access group.
+  file in a shared container while suspended (`0xdead10cc`). The extensions open the database with a short busy timeout
+  and never create or migrate the schema.
+- **Keychain.** The extensions read the account password from the Keychain through the app's access group.
+
+### Share extension
+
+`MintzoShare` is a share extension (`com.apple.share-services`) with a SwiftUI interface. It is offered by other apps for
+images, videos and files (up to ten items), text and one web link. It needs the same App Group as the notification
+extension, so it exists only in builds made from `project-extensions.yml`.
+
+- **Choosing.** The extension copies what it was handed into the shared attachments directory (photos are re-encoded,
+  which removes EXIF and GPS metadata; a file may be up to 100 MB and a text up to 20,000 characters) and lists the
+  one-to-one conversations (pinned first, then the most recent), contacts without a conversation yet, and the
+  conversation with oneself, with a search field and an optional note. Groups are not offered, because writing to a room
+  means joining it, which an extension should not do. A share opened from a direct suggestion has its conversation
+  preselected.
+- **Planning.** `SharePlanner` (MintzoCore, tested on Linux) turns a share into messages in a fixed order (each file,
+  then the text and link, then the note) and decides which ones the extension sends itself. A plain file is uploaded
+  from disk up to 50 MB; an encrypted file up to 20 MB, because it is held in memory twice while it is sealed; one share
+  sends at most 60 MB. Order is kept: once one message has to wait, every message after it waits too.
+- **Sending.** `ShareSend` (MintzoXMPP) signs in with the same minimal session as the notification catch-up (no
+  presence) and decides about encryption with the same `EncryptionPolicy` as the app, so an encrypted conversation is
+  never sent in the clear. Every message is written to the outbox as `pending` before anything is uploaded or sent, and
+  is marked `sent` once the server has answered a [XEP-0199] ping that followed it: the server handles a stream in
+  order, so the answer proves the message arrived. The whole run has a budget of 45 seconds.
+- **Hand-over.** Whatever was not confirmed stays in the outbox. The extension then posts a local notification and the
+  app sends the rest the next time it runs. A message may go out twice if iOS ends the extension at the wrong moment;
+  the receiver drops the repeat because it carries the same stanza id.
+- **One queue, two processes.** The extension holds `outbox.lock` (a `ProcessLock`) for the whole run. While it is held,
+  the app's own queue does not send, retries a few seconds later and re-reads the database when the extension signals a
+  change, so a row is never sent twice at once. The lock that orders OMEMO against the app's decryption is held only
+  while a message is encrypted.
+- **Suggestions.** After each send from the app or from the extension, `ConversationDonor` donates an
+  `INSendMessageIntent` (conversation identifier = the contact's address, display name and avatar), which iOS shows as a
+  direct suggestion in the share sheet. Donations stay on the device and are deleted with the conversation and when the
+  account is removed.
 
 ### Concurrency
 
@@ -317,7 +356,7 @@ publishes domain events through `AsyncStream`s.
 - Calls ring only for roster contacts. Automatic downloads are limited to trusted senders and bounded in size.
 - Message text that is rendered as links is limited to `http`, `https` and `www.` words, with a bound on the work done
   for hostile input.
-- The notification extension never logs message text or addresses.
+- The extensions never log message text, file names or addresses.
 - Workflows run with read-only repository permissions, pin their tool downloads by checksum and never keep a repository
   token in the checkout.
 
@@ -475,14 +514,16 @@ The Xcode project is generated from the specifications and is not checked in:
 
 ```sh
 brew install xcodegen
-xcodegen generate --spec project.yml                 # app
-xcodegen generate --spec project-notifications.yml   # app and notification service extension
+xcodegen generate --spec project.yml              # app
+xcodegen generate --spec project-extensions.yml   # app, notification service extension and share extension
 open Mintzo.xcodeproj
 ```
 
-`project.yml` produces an app with no entitlements, which runs with a free Apple developer team. The notification
-extension, push registration, the App Group and PushKit need capabilities that exist only in the paid Apple Developer
-Program, so they are built from `project-notifications.yml` together with the entitlements in `release/`.
+`project.yml` produces an app with no entitlements, which runs with a free Apple developer team. The extensions, push
+registration, the App Group and PushKit need capabilities that exist only in the paid Apple Developer Program, so they
+are built from `project-extensions.yml` together with the entitlements in `release/`. That overlay includes
+`project.yml` and adds the targets `MintzoNotificationService` (`com.denibol.mintzo.NotificationService`) and
+`MintzoShare` (`com.denibol.mintzo.Share`); both need an App ID with the App Group `group.com.denibol.mintzo`.
 
 ### Tests
 
@@ -516,7 +557,7 @@ macOS runners are metered. All of them have read-only repository permissions and
 | Workflow | Trigger | Purpose |
 |---|---|---|
 | **Build IPA** | Manual | Builds an unsigned IPA of the app |
-| **Compile check** | Push to `check/**` | Compiles the app with the notification extension, unsigned, and reports errors |
+| **Compile check** | Push to `check/**` | Compiles the app with both extensions, unsigned, and reports errors |
 | **Release to TestFlight** | Manual | Signs, exports and uploads a build to TestFlight |
 | **Test core (Linux)** | Manual | Runs the MintzoCore tests on an Ubuntu runner |
 
@@ -542,17 +583,18 @@ re-signing tool. A build signed that way has no push, App Group or PushKit capab
 
 ### Compile check
 
-Pushing a `check/**` branch builds `project-notifications.yml` unsigned for the device SDK, so compile errors in the
-app and the extension appear without a signed build. The result is the last lines of the job log (the error summary is
-printed last), the job summary, up to ten error annotations and the `compile-result` artifact (summary and full
+Pushing a `check/**` branch builds `project-extensions.yml` unsigned for the device SDK, so compile errors in the
+app and in both extensions appear without a signed build. The result is the last lines of the job log (the error summary
+is printed last), the job summary, up to ten error annotations and the `compile-result` artifact (summary and full
 `xcodebuild` log, kept for three days).
 
 ### Release to TestFlight
 
 Manual run that builds, signs and uploads the app to TestFlight. Inputs: `runner`, `marketing_version` (empty = the
 value in `project.yml`), `build_number` (empty = the run number, which must grow with every upload), `push` (adds the
-`aps-environment` entitlement, on by default) and `notifications` (builds with the notification extension; needs the
-App Group and the extension's App ID and provisioning profile, off by default).
+`aps-environment` entitlement, on by default) and `extensions` (builds with the notification service extension and the
+share extension; needs the App Group and the App ID and provisioning profile of each extension, off by default; it
+requires manual signing).
 
 Repository secrets:
 
@@ -561,7 +603,7 @@ Repository secrets:
 | `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_API_KEY` | App Store Connect API key used for signing and upload; the key is written to disk only for the upload step |
 | `APPLE_TEAM_ID` | Developer team |
 | `DIST_CERT_P12`, `DIST_CERT_PASSWORD`, `DIST_PROFILE` | Optional distribution certificate and provisioning profile for manual signing |
-| `DIST_PROFILE_NSE` | Provisioning profile of the notification extension (with `notifications`) |
+| `DIST_PROFILE_NSE`, `DIST_PROFILE_SHARE` | Provisioning profiles of the notification service extension and of the share extension (with `extensions`) |
 
 Without the `DIST_*` secrets, signing is managed in the cloud through the API key. Manual signing is the alternative
 when the certificate's common name contains accented characters, because Xcode's cloud signing then produces a

@@ -1,0 +1,98 @@
+# Mintzo with its app extensions: the notification service (see "Push notifications" in the README) and the share
+# extension. Both need the App Group and their own App ID and profile, so they only exist in the builds made from this
+# spec: project.yml stays free of them and produces the app that needs no special capabilities.
+include:
+  - project.yml
+
+targets:
+  Mintzo:
+    dependencies:
+      - target: MintzoNotificationService
+      - target: MintzoShare
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: release/Mintzo-extensions.entitlements
+
+  MintzoNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+        excludes:
+          - Info.plist
+      # The pieces every process agrees on (paths, settings, wording, the keychain item); app-only types stay out.
+      - path: Mintzo/Shared
+    dependencies:
+      - package: MintzoCore
+      - package: MintzoXMPP
+      - package: libsignal
+      # The app embeds the OpenSSL framework; the extension finds it there (see LD_RUNPATH_SEARCH_PATHS below).
+      - package: OpenSSL
+        embed: false
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Mintzo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, es]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+        # Whether the extension may drop an alert (empty content). Only true once Apple has granted the
+        # com.apple.developer.usernotifications.filtering entitlement and it is in NotificationService.entitlements.
+        MintzoCanSuppress: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.denibol.mintzo.NotificationService
+        CODE_SIGN_ENTITLEMENTS: release/NotificationService.entitlements
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]
+
+  MintzoShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MintzoShare
+        excludes:
+          - Info.plist
+      - path: Mintzo/Shared
+      # What turns shared items into files and suggests conversations; it is also part of the app.
+      - path: Mintzo/Sharing
+    dependencies:
+      - package: MintzoCore
+      - package: MintzoXMPP
+      - package: libsignal
+      # As in the notification service: the framework is embedded by the app.
+      - package: OpenSSL
+        embed: false
+    info:
+      path: MintzoShare/Info.plist
+      properties:
+        CFBundleDisplayName: Mintzo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, es]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # Lets the conversations Mintzo donates appear as suggestions at the top of the share sheet.
+            IntentsSupported: [INSendMessageIntent]
+            # A rule has to name what is accepted; a plain TRUE is rejected by App Review.
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.denibol.mintzo.Share
+        CODE_SIGN_ENTITLEMENTS: release/MintzoShare.entitlements
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]

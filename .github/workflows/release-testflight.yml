@@ -23,8 +23,8 @@ on:
         description: Add the aps-environment entitlement so the app can register for push (needed for background notifications)
         type: boolean
         default: true
-      notifications:
-        description: Build with the notification service extension (message text, grouping and badge for pushes). Needs the App Group, the extension's App ID and its provisioning profile; the app's data then moves to the shared container for good
+      extensions:
+        description: Build with the app extensions (notification service, share sheet). They need the App Group and an App ID and provisioning profile each; the app's data then moves to the shared container for good
         type: boolean
         default: false
 
@@ -39,7 +39,7 @@ env:
   XCODEGEN_VERSION: "2.49.1"
   # SHA-256 of xcodegen.zip for that release (matches the digest GitHub shows for the asset).
   XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
-  # Shared by the app and the notification service extension (release/*.entitlements).
+  # Shared by the app and its extensions (release/*.entitlements).
   APP_GROUP: group.com.denibol.mintzo
 
 jobs:
@@ -61,10 +61,11 @@ jobs:
           DIST_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
           DIST_PROFILE: ${{ secrets.DIST_PROFILE }}
           DIST_PROFILE_NSE: ${{ secrets.DIST_PROFILE_NSE }}
+          DIST_PROFILE_SHARE: ${{ secrets.DIST_PROFILE_SHARE }}
           INPUT_VERSION: ${{ inputs.marketing_version }}
           INPUT_BUILD: ${{ inputs.build_number }}
           INPUT_PUSH: ${{ inputs.push }}
-          INPUT_NOTIFICATIONS: ${{ inputs.notifications }}
+          INPUT_EXTENSIONS: ${{ inputs.extensions }}
         run: |
           missing=""
           [ -n "$ASC_KEY_ID" ] || missing="$missing APPSTORE_KEY_ID"
@@ -96,18 +97,18 @@ jobs:
             echo "::error::build_number must be a whole number"
             exit 1
           fi
-          # The extension is a second target with its own App ID and profile; the cloud mode would have to create
-          # both on its own, which is the signing path that breaks the upload (see below).
-          if [ "$INPUT_NOTIFICATIONS" = "true" ]; then
-            if [ "$dist_set" -ne 3 ] || [ -z "$DIST_PROFILE_NSE" ]; then
-              echo "::error::The notification extension is signed with the local certificate: set DIST_CERT_P12, DIST_CERT_PASSWORD, DIST_PROFILE and DIST_PROFILE_NSE"
+          # The extensions are more targets with their own App IDs and profiles; the cloud mode would have to create
+          # all of them on its own, which is the signing path that breaks the upload (see below).
+          if [ "$INPUT_EXTENSIONS" = "true" ]; then
+            if [ "$dist_set" -ne 3 ] || [ -z "$DIST_PROFILE_NSE" ] || [ -z "$DIST_PROFILE_SHARE" ]; then
+              echo "::error::The extensions are signed with the local certificate: set DIST_CERT_P12, DIST_CERT_PASSWORD, DIST_PROFILE, DIST_PROFILE_NSE and DIST_PROFILE_SHARE"
               exit 1
             fi
             if [ "$INPUT_PUSH" != "true" ]; then
               echo "::error::The notification extension needs push; turn the push input on"
               exit 1
             fi
-            echo "PROJECT_SPEC=project-notifications.yml" >> "$GITHUB_ENV"
+            echo "PROJECT_SPEC=project-extensions.yml" >> "$GITHUB_ENV"
           else
             echo "PROJECT_SPEC=project.yml" >> "$GITHUB_ENV"
           fi
@@ -166,9 +167,10 @@ jobs:
           DIST_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
           DIST_PROFILE_B64: ${{ secrets.DIST_PROFILE }}
           DIST_PROFILE_NSE_B64: ${{ secrets.DIST_PROFILE_NSE }}
+          DIST_PROFILE_SHARE_B64: ${{ secrets.DIST_PROFILE_SHARE }}
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           INPUT_PUSH: ${{ inputs.push }}
-          INPUT_NOTIFICATIONS: ${{ inputs.notifications }}
+          INPUT_EXTENSIONS: ${{ inputs.extensions }}
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/dist.keychain-db"
@@ -254,15 +256,26 @@ jobs:
             PROFILE_NAME="$profile_name"
           }
 
-          install_profile app "$DIST_PROFILE_B64" "$bundle_id" "$INPUT_PUSH" "$INPUT_NOTIFICATIONS"
+          # The bundle ID a target of the given name has in the XcodeGen spec of the extensions.
+          bundle_id_of() {
+            awk -v target="$1" '
+              $0 == "  " target ":" { inside = 1; next }
+              inside && /^  [A-Za-z]+:$/ { inside = 0 }
+              inside && $1 == "PRODUCT_BUNDLE_IDENTIFIER:" { print $2; exit }
+            ' project-extensions.yml
+          }
+
+          install_profile app "$DIST_PROFILE_B64" "$bundle_id" "$INPUT_PUSH" "$INPUT_EXTENSIONS"
           app_profile_name="$PROFILE_NAME"
-          nse_profile_name=""
-          if [ "$INPUT_NOTIFICATIONS" = "true" ]; then
-            nse_bundle_id="$(sed -n 's/^ *PRODUCT_BUNDLE_IDENTIFIER: *//p' project-notifications.yml | head -1)"
-            install_profile extension "$DIST_PROFILE_NSE_B64" "$nse_bundle_id" false true
-            nse_profile_name="$PROFILE_NAME"
+          if [ "$INPUT_EXTENSIONS" = "true" ]; then
+            nse_bundle_id="$(bundle_id_of MintzoNotificationService)"
+            install_profile notification-extension "$DIST_PROFILE_NSE_B64" "$nse_bundle_id" false true
             echo "DIST_NSE_BUNDLE_ID=$nse_bundle_id" >> "$GITHUB_ENV"
-            echo "DIST_NSE_PROFILE_NAME=$nse_profile_name" >> "$GITHUB_ENV"
+            echo "DIST_NSE_PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
+            share_bundle_id="$(bundle_id_of MintzoShare)"
+            install_profile share-extension "$DIST_PROFILE_SHARE_B64" "$share_bundle_id" false true
+            echo "DIST_SHARE_BUNDLE_ID=$share_bundle_id" >> "$GITHUB_ENV"
+            echo "DIST_SHARE_PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
           fi
           rm -f "$RUNNER_TEMP/dist.p12"
           {
@@ -283,7 +296,7 @@ jobs:
           INPUT_VERSION: ${{ inputs.marketing_version }}
           INPUT_BUILD: ${{ inputs.build_number }}
           INPUT_PUSH: ${{ inputs.push }}
-          INPUT_NOTIFICATIONS: ${{ inputs.notifications }}
+          INPUT_EXTENSIONS: ${{ inputs.extensions }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -o pipefail
@@ -293,9 +306,9 @@ jobs:
             CURRENT_PROJECT_VERSION="${INPUT_BUILD:-$RUN_NUMBER}"
           )
           [ -z "$INPUT_VERSION" ] || settings+=(MARKETING_VERSION="$INPUT_VERSION")
-          # With the extension, each target names its own entitlements file in the spec (a command-line value would
-          # give the extension the app's entitlements).
-          if [ "$INPUT_PUSH" = "true" ] && [ "$INPUT_NOTIFICATIONS" != "true" ]; then
+          # With the extensions, each target names its own entitlements file in the spec (a command-line value would
+          # give the extensions the app's entitlements).
+          if [ "$INPUT_PUSH" = "true" ] && [ "$INPUT_EXTENSIONS" != "true" ]; then
             settings+=(CODE_SIGN_ENTITLEMENTS=release/Mintzo.entitlements)
           fi
           signing_args=()
@@ -314,7 +327,7 @@ jobs:
                   OTHER_CODE_SIGN_FLAGS: "--keychain ${DIST_KEYCHAIN}"
           EOF
             } > project-manual-signing.yml
-            if [ "$INPUT_NOTIFICATIONS" = "true" ]; then
+            if [ "$INPUT_EXTENSIONS" = "true" ]; then
               cat >> project-manual-signing.yml <<'EOF'
             MintzoNotificationService:
               settings:
@@ -322,6 +335,13 @@ jobs:
                   CODE_SIGN_STYLE: Manual
                   CODE_SIGN_IDENTITY: "${DIST_IDENTITY}"
                   PROVISIONING_PROFILE_SPECIFIER: "${DIST_NSE_PROFILE_NAME}"
+                  OTHER_CODE_SIGN_FLAGS: "--keychain ${DIST_KEYCHAIN}"
+            MintzoShare:
+              settings:
+                base:
+                  CODE_SIGN_STYLE: Manual
+                  CODE_SIGN_IDENTITY: "${DIST_IDENTITY}"
+                  PROVISIONING_PROFILE_SPECIFIER: "${DIST_SHARE_PROFILE_NAME}"
                   OTHER_CODE_SIGN_FLAGS: "--keychain ${DIST_KEYCHAIN}"
           EOF
             fi
@@ -367,6 +387,7 @@ jobs:
             "$pb" -c "Add :provisioningProfiles:$DIST_BUNDLE_ID string $DIST_PROFILE_NAME" "$options"
             if [ -n "${DIST_NSE_BUNDLE_ID:-}" ]; then
               "$pb" -c "Add :provisioningProfiles:$DIST_NSE_BUNDLE_ID string $DIST_NSE_PROFILE_NAME" "$options"
+              "$pb" -c "Add :provisioningProfiles:$DIST_SHARE_BUNDLE_ID string $DIST_SHARE_PROFILE_NAME" "$options"
             fi
           else
             options=release/ExportOptions.plist
@@ -496,7 +517,7 @@ jobs:
       - name: Remove API key and signing material
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP"/app.mobileprovision "$RUNNER_TEMP"/extension.mobileprovision
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP"/*.mobileprovision
           if [ -n "${DIST_KEYCHAIN:-}" ]; then security delete-keychain "$DIST_KEYCHAIN" || true; fi
 
       # Only after a failure: the logs name the signing identity, the profile and the team. An artifact of a public

@@ -35,7 +35,7 @@ enum PreviewText {
     }
 }
 
-/// Names the app and its notification extension agree on.
+/// Names the app and its extensions agree on.
 enum NotificationKeys {
     /// The category of message alerts; the app registers it with the summary wording.
     static let category = "mintzo.message"

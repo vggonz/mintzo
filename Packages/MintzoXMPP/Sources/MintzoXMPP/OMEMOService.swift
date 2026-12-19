@@ -3,16 +3,6 @@ import Martin
 import MartinOMEMO
 import MintzoCore
 
-/// Whether a contact can receive OMEMO messages.
-public enum OMEMOPeerStatus: Sendable, Equatable {
-    /// The contact published at least one device.
-    case available
-    /// The contact published no devices (or no device list at all).
-    case unavailable
-    /// The answer could not be obtained (offline, server error).
-    case unknown
-}
-
 /// Reasons an encrypted message is refused for good. `code` is stored with the message and mapped to text by the UI.
 public enum OMEMOSendFailure: Error, Equatable, Sendable {
     /// OMEMO could not be set up on this device.

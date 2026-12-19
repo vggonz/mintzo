@@ -1,7 +1,7 @@
 import Foundation
 import MintzoCore
 
-/// Where the app keeps what it stores, and how that is shared with the notification extension.
+/// Where the app keeps what it stores, and how that is shared with its extensions.
 ///
 /// With the App Group, the database (OMEMO keys, sessions, messages), downloaded files and avatars live in the group
 /// container, so the extension can read and write them. Without it (builds signed without the group, or builds made
@@ -30,6 +30,8 @@ enum SharedContainer {
     static var avatarsDirectory: URL { directory.appending(path: "Avatars", directoryHint: .isDirectory) }
     /// The lock that orders OMEMO decryption between the two processes.
     static var omemoLockURL: URL { directory.appending(path: "omemo.lock") }
+    /// The lock that decides which process sends the queued messages: the app, or the share extension.
+    static var outboxLockURL: URL { directory.appending(path: "outbox.lock") }
     /// What the extension reports about its runs, for Settings → Diagnostics.
     static var extensionLogURL: URL { directory.appending(path: "extension.log") }
 
@@ -55,10 +57,12 @@ enum SharedContainer {
     }
 }
 
-/// The few settings the notification extension needs, kept in a defaults suite both processes can read.
+/// The few settings the extensions need, kept in a defaults suite both processes can read.
 enum SharedSettings {
     /// The key Settings writes the "show previews" choice to (read back with `Preferences.showsNotificationPreviews`).
     static let notificationPreviewsKey = "notificationPreviews"
+    /// The key Settings writes the "encrypt new chats" choice to (read back with `Preferences.usesOMEMOByDefault`).
+    static let omemoByDefaultKey = "omemoByDefault"
 
     private static var suite: UserDefaults? {
         SharedContainer.isShared ? UserDefaults(suiteName: SharedContainer.groupIdentifier) : nil
@@ -69,9 +73,15 @@ enum SharedSettings {
         suite?.object(forKey: notificationPreviewsKey) as? Bool ?? false
     }
 
-    /// Copies the choice from where Settings writes it. Called at launch and whenever the app is about to leave.
-    static func mirror(showsNotificationPreviews: Bool) {
+    /// Like in the app, new chats are encrypted when possible unless the user turned that off.
+    static var usesOMEMOByDefault: Bool {
+        suite?.object(forKey: omemoByDefaultKey) as? Bool ?? true
+    }
+
+    /// Copies the choices from where Settings writes them. Called at launch and whenever the app is about to leave.
+    static func mirror(showsNotificationPreviews: Bool, usesOMEMOByDefault: Bool) {
         suite?.set(showsNotificationPreviews, forKey: notificationPreviewsKey)
+        suite?.set(usesOMEMOByDefault, forKey: omemoByDefaultKey)
     }
 
     /// The calls the app and the extension have dealt with. Without the shared suite the app's own defaults stand in:

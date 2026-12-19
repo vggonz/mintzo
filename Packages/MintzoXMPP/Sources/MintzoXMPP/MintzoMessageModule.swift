@@ -40,13 +40,17 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     /// Live room messages are dropped before they are decrypted. The notification extension reads rooms from their
     /// archives, and a message decrypted here and then dropped would use up its key for good.
     private let ignoresLiveRooms: Bool
+    /// Nothing that arrives is read. The share extension only writes; a message it decrypted and could not keep would be
+    /// lost, because its key is used up.
+    private let ignoresInbound: Bool
 
     init(
-        omemo: OMEMOService?, ignoresLiveRooms: Bool = false,
+        omemo: OMEMOService?, ignoresLiveRooms: Bool = false, ignoresInbound: Bool = false,
         onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void
     ) {
         self.omemo = omemo
         self.ignoresLiveRooms = ignoresLiveRooms
+        self.ignoresInbound = ignoresInbound
         self.onInbound = onInbound
         super.init()
     }
@@ -54,7 +58,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     // MARK: Receiving
 
     func process(stanza: Stanza) throws {
-        guard let message = stanza as? Martin.Message, let me = context?.userBareJid else { return }
+        guard !ignoresInbound, let message = stanza as? Martin.Message, let me = context?.userBareJid else { return }
         if ignoresLiveRooms, message.type == .groupchat { return }
 
         // Archive results are delivered through MessageArchiveManagementModule.
