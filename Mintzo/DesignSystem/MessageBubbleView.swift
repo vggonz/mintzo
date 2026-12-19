@@ -117,6 +117,8 @@ struct MessageBubbleView: View {
                     }
                 }
                 .controlGroupStyle(.palette)
+                // Choosing a reaction is the whole interaction: the menu must not stay open over the message.
+                .menuActionDismissBehavior(.enabled)
             }
             if let onReply {
                 Button(action: onReply) {
