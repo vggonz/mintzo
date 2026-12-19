@@ -8,3 +8,6 @@ updates:
       interval: monthly
     commit-message:
       prefix: "CI"
+    groups:
+      actions:
+        patterns: ["*"]
