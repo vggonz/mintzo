@@ -191,6 +191,64 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
         return session
     }
 
+    private func markEnded(sid: String) {
+        lock.lock()
+        if !endedSids.contains(sid) {
+            endedSids.append(sid)
+            if endedSids.count > 32 { endedSids.removeFirst() }
+        }
+        lock.unlock()
+    }
+
+    // MARK: Calls learned from the archive
+
+    /// Rings for a call whose proposal the app did not receive from the stream, because it was closed when it was
+    /// sent: the notification extension found it in the archive and woke the app with the call push. Goes through the
+    /// same checks as a proposal that arrives live. Returns `false` when the call can't be rung for (it already
+    /// ended, a session for it exists, the caller is not a contact, or the account is not connected).
+    @discardableResult
+    public func adopt(sid: String, account: String, caller: String, media: CallMediaKind) -> Bool {
+        lock.lock()
+        let client = self.client
+        lock.unlock()
+        guard let client, case .connected = client.state, BareJID(account) == client.userBareJid else { return false }
+        let jid = Martin.JID(caller)
+        guard jid.bareJid != client.userBareJid, session(sid: sid) == nil, !hasEnded(sid: sid),
+            allowsIncomingCall(from: jid)
+        else { return false }
+        let kinds: [CallMediaKind] = media == .video ? [.audio, .video] : [.audio]
+        let session = open(
+            context: client, jid: jid, sid: sid, role: .responder, type: .message, direction: .incoming, media: kinds)
+        deliverIncoming(session, media: kinds)
+        return true
+    }
+
+    /// A call message read from the account archive instead of the stream (the app was away when it was sent). It can
+    /// end a call that is ringing, or make sure one that is about to be rung for is not, but it never starts one.
+    func archivedSignal(_ signal: CallSignal, from: MintzoCore.JID, account: BareJID) {
+        let sid = signal.sid
+        let fromOwnAccount = from.bareString == account.description.lowercased()
+        switch signal.action {
+        case .propose:
+            return
+        case .retract:
+            guard !fromOwnAccount else { return }
+            if let session = session(sid: sid, peer: BareJID(from.bareString)) {
+                session.finish(.retracted)
+            } else if session(sid: sid) == nil {
+                markEnded(sid: sid)
+            }
+        case .proceed, .accept, .reject:
+            guard fromOwnAccount else { return }
+            if let session = session(sid: sid) {
+                guard session.direction == .incoming, !session.isAnswered else { return }
+                session.finish(signal.action == .reject ? .declinedElsewhere : .answeredElsewhere)
+            } else {
+                markEnded(sid: sid)
+            }
+        }
+    }
+
     /// The end of a session that the other side terminated, from its Jingle reason.
     func terminationEnd(sid: String) -> CallSignalEnd {
         lock.lock()
@@ -415,7 +473,28 @@ public final class CallSignalSession: @unchecked Sendable {
 
     func sendProposal(_ kinds: [CallMediaKind]) {
         let descriptions = kinds.map { Jingle.MessageInitiationAction.Description(xmlns: "urn:xmpp:jingle:apps:rtp:1", media: $0.rawValue) }
-        watch(jingle.initiate(descriptions: descriptions))
+        sendInitiation(.propose(id: sid, descriptions: descriptions)) { [weak self] result in
+            guard case .failure = result, let self else { return }
+            jingle.terminated()
+            fail()
+        }
+    }
+
+    /// Sends a message of Jingle Message Initiation to the other side with a `<store/>` hint (XEP-0334), so that the
+    /// server keeps it in the archive. A device whose app is closed finds out about the call from there.
+    private func sendInitiation(
+        _ action: Jingle.MessageInitiationAction, completion: ((Result<Void, XMPPError>) -> Void)? = nil
+    ) {
+        guard let context else {
+            completion?(.failure(.remote_server_timeout))
+            return
+        }
+        let message = Martin.Message()
+        message.type = .chat
+        message.to = Martin.JID(BareJID(peer))
+        message.jingleMessageInitiationAction = action
+        message.hints = [.store]
+        context.writer.write(message, writeCompleted: completion)
     }
 
     /// Outgoing: sends the offer to the device that accepted.
@@ -471,9 +550,9 @@ public final class CallSignalSession: @unchecked Sendable {
         owner?.remove(self)
 
         let neverAccepted = jingle.initiationType == .message && jingle.role == .initiator && jingle.state != .accepted
-        if neverAccepted, let module = context?.modulesManager.moduleOrNil(.jingle) {
+        if neverAccepted {
             // Withdraws the proposal; a session-terminate would reach a device that never saw a session.
-            module.sendMessageInitiation(action: .retract(id: sid), to: Martin.JID(BareJID(peer)))
+            sendInitiation(.retract(id: sid))
             jingle.terminated()
         } else {
             jingle.terminate(reason: reason.jingleReason)

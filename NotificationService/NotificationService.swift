@@ -1,3 +1,4 @@
+import CallKit
 import MintzoCore
 import MintzoXMPP
 import UserNotifications
@@ -62,15 +63,18 @@ final class NotificationService: UNNotificationServiceExtension {
         let catchUp = PushCatchUp(
             accountId: accountId, jid: account.jid, password: password, store: store,
             lockURL: SharedContainer.omemoLockURL, appInfo: appInfo, log: { ExtensionLog.add($0) })
-        var notices: [IncomingNotice] = []
+        var outcome: PushCatchUp.Outcome?
         var fetched = true
         do {
-            notices = try await catchUp.run(timeout: catchUpTimeout)
-            ExtensionLog.add("caught up: \(notices.count) new message(s)")
+            outcome = try await catchUp.run(timeout: catchUpTimeout) { call in
+                await ring(call, canSuppress: canSuppress, store: store, accountId: accountId)
+            }
+            ExtensionLog.add("caught up: \(outcome?.notices.count ?? 0) new message(s)")
         } catch {
             fetched = false
             ExtensionLog.add("catch-up failed: \(describe(error))")
         }
+        let notices = outcome?.notices ?? []
         if !notices.isEmpty { DatabaseChangeSignal.post() }
 
         let showsPreview = SharedSettings.showsNotificationPreviews
@@ -89,9 +93,42 @@ final class NotificationService: UNNotificationServiceExtension {
                         text: notice.body, isUnreadable: notice.isUnreadable, attachmentKind: notice.attachmentKind,
                         showsPreview: showsPreview)))
         }
+        // A call the phone is not going to ring for is announced, as the newest thing there is. Muting a chat does not
+        // silence its calls: the other side is waiting.
+        if let outcome, let call = outcome.call, !outcome.callHandled {
+            let title = (try? await store.notificationTitle(accountId: accountId, jid: call.peer)) ?? call.peer
+            plans.append(NotificationPlan(conversationJid: call.peer, title: title, body: .incomingCall(call.media)))
+        }
         // Without the count, the icon keeps what it shows rather than a wrong number.
         guard let badge = try? await store.unreadBadgeCount(accountId: accountId) else { return .generic(badge: nil) }
         return PushPlanner.decide(news: plans, fetched: fetched, canSuppress: canSuppress, badge: badge)
+    }
+
+    /// Hands a call to the system's call screen: it starts the app, which reports the call to CallKit and rings.
+    /// Only possible with the notification filtering entitlement. Returns whether the phone will ring (or already
+    /// has, for this call), so the alert is not needed.
+    private static func ring(_ call: PushCall, canSuppress: Bool, store: MintzoCore.ChatStore, accountId: Int64) async -> Bool {
+        guard canSuppress else {
+            ExtensionLog.add("call found; not handed over (no filtering entitlement)")
+            return false
+        }
+        let ledger = SharedSettings.callLedger
+        // The app may have rung for it itself, or an earlier push may have.
+        guard !ledger.contains(call.sid) else {
+            ExtensionLog.add("call found; already dealt with")
+            return true
+        }
+        var named = call
+        named.name = try? await store.notificationTitle(accountId: accountId, jid: call.peer)
+        do {
+            try await CXProvider.reportNewIncomingVoIPPushPayload(named.payload)
+            ledger.record(call.sid)
+            ExtensionLog.add("call found; handed to the phone")
+            return true
+        } catch {
+            ExtensionLog.add("call found; the system refused it: \(describe(error))")
+            return false
+        }
     }
 
     /// The alerts for the messages before the newest one; the push itself is rewritten to show that one.

@@ -73,4 +73,10 @@ enum SharedSettings {
     static func mirror(showsNotificationPreviews: Bool) {
         suite?.set(showsNotificationPreviews, forKey: notificationPreviewsKey)
     }
+
+    /// The calls the app and the extension have dealt with. Without the shared suite the app's own defaults stand in:
+    /// the extension is not installed then, so nobody else needs to see it.
+    static var callLedger: CallLedger {
+        CallLedger(defaults: suite ?? .standard)
+    }
 }

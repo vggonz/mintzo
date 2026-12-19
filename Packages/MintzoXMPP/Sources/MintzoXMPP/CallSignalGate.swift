@@ -1,5 +1,6 @@
 import Foundation
 import Martin
+import MintzoCore
 
 /// Looks at call signaling before Martin's Jingle module handles it, to read what Martin does not pass on:
 /// the `<delay/>` of a proposal and the `<reason/>` of a termination. It must be registered before `JingleModule`.
@@ -8,7 +9,7 @@ final class CallSignalGate: XmppModuleBase, XmppModule {
     static let IDENTIFIER = XmppModuleIdentifier<CallSignalGate>()
 
     /// A proposal older than this is not worth ringing for.
-    static let staleAfter: TimeInterval = 75
+    static let staleAfter: TimeInterval = PushCall.maxAge
 
     let criteria = Criteria.or(
         Criteria.name("iq").add(Criteria.name("jingle", xmlns: JingleModule.XMLNS)),

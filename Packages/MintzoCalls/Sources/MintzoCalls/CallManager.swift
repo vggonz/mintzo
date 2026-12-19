@@ -7,10 +7,11 @@ import Observation
 import WebRTC
 
 /// Runs the calls of one account: it listens for incoming calls, starts outgoing ones, keeps CallKit in step
-/// (lock-screen UI, audio session, system mute) and writes every finished call to the call log.
+/// (lock-screen UI, audio session, system mute) and writes every finished call to the call log. CallKit itself is
+/// owned by `CallKitHost`, which forwards what the system asks for.
 @MainActor
 @Observable
-public final class CallManager: NSObject, CXProviderDelegate {
+public final class CallManager {
     public enum StartFailure: Error, Equatable {
         case busy
         case notConnected
@@ -34,8 +35,8 @@ public final class CallManager: NSObject, CXProviderDelegate {
     @ObservationIgnored private let signaling: CallSignaling
     @ObservationIgnored private let store: ChatStore
     @ObservationIgnored private let displayName: @MainActor (String) -> String
-    @ObservationIgnored private let provider: CXProvider
-    @ObservationIgnored private let controller = CXCallController()
+    @ObservationIgnored private let host = CallKitHost.shared
+    private var provider: CXProvider { host.provider }
 
     public init(
         accountId: Int64, signaling: CallSignaling, store: ChatStore, displayName: @escaping @MainActor (String) -> String
@@ -44,20 +45,7 @@ public final class CallManager: NSObject, CXProviderDelegate {
         self.signaling = signaling
         self.store = store
         self.displayName = displayName
-        let configuration = CXProviderConfiguration()
-        configuration.supportsVideo = true
-        configuration.maximumCallGroups = 1
-        configuration.maximumCallsPerCallGroup = 1
-        configuration.supportedHandleTypes = [.generic]
-        configuration.includesCallsInRecents = false
-        provider = CXProvider(configuration: configuration)
-        super.init()
-        provider.setDelegate(self, queue: .main)
-
-        // CallKit decides when the audio session may be used, so WebRTC must not start audio on its own.
-        let audio = RTCAudioSession.sharedInstance()
-        audio.useManualAudio = true
-        audio.isAudioEnabled = false
+        host.attach(self)
 
         signaling.onIncomingCall = { [weak self] request in
             MainActor.assumeIsolated { self?.handleIncoming(request) }
@@ -107,7 +95,7 @@ public final class CallManager: NSObject, CXProviderDelegate {
         guard let session = current, session.phase == .ringing, session.direction == .incoming else { return }
         Task { [self] in
             if session.knownToCallKit, await request(CXAnswerCallAction(call: session.id)) == nil { return }
-            configureAudioSession(video: session.media == .video)
+            CallKitHost.configureAudioSession(video: session.media == .video)
             session.answer()
         }
     }
@@ -143,16 +131,19 @@ public final class CallManager: NSObject, CXProviderDelegate {
     private func handleIncoming(_ request: IncomingCallRequest) {
         let signal = request.session
         let media: CallMediaKind = request.media.contains(.video) ? .video : .audio
+        // The system may be ringing for this call already, from the call push that woke the app.
+        let pushed = host.claim(sid: signal.sid)
         guard current == nil else {
             signal.end(.busy)
             record(peer: signal.peer, sid: signal.sid, media: media, direction: .incoming, outcome: .missed, date: Date())
+            if let pushed { provider.reportCall(with: pushed.id, endedAt: Date(), reason: .unanswered) }
             return
         }
         if AVAudioApplication.shared.recordPermission == .undetermined {
             // Ask now, while the app is open, so the answer isn't blocked by a prompt later.
             Task { _ = await CallPermissions.requestMicrophone() }
         }
-        let session = register(signal)
+        let session = register(signal, id: pushed?.id)
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: signal.peer)
         update.localizedCallerName = displayName(signal.peer)
@@ -161,6 +152,12 @@ public final class CallManager: NSObject, CXProviderDelegate {
         update.supportsGrouping = false
         update.supportsUngrouping = false
         update.supportsDTMF = false
+        if let pushed {
+            takeOver(session, pushed: pushed, update: update)
+            return
+        }
+        // The notification extension must not ring again for a call that is ringing already.
+        host.ledger?.record(signal.sid)
         provider.reportNewIncomingCall(with: session.id, update: update) { [weak self] error in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -177,6 +174,50 @@ public final class CallManager: NSObject, CXProviderDelegate {
         }
     }
 
+    /// The call is already on the system's call screen, from the call push: the session carries on from there, with
+    /// whatever the user did in the meantime.
+    private func takeOver(_ session: CallSession, pushed: CallKitHost.PushedCall, update: CXCallUpdate) {
+        session.knownToCallKit = true
+        provider.reportCall(with: session.id, updated: update)
+        if pushed.declined {
+            session.hangUp()
+        } else if pushed.answered {
+            CallKitHost.configureAudioSession(video: session.media == .video)
+            session.answer()
+        }
+    }
+
+    /// Takes over the calls the system is ringing for from a call push, which this account has not seen arrive: the
+    /// app was closed when they were proposed. Call it once the account is connected.
+    public func adoptPushedCalls() {
+        var refused: [UUID] = []
+        for pushed in host.pendingCalls {
+            let call = pushed.call
+            if !signaling.adopt(sid: call.sid, account: call.account, caller: call.caller, media: call.media) {
+                refused.append(pushed.id)
+            }
+        }
+        guard !refused.isEmpty else { return }
+        // A proposal that arrived live at the same moment is on its way here and takes its call over itself.
+        Task { [host] in
+            try? await Task.sleep(for: .seconds(1))
+            for id in refused { host.endPending(id, reason: .unanswered) }
+        }
+    }
+
+    /// Ends every call the system is ringing for that no session ever took over (the account could not connect).
+    public func dropPushedCalls() {
+        for pushed in host.pendingCalls {
+            let call = pushed.call
+            if !pushed.declined {
+                record(
+                    peer: call.peer, sid: call.sid, media: call.media, direction: .incoming,
+                    outcome: pushed.answered ? .failed : .missed, date: call.sentAt)
+            }
+            host.endPending(pushed.id, reason: .failed)
+        }
+    }
+
     private func handleMissed(_ notice: MissedCallNotice) {
         record(
             peer: notice.peer, sid: notice.sid, media: notice.media, direction: .incoming, outcome: .missed,
@@ -185,8 +226,8 @@ public final class CallManager: NSObject, CXProviderDelegate {
 
     // MARK: Bookkeeping
 
-    private func register(_ signal: CallSignalSession) -> CallSession {
-        let session = CallSession(signal: signal, signaling: signaling)
+    private func register(_ signal: CallSignalSession, id: UUID? = nil) -> CallSession {
+        let session = CallSession(signal: signal, signaling: signaling, id: id ?? UUID())
         session.onEnded = { [weak self, weak session] ending in
             guard let self, let session else { return }
             self.ended(session, ending: ending)
@@ -245,82 +286,52 @@ public final class CallManager: NSObject, CXProviderDelegate {
 
     private func request(_ action: CXAction) async -> Error? {
         await withCheckedContinuation { continuation in
-            controller.request(CXTransaction(action: action)) { error in
+            host.controller.request(CXTransaction(action: action)) { error in
                 continuation.resume(returning: error)
             }
         }
     }
 
-    /// The category WebRTC needs; CallKit activates the session afterwards.
-    private func configureAudioSession(video: Bool) {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(
-            .playAndRecord, mode: video ? .videoChat : .voiceChat, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+    /// What the system asked for through `CallKitHost`, for the calls of this account.
+    func didReset() {
+        guard let session = current else { return }
+        session.knownToCallKit = false
+        session.finish(.failure, signal: .failedApplication)
     }
 
-    // MARK: CXProviderDelegate
-
-    public nonisolated func providerDidReset(_ provider: CXProvider) {
-        MainActor.assumeIsolated {
-            guard let session = current else { return }
-            session.knownToCallKit = false
-            session.finish(.failure, signal: .failedApplication)
+    func perform(_ action: CXStartCallAction) {
+        guard let session = current, session.id == action.callUUID else {
+            action.fail()
+            return
         }
+        session.knownToCallKit = true
+        CallKitHost.configureAudioSession(video: session.media == .video)
+        action.fulfill()
+        provider.reportOutgoingCall(with: session.id, startedConnectingAt: Date())
+        session.startOutgoing()
     }
 
-    public nonisolated func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
-        MainActor.assumeIsolated {
-            guard let session = current, session.id == action.callUUID else {
-                action.fail()
-                return
-            }
-            session.knownToCallKit = true
-            configureAudioSession(video: session.media == .video)
-            action.fulfill()
-            provider.reportOutgoingCall(with: session.id, startedConnectingAt: Date())
-            session.startOutgoing()
+    func perform(_ action: CXAnswerCallAction) {
+        guard let session = current, session.id == action.callUUID else {
+            action.fail()
+            return
         }
+        CallKitHost.configureAudioSession(video: session.media == .video)
+        session.answer()
+        action.fulfill()
     }
 
-    public nonisolated func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        MainActor.assumeIsolated {
-            guard let session = current, session.id == action.callUUID else {
-                action.fail()
-                return
-            }
-            configureAudioSession(video: session.media == .video)
-            session.answer()
-            action.fulfill()
+    func perform(_ action: CXEndCallAction) {
+        if let session = current, session.id == action.callUUID { session.hangUp() }
+        action.fulfill()
+    }
+
+    func perform(_ action: CXSetMutedCallAction) {
+        guard let session = current, session.id == action.callUUID else {
+            action.fail()
+            return
         }
-    }
-
-    public nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        MainActor.assumeIsolated {
-            if let session = current, session.id == action.callUUID { session.hangUp() }
-            action.fulfill()
-        }
-    }
-
-    public nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-        MainActor.assumeIsolated {
-            guard let session = current, session.id == action.callUUID else {
-                action.fail()
-                return
-            }
-            session.setMuted(action.isMuted)
-            action.fulfill()
-        }
-    }
-
-    public nonisolated func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-        let audio = RTCAudioSession.sharedInstance()
-        audio.audioSessionDidActivate(audioSession)
-        audio.isAudioEnabled = true
-    }
-
-    public nonisolated func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-        let audio = RTCAudioSession.sharedInstance()
-        audio.audioSessionDidDeactivate(audioSession)
-        audio.isAudioEnabled = false
+        session.setMuted(action.isMuted)
+        action.fulfill()
     }
 }

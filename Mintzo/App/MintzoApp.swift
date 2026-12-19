@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct MintzoApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var launch = AppLaunch()
+    @State private var launch = AppLaunch.shared
 
     var body: some Scene {
         WindowGroup {

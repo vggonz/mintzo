@@ -1,3 +1,4 @@
+import MintzoCalls
 import MintzoCore
 import MintzoXMPP
 import Observation
@@ -8,6 +9,10 @@ import UIKit
 @MainActor
 @Observable
 final class AppLaunch {
+    /// One for the whole process: a call push can start the app with no window, and the scene that shows up later has
+    /// to find the account that push brought up.
+    static let shared = AppLaunch()
+
     enum Phase {
         case launching
         case needsLogin
@@ -35,23 +40,41 @@ final class AppLaunch {
     @ObservationIgnored private let notifications = LocalNotifications()
     @ObservationIgnored private var isCallActive = false
     @ObservationIgnored private var isInBackground = false
+    @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
+    /// Holds the connection (and the process) while the account takes over the calls a push announced.
+    @ObservationIgnored private var wakeTask: Task<Void, Never>?
+    @ObservationIgnored private var isWakingForCall = false
+    @ObservationIgnored private let wakeHold = BackgroundGrace(duration: .seconds(30))
     /// Hears the notification extension (a separate process) when it stores messages while the app is running.
     @ObservationIgnored private var extensionSignal: DatabaseChangeSignal.Observer?
 
     // MARK: Start-up
 
+    /// Starts the app up once, however many ask: the window does when it appears, and a call push does when it starts
+    /// the app without one.
     func bootstrap() async {
+        if bootstrapTask == nil {
+            bootstrapTask = Task { [self] in
+                await startUp()
+                // Nothing was decided (the Keychain was out of reach): whoever asks next tries again.
+                if case .launching = phase { bootstrapTask = nil }
+            }
+        }
+        await bootstrapTask?.value
+    }
+
+    private func startUp() async {
         guard case .launching = phase else { return }
         do {
             try SharedContainer.prepare()
-            let store = ChatStore(database: try MintzoDatabase.open(at: SharedContainer.databaseURL))
+            let store = try self.store ?? ChatStore(database: try MintzoDatabase.open(at: SharedContainer.databaseURL))
             self.store = store
             SharedSettings.mirror(showsNotificationPreviews: Preferences.showsNotificationPreviews)
             extensionSignal = DatabaseChangeSignal.Observer {
                 Task { try? await store.notifyExternalChanges() }
             }
-            attachmentFiles = try Self.openAttachmentFiles()
-            avatarFiles = try Self.openAvatarFiles()
+            attachmentFiles = try attachmentFiles ?? Self.openAttachmentFiles()
+            avatarFiles = try avatarFiles ?? Self.openAvatarFiles()
             // Housekeeping can wait until the first screen is up.
             defer { Task { [self] in await sweepAttachmentFiles(olderThan: 3600) } }
             let accounts = try await store.accounts()
@@ -65,6 +88,9 @@ final class AppLaunch {
                     return
                 }
             }
+            // Started in the background (by a call push) before the first unlock after a restart, the Keychain can't
+            // be read yet. That is no reason to ask for the password: the window decides when it appears.
+            if !accounts.isEmpty, UIApplication.shared.applicationState == .background { return }
             phase = .needsLogin
         } catch {
             phase = .failed(error.localizedDescription)
@@ -186,6 +212,8 @@ final class AppLaunch {
             MintzoDatabase.resumeAll()
             // What the notification extension stored while the app was away.
             if let store { Task { try? await store.notifyExternalChanges() } }
+            // A start-up in the background may have left the decision to the window (see `startUp`).
+            if case .launching = phase { Task { await bootstrap() } }
         }
         guard case .ready(let model) = phase else { return }
         if scenePhase == .active || scenePhase == .background {
@@ -200,8 +228,9 @@ final class AppLaunch {
             session.setAppActive(true)
         case .background:
             isInBackground = true
-            // A call keeps the connection up (the audio background mode keeps the app running).
-            guard !isCallActive else { return }
+            // A call keeps the connection up (the audio background mode keeps the app running), and so does
+            // taking over the calls a push announced.
+            guard !isCallActive, !isWakingForCall else { return }
             session.setAppActive(false)
             grace.begin { [weak self] in await self?.suspendConnection(session) }
         default:
@@ -224,9 +253,55 @@ final class AppLaunch {
             if isInBackground { session.setAppActive(true) }
             return
         }
-        guard isInBackground else { return }
+        guard isInBackground, !isWakingForCall else { return }
         session.setAppActive(false)
         grace.begin { [weak self] in await self?.suspendConnection(session) }
+    }
+
+    // MARK: Calls from a push
+
+    /// A call push started the app, or reached it in the background: the system is ringing for the call already, and
+    /// the account has to come up to take it over. Without a window nothing else would start the app, so this does.
+    func wakeForCall() {
+        guard wakeTask == nil else { return }
+        isWakingForCall = true
+        wakeHold.begin {}
+        wakeTask = Task { [self] in
+            await takeOverPushedCalls()
+            isWakingForCall = false
+            wakeTask = nil
+            wakeHold.cancel()
+            guard isInBackground, !isCallActive, case .ready(let model) = phase, let session = model.session else { return }
+            session.setAppActive(false)
+            grace.begin { [weak self] in await self?.suspendConnection(session) }
+        }
+    }
+
+    private func takeOverPushedCalls() async {
+        let background = UIApplication.shared.applicationState == .background
+        if background { isInBackground = true }
+        grace.cancel()
+        MintzoDatabase.resumeAll()
+        await bootstrap()
+        guard case .ready(let model) = phase, let session = model.session, let calls = model.calls else {
+            // No account to answer for (none signed in, or the Keychain is still locked).
+            CallKitHost.shared.endAllPending()
+            return
+        }
+        if background { model.setAppActive(false) }
+        session.setAppActive(true)
+        session.resume()
+        let deadline = ContinuousClock.now + .seconds(20)
+        while session.status != .connected, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard session.status == .connected else {
+            calls.dropPushedCalls()
+            return
+        }
+        calls.adoptPushedCalls()
+        // Opening the sessions takes a moment, and the connection has to be there for them.
+        try? await Task.sleep(for: .seconds(2))
     }
 
     // MARK: Helpers

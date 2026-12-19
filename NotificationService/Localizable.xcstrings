@@ -7,7 +7,9 @@
     "📎 File" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "📎 Archivo" } } } },
     "📍 Location" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "📍 Ubicación" } } } },
     "New message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje nuevo" } } } },
-    "Encrypted message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje cifrado" } } } }
+    "Encrypted message" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mensaje cifrado" } } } },
+    "Incoming call" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Llamada entrante" } } } },
+    "Incoming video call" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Videollamada entrante" } } } }
   },
   "version" : "1.0"
 }

@@ -21,7 +21,7 @@ public final class CallSession: Identifiable {
     }
 
     /// Also the identifier CallKit uses.
-    public nonisolated let id = UUID()
+    public nonisolated let id: UUID
     public let sid: String
     /// Bare address of the other side.
     public let peer: String
@@ -63,7 +63,9 @@ public final class CallSession: Identifiable {
     @ObservationIgnored private var remoteDescriptionSet = false
     @ObservationIgnored private var pendingCandidates: [RTCIceCandidate] = []
 
-    init(signal: CallSignalSession, signaling: CallSignaling) {
+    /// `id` is the call's identifier for CallKit; a call the system already rings for from a push has one.
+    init(signal: CallSignalSession, signaling: CallSignaling, id: UUID = UUID()) {
+        self.id = id
         self.signal = signal
         self.signaling = signaling
         sid = signal.sid

@@ -182,6 +182,9 @@ public final class XMPPAccountSession {
             return try await rooms.omemoRecipients(of: room)
         }
         transport.groupEncryptionGaps = { [weak rooms] room, gaps in rooms?.setEncryptionGaps(gaps, in: room) }
+        transport.onArchivedCallSignal = { [weak calls] signal, from in
+            calls?.archivedSignal(signal, from: from, account: BareJID(jid))
+        }
         self.client = client
         self.store = store
         self.transport = transport

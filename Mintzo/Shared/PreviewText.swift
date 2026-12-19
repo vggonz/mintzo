@@ -24,6 +24,8 @@ enum PreviewText {
         let text: String
         switch body {
         case .hidden: return String(localized: "New message")
+        case .incomingCall(let media):
+            return media == .video ? String(localized: "Incoming video call") : String(localized: "Incoming call")
         case .unreadable: text = String(localized: "Encrypted message")
         case .location: text = String(localized: "📍 Location")
         case .attachment(let kind): text = attachmentSummary(kind)

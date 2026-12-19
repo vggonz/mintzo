@@ -13,6 +13,8 @@ public enum NotificationBody: Sendable, Equatable {
     case unreadable
     /// The user keeps previews off: only the fact that something arrived.
     case hidden
+    /// A call is ringing and could not be handed to the phone's call screen, so it is only announced.
+    case incomingCall(CallMediaKind)
 
     /// The longest text shown; the system cuts it further to fit.
     public static let maxTextLength = 400

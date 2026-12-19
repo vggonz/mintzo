@@ -83,11 +83,12 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - **Capabilities:** `CallSignaling.support(for:)` looks at the contact's available devices (presence + entity capabilities): audio needs RTP audio, video needs RTP video; the UI always offers both buttons and explains if the contact can't take the call right now.
 - **ICE servers:** `CallSignaling.iceServers()` asks the server for STUN/TURN services (XEP-0215, 6 s timeout) when a call starts. `IceServerURL` (MintzoCore, unit-tested) builds the `stun:`/`turn:`/`turns:` URLs. There is no built-in fallback server: without services from the account's server, calls only work when both sides can reach each other directly.
 - **Media (MintzoCalls):** `CallSession` (main actor, `@Observable`) is the state machine of one call: `ringing → connecting → connected ⇄ reconnecting → ended`. It owns the `RTCPeerConnection` (Unified Plan, rtcp-mux, DTLS-SRTP), the audio track, the camera capture (`RTCCameraVideoCapturer`, front/back, 720p at up to 30 fps) and the timers (ringing 60 s outgoing / 45 s incoming, connecting 30 s, reconnecting 15 s). Remote candidates that arrive before the remote description are buffered; local candidates are sent as they are gathered.
-- **CallKit and audio:** `CallManager` (main actor) owns the `CXProvider`, requests every user action (answer, end, mute) through `CXCallController` and reacts in the provider delegate, so the system UI (banner, lock screen, headset buttons) and the app stay in step. WebRTC audio is manual (`RTCAudioSession.useManualAudio`): it starts when CallKit activates the audio session and stops when it deactivates it.
+- **CallKit and audio:** `CallKitHost` (main actor, one per process) owns the `CXProvider` and its delegate, so the system can be told about a call before any account exists. `CallManager` (main actor, one per account) requests every user action (answer, end, mute) through the host's `CXCallController` and the host forwards what the system asks for, so the system UI (banner, lock screen, headset buttons) and the app stay in step. WebRTC audio is manual (`RTCAudioSession.useManualAudio`): it starts when CallKit activates the audio session and stops when it deactivates it.
+- **Calls with the app closed:** see [Notification extension](#notification-extension-mintzocore--mintzoxmpp--notificationservice--app) and [`PUSH.md`](PUSH.md#calls-with-the-app-closed). A pushed call is reported by `CallKitHost` first and taken over by `CallManager.adoptPushedCalls` once the account is connected (`CallSignaling.adopt`, which applies the same checks as a live propose); `CallSignaling.archivedSignal` finishes it if the archive shows a retraction or an answer from another device.
 - **Call log:** every finished or missed call is written to `call_log` (migration `v7_call_log`, primary key `accountId + sid`, so a proposal and its retraction can't be logged twice). `CallOutcome.resolve` (unit-tested) classifies each call: completed, missed, declined, cancelled, unanswered, failed, answered elsewhere. The Calls tab observes the table, taps call back with the same media, swipe deletes.
 - **App:** `AppModel.calls` is the `CallManager`; `RootView` shows `CallView` as a full-screen cover while `calls.current` is set (Metal video through `RTCMTLVideoView`, `AVRoutePickerView` for Bluetooth/AirPlay). The chat toolbar has voice and video buttons in one-to-one chats. A missed call raises a local notification; a call that fails shows an alert.
-- **Lifecycle:** `UIBackgroundModes: [audio]` keeps the app alive during a call. While a call is active `AppLaunch` doesn't start the background grace period or switch Client State Indication to inactive; when the call ends in the background the usual grace period starts.
-- **Known gaps:** incoming calls only ring while the app is running (ringing with the app closed needs the notification service extension described in `docs/PUSH.md`, which is not built yet); an incoming call accepted before the microphone permission was ever granted fails (the permission is asked when the call arrives in the foreground); no video upgrade in a voice call (`content-add`); no call forking to several contacts' devices in the direct-IQ case; calls with several people are not supported.
+- **Lifecycle:** `UIBackgroundModes: [audio, voip]`: `audio` keeps the app alive during a call, `voip` lets the system start it for a call the notification extension reports. While a call is active `AppLaunch` doesn't start the background grace period or switch Client State Indication to inactive; when the call ends in the background the usual grace period starts. A launch caused by a call push has no window: `AppLaunch.wakeForCall` holds the connection (and a background task) until the pushed calls are taken over.
+- **Known gaps:** ringing with the app closed needs Apple's notification-filtering entitlement (see `docs/PUSH.md`; until then a plain "Incoming call" alert is shown); an incoming call accepted before the microphone permission was ever granted fails (the permission is asked when a call arrives with the app open, and a background launch cannot show the prompt); no video upgrade in a voice call (`content-add`); no call forking to several contacts' devices in the direct-IQ case; calls with several people are not supported.
 
 ## Profile pictures (MintzoCore + MintzoXMPP + app)
 
@@ -193,10 +194,13 @@ turns each one into the real alert. The code is split so that most of it is test
   `NotificationBody`/`NotificationPlan` (what an alert says and under which thread), `ChatStore.unreadBadgeCount`,
   `notificationTitle` and `isConversationMuted`, `ProcessLock` (a file lock that orders work between the two processes),
   `StorageMigration` (moving the data into the App Group once) and `MintzoDatabase.Role` (`app` owns the schema,
-  `appExtension` only uses it) with `suspendAll`/`resumeAll` for the `0xdead10cc` rule.
+  `appExtension` only uses it) with `suspendAll`/`resumeAll` for the `0xdead10cc` rule. Calls: `CallProposalTracker` (which
+  proposals are still ringing, from a stream of Jingle Message Initiation signals), `PushCall` (what travels to the app)
+  and `CallLedger` (the calls already handled, shared by the app and the extension).
 - **MintzoXMPP:** `PushCatchUp`, a minimal session (no presence) that connects, reads the newest MAM items from the stored
   anchor, decrypts OMEMO with the same stores as the app (`OMEMOService` takes the cross-process lock around
-  decryption), stores the messages and returns what is new. Rooms the app joins (`ChatStore.roomsForPushCatchUp`) are
+  decryption), stores the messages and returns what is new. It also feeds the call signals it reads to the tracker and
+  hands a ringing call to the extension as soon as it sees it. Rooms the app joins (`ChatStore.roomsForPushCatchUp`) are
   read from their own archives, addressed to the room without joining it, from the newest message the app stored; what
   is stored is a gap-free prefix of the room's history, because the app resumes a room from its newest stored message.
 - **`Mintzo/Shared/`**, compiled into both the app and the extension (so it cannot refer to app-only types):
@@ -204,10 +208,15 @@ turns each one into the real alert. The code is split so that most of it is test
   `NotificationKeys`, `DatabaseChangeSignal` (a Darwin notification that tells the app to re-read what the extension
   wrote, since GRDB cannot see another process's writes) and `ExtensionLog` (the small log shown in Diagnostics).
 - **`NotificationService/`:** `NotificationService` decides within a 17 second run and a 24 second watchdog, delivers
-  exactly once (`PendingPush`) and sets title, body, `threadIdentifier`, category and badge.
+  exactly once (`PendingPush`) and sets title, body, `threadIdentifier`, category and badge. A call proposal found in the
+  archive is reported with `CXProvider.reportNewIncomingVoIPPushPayload` (only when it may suppress; otherwise the alert
+  says "Incoming call").
 - **App:** `AppModel` keeps the badge in step while it runs; `AppLaunch` re-reads the database (`notifyExternalChanges`)
   when the extension signals a change and when the app comes back to the foreground; `LocalNotifications` registers the
-  message category and removes generic alerts that the real ones replaced.
+  message category and removes generic alerts that the real ones replaced. `CallPushRegistry` (PushKit, created as the
+  app launches) receives the call the system hands over and reports it to `CallKitHost` at once; `AppLaunch.shared` is
+  the one start-up for the process, so a launch with no window can bring the account up (`wakeForCall`) and the window
+  that appears later finds it.
 - Whether the extension may *suppress* an alert is decided by the Info.plist key `MintzoCanSuppress`, switched on only
   after Apple grants the filtering entitlement.
 

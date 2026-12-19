@@ -35,9 +35,32 @@ public final class PushCatchUp {
         }
     }
 
+    public struct Outcome: Sendable {
+        /// The new messages of one-to-one chats and of rooms, oldest first.
+        public var notices: [IncomingNotice]
+        /// A call that is ringing for the user (from a contact, proposed a moment ago, not answered or taken back).
+        public var call: PushCall?
+        /// Whether `onCall` took the call on (the phone will ring), so no alert is needed for it.
+        public var callHandled: Bool
+    }
+
     private struct Item: Sendable {
         let message: InboundMessage
         let origin: MessageOrigin
+    }
+
+    /// The call messages of the archive, in the order they were archived. They are read on Martin's queue.
+    private final class CallWatch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var tracker: CallProposalTracker
+
+        init(me: MintzoCore.JID) { tracker = CallProposalTracker(me: me) }
+
+        func record(_ signal: CallSignal, from: MintzoCore.JID?, at: Date) {
+            lock.withLock { tracker.record(signal, from: from, at: at) }
+        }
+
+        func open() -> [CallProposalTracker.Proposal] { lock.withLock { tracker.open() } }
     }
 
     /// The newest items asked from the archive. Receipts and markers are archived too, so it is more than the
@@ -89,7 +112,10 @@ public final class PushCatchUp {
 
     /// The new messages of one-to-one chats and of rooms, oldest first. When something went wrong after some messages
     /// were stored those are returned anyway: the app will not announce them again.
-    public func run(timeout: TimeInterval = 20) async throws -> [IncomingNotice] {
+    ///
+    /// A call proposal that is still ringing is handed to `onCall` as soon as it is found, before anything else is
+    /// read: the phone should ring while the caller is still waiting. `onCall` says whether it took the call on.
+    public func run(timeout: TimeInterval = 20, onCall: (@Sendable (PushCall) async -> Bool)? = nil) async throws -> Outcome {
         let deadline = Date().addingTimeInterval(timeout)
         guard try await store.archiveAnchor(accountId: accountId) != nil else { throw Failure.notSynced }
         let lock = ProcessLock(url: lockURL)
@@ -119,12 +145,21 @@ public final class PushCatchUp {
         let me = MintzoCore.JID(jid) ?? MintzoCore.JID(local: nil, domain: domain)!
         let interpreter = MessageInterpreter(accountId: accountId, me: me)
         let consumer = Task { await self.consume(stream, interpreter: interpreter, messages: messageModule) }
+        let callWatch = CallWatch(me: me)
 
         var failure: Error?
+        var call: PushCall?
+        var callHandled = false
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
-            try await fetchNewest(client, me: me.bareString, omemo: omemo, continuation: continuation, deadline: deadline)
-            await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline)
+            try await fetchNewest(
+                client, me: me.bareString, omemo: omemo, continuation: continuation, calls: callWatch, deadline: deadline)
+            call = await ringingCall(callWatch)
+            if let call, let onCall { callHandled = await onCall(call) }
+            // A phone that is ringing leaves the rooms to the app, which is about to start.
+            if !callHandled {
+                await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline)
+            }
         } catch {
             failure = error
         }
@@ -140,14 +175,26 @@ public final class PushCatchUp {
         }
         try? await client.disconnect(force: true)
 
-        if news.isEmpty {
+        if news.isEmpty, call == nil {
             if let failure { throw failure }
             if isIncomplete { throw Failure.incomplete }
         }
         // Messages of several conversations come in the order they were read, not the order they were written.
-        return news.enumerated()
+        let notices = news.enumerated()
             .sorted { ($0.element.sentAt, $0.offset) < ($1.element.sentAt, $1.offset) }
             .map { $0.element.notice }
+        return Outcome(notices: notices, call: call, callHandled: callHandled)
+    }
+
+    /// The newest proposal that is still open and comes from someone the user has a contact with. Anyone else can
+    /// write, but must not make the phone ring.
+    private func ringingCall(_ watch: CallWatch) async -> PushCall? {
+        for proposal in watch.open() {
+            if let contact = try? await store.contact(accountId: accountId, jid: proposal.peer), contact.isTrusted {
+                return PushCall(proposal: proposal, account: MintzoCore.JID(jid)?.bareString ?? jid)
+            }
+        }
+        return nil
     }
 
     // MARK: Session
@@ -201,7 +248,8 @@ public final class PushCatchUp {
     // MARK: Archive
 
     private func fetchNewest(
-        _ client: XMPPClient, me: String, omemo: OMEMOService?, continuation: AsyncStream<Item>.Continuation, deadline: Date
+        _ client: XMPPClient, me: String, omemo: OMEMOService?, continuation: AsyncStream<Item>.Continuation,
+        calls: CallWatch, deadline: Date
     ) async throws {
         let mam = client.module(.mam)
         // Service discovery runs right after the stream is ready.
@@ -212,7 +260,8 @@ public final class PushCatchUp {
         guard let version = mam.availableVersions.first else { throw Failure.noArchive }
 
         let queryId = UUID().uuidString
-        let subscription = Self.subscribe(mam: mam, queryId: queryId, source: me.lowercased(), omemo: omemo, continuation: continuation)
+        let subscription = Self.subscribe(
+            mam: mam, queryId: queryId, source: me.lowercased(), omemo: omemo, calls: calls, continuation: continuation)
         defer { subscription.cancel() }
         // While history is replayed OMEMO postpones key replacement and session repair until the end.
         omemo?.archiveSyncStarted()
@@ -224,13 +273,16 @@ public final class PushCatchUp {
 
     /// Runs on Martin's queue, hence not tied to the main actor.
     private nonisolated static func subscribe(
-        mam: MessageArchiveManagementModule, queryId: String, source: String, omemo: OMEMOService?,
+        mam: MessageArchiveManagementModule, queryId: String, source: String, omemo: OMEMOService?, calls: CallWatch,
         continuation: AsyncStream<Item>.Continuation
     ) -> AnyCancellable {
         mam.archivedMessagesPublisher.sink { received in
             guard received.query.id == queryId, received.source.description.lowercased() == source else { return }
             // Room messages are read from the room's own archive (below); decrypting one here would use up its key.
             guard received.message.type != .groupchat else { return }
+            if let signal = MintzoMessageModule.callSignal(in: received.message) {
+                calls.record(signal, from: received.message.from.flatMap { MintzoCore.JID($0.description) }, at: received.timestamp)
+            }
             let origin = MessageOrigin.archive(id: received.messageId, timestamp: received.timestamp, isCatchUp: true)
             MintzoMessageModule.deliver(received.message, origin: origin, omemo: omemo) { message, origin in
                 continuation.yield(Item(message: message, origin: origin))

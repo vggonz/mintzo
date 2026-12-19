@@ -73,6 +73,8 @@ final class ChatTransport {
     @ObservationIgnored var groupRecipients: (@MainActor (String) async throws -> [String])?
     /// Reports the members an encrypted group message could not be written for (empty when everyone is covered).
     @ObservationIgnored var groupEncryptionGaps: (@MainActor (String, [String]) -> Void)?
+    /// Call messages found in the account archive, for what became of a call while the app was away.
+    @ObservationIgnored var onArchivedCallSignal: (@MainActor (CallSignal, MintzoCore.JID) -> Void)?
 
     let messageModule: MintzoMessageModule
 
@@ -218,6 +220,9 @@ final class ChatTransport {
                 log("Could not save the archive position: \(error.localizedDescription)")
             }
         case .stanza(let message, let origin):
+            if let signal = message.callSignal, let from = message.from, message.type != "groupchat", case .archive = origin {
+                onArchivedCallSignal?(signal, from)
+            }
             var nicknames: [String: String] = [:]
             if message.type == "groupchat" {
                 // Anyone can claim to be a room; only those we joined are believed.

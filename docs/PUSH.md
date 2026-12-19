@@ -503,7 +503,9 @@ seconds, in a separate process with a small memory budget.
   decrypted once. The app waits at most 8 seconds for the lock and then goes on without it, which accepts a very rare
   double attempt instead of a stuck app. An extension that runs while the app is in the foreground only finds duplicates
   and produces the generic alert, which `willPresent` hides.
-- **Not covered yet.** Calls with the app closed (below) and mentions-only filtering.
+- **Calls with the app closed.** Found in the same archive read and reported to CallKit with
+  `reportNewIncomingVoIPPushPayload` (see [Calls with the app closed](#calls-with-the-app-closed)); a plain "Incoming
+  call" alert while the entitlement is missing. Mentions-only filtering is not covered yet.
 - **Groups.** The server needs nothing beyond what 1:1 chats need: Snikket's `muc_offline_delivery` (on by default)
   forwards a room's message to the bare JID of every member who is not in the room, and `mod_cloud_notify` counts a
   groupchat message with a body as important, so `mod_push_important_only` lets its push through. The extension then
@@ -577,9 +579,65 @@ it, so a push that carries nothing new still shows "New Message". Once Apple app
 4. With the module `mod_push_important_only` also loaded on the server, the remaining wasted alerts are those from
    servers without the module, which the extension then drops.
 
-The same entitlement is what allows `CXProvider.reportNewIncomingVoIPPushPayload` and thus ringing for an incoming call
-with the app closed, which is **not implemented yet**: it needs `UIBackgroundModes: voip`, a PushKit registry in the app
-and the extension handing the `<propose/>` over. Calls still only ring while the app is open or just left.
+The same entitlement is what allows `CXProvider.reportNewIncomingVoIPPushPayload`, so ringing for an incoming call with
+the app closed needs nothing else from Apple: see [Calls with the app closed](#calls-with-the-app-closed) below, which is
+built and only waits for the steps above.
+
+### Calls with the app closed
+
+Without a VoIP push service (there is none: the server only knows ordinary XEP-0357 pushes), the notification extension
+is the one that notices a call. The path, end to end:
+
+1. The caller sends the Jingle Message Initiation `<propose/>` (XEP-0353). The server sees a message addressed to a
+   hibernated account and sends the usual push (`mod_cloud_notify` counts a propose as important, so
+   `mod_push_important_only` lets it through).
+2. The extension's `PushCatchUp` reads the newest items of the account archive. Among them it looks for a propose whose
+   sender is a contact (`isTrusted`), that is less than 75 seconds old and that nobody has retracted, answered or
+   rejected since (`CallProposalTracker`, MintzoCore, tested on Linux). It does this *before* anything else, so the phone
+   rings while the caller still waits.
+3. With `MintzoCanSuppress` on, the extension calls `CXProvider.reportNewIncomingVoIPPushPayload` with the call
+   (`PushCall.payload`: id, caller, media, time, account and the contact's name) and the alert is dropped.
+   `CallLedger` (a set of recent call ids in the shared defaults) keeps the app and the extension from ringing twice for
+   one call.
+4. The system starts the app and calls PushKit's `didReceiveIncomingPushWith` (`CallPushRegistry`). `CallKitHost` reports
+   the call to CallKit **immediately**, which is the contract: a pushed call that is not reported makes the system stop
+   starting the app for pushes. The phone rings, with the contact's name.
+5. `AppLaunch.wakeForCall` brings the account up (there is no window in this launch, so nothing else would), waits up to
+   20 seconds for the connection and hands the pending calls to `CallManager.adoptPushedCalls`. `CallSignaling.adopt`
+   opens a responder session through the same checks as a live propose and sends the `<proceed/>` when the user answers.
+   If the user answered or declined on the call screen before the account was ready, that is applied the moment the
+   session exists. A call the account cannot take over is ended on the call screen.
+6. After the call (or when nothing is going on), the usual 20 second grace period applies and the connection is dropped.
+
+Without the entitlement nothing of this runs: the extension still finds the call, but it only shows a plain "Incoming
+call" / "Incoming video call" alert (not suppressible, and not tied to a mute), so a missed call is never silent.
+
+What the setup needs, on top of the three steps above:
+
+- `UIBackgroundModes: [audio, voip]` (already in `project.yml`). App Review wants a reason for `voip`: the app is a
+  voice and video client and reports every pushed call to CallKit.
+- Nothing new in the entitlements of the app. Do not add the filtering entitlement to
+  `release/NotificationService.entitlements` before the capability is on the App ID and the profile has been
+  regenerated: the signing step would fail.
+
+Limits to know about:
+
+- **The server must archive the propose.** The extension reads the archive, so a server that does not store JMI
+  messages (they carry no body) will not ring the phone. Mintzo adds a `<store/>` hint to the proposals and retractions
+  it sends itself; calls from other clients depend on the server's MAM policy. Check with a call while the app is
+  closed: the extension log ("Diagnostics") says "call found" or not.
+- **fpush rate limit.** fpush ignores a second push for the same token within about 20 seconds. A call push that follows
+  a message push closely can be dropped; the app then catches up when it is opened and logs a missed call.
+- **Microphone permission.** A background launch cannot show the permission prompt. If the microphone was never allowed
+  (the app asks the first time it rings or places a call), answering from the call screen fails. Make one call with the
+  app open.
+- **Keychain.** After a restart and before the first unlock the password cannot be read, so neither the extension nor
+  the app can connect: the generic alert is the result.
+- **Do Not Disturb / Focus.** If the system refuses to show the call, the app records nothing and the call is a missed
+  one for the other side.
+- **Calls the user is already in.** A second call while one is going on is refused as busy, as before.
+- **Everything is checked on a device only.** The call tracker is tested on Linux; PushKit, CallKit and the extension
+  can only be tried with a TestFlight build once Apple has granted the entitlement.
 
 ### Limits that can only be checked on a device
 
@@ -593,11 +651,9 @@ and the extension handing the `<propose/>` over. Calls still only ring while the
 
 ## What is still open
 
-1. **Calls with the app closed.** Needs the filtering entitlement, a PushKit/VoIP registry and `UIBackgroundModes: voip`
-   (see above). The server cannot tell a call from a message, so it needs no change.
-2. **Disabled-notification events.** Martin reports when the server drops a registration
+1. **Disabled-notification events.** Martin reports when the server drops a registration
    (`NotificationsDisabledEvent`); the app does not react to it yet and relies on the next connection's `<enable/>`.
-3. **Privacy.** The app server sees who is being notified and when. Pushes without message content
+2. **Privacy.** The app server sees who is being notified and when. Pushes without message content
    (`tigase:push:filter:*` and the encrypted variants help) are the default here.
 
 ## Moving from a free to a paid account (checklist)
@@ -610,5 +666,6 @@ and the extension handing the `<propose/>` over. Calls still only ring while the
 - Revisit the licence: see "Licence and publishing" in [`RELEASING.md`](RELEASING.md). Martin is AGPL-3.0 and its OMEMO
   and Signal libraries GPL-3.0. A private build for yourself has no obligation; distributing the app through TestFlight
   or the App Store requires publishing the source under a compatible licence.
-- If PushKit is added later (calls with the app closed), also add `UIBackgroundModes: voip`; the App Group and Keychain
-  access group already exist with the notification extension.
+- Calls with the app closed are built (PushKit registry, `UIBackgroundModes: voip`); they start working once the
+  filtering entitlement is granted (see "Calls with the app closed"). The App Group and Keychain access group already
+  exist with the notification extension.

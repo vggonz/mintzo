@@ -188,7 +188,21 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
                 .flatMap { $0.isEmpty ? nil : $0 },
             retraction: retraction(in: message),
             isTombstone: message.element.findChild(name: "retracted", xmlns: retractionNamespace) != nil,
-            reply: reply(in: message))
+            reply: reply(in: message),
+            callSignal: callSignal(in: message))
+    }
+
+    /// XEP-0353: a call proposal, or what became of one. Only the first Jingle namespace Martin knows is read.
+    static func callSignal(in message: Martin.Message) -> CallSignal? {
+        switch message.jingleMessageInitiationAction {
+        case .propose(let sid, let descriptions)?:
+            return CallSignal(sid: sid, action: .propose(media: descriptions.compactMap { CallMediaKind(rawValue: $0.media) }))
+        case .retract(let sid)?: return CallSignal(sid: sid, action: .retract)
+        case .proceed(let sid)?: return CallSignal(sid: sid, action: .proceed)
+        case .accept(let sid)?: return CallSignal(sid: sid, action: .accept)
+        case .reject(let sid)?: return CallSignal(sid: sid, action: .reject)
+        case nil: return nil
+        }
     }
 
     /// XEP-0461: the message this one answers, and where the quote for clients without support sits (XEP-0428).

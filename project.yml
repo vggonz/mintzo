@@ -65,8 +65,9 @@ targets:
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        # Keeps a call going (and its audio) while the app is in the background.
-        UIBackgroundModes: [audio]
+        # Keeps a call going (and its audio) while the app is in the background, and lets the system start the app for
+        # a call the notification extension reports (CallKit and PushKit; no VoIP push server is involved).
+        UIBackgroundModes: [audio, voip]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

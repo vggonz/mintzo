@@ -62,6 +62,8 @@ public struct InboundMessage: Sendable, Equatable {
     public var isTombstone: Bool
     /// XEP-0461 `<reply/>`: this message answers an earlier one.
     public var reply: InboundReply?
+    /// XEP-0353: the message is a call proposal, or news about one.
+    public var callSignal: CallSignal?
 
     public init(
         id: String? = nil, type: String? = nil, from: JID? = nil, to: JID? = nil, body: String? = nil,
@@ -71,7 +73,8 @@ public struct InboundMessage: Sendable, Equatable {
         isGroupRelated: Bool = false, encryption: String? = nil, isDecrypted: Bool = false,
         subject: String? = nil, invitation: InboundInvitation? = nil, occupantId: String? = nil,
         reactions: InboundReactions? = nil, oobUrl: String? = nil, replaceId: String? = nil,
-        retraction: InboundRetraction? = nil, isTombstone: Bool = false, reply: InboundReply? = nil
+        retraction: InboundRetraction? = nil, isTombstone: Bool = false, reply: InboundReply? = nil,
+        callSignal: CallSignal? = nil
     ) {
         self.id = id
         self.type = type
@@ -99,6 +102,7 @@ public struct InboundMessage: Sendable, Equatable {
         self.retraction = retraction
         self.isTombstone = isTombstone
         self.reply = reply
+        self.callSignal = callSignal
     }
 }
 
