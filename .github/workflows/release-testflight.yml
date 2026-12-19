@@ -129,7 +129,7 @@ jobs:
         run: xcodegen generate --spec "$PROJECT_SPEC"
 
       - name: Cache Swift packages
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .build/SourcePackages
           # Same key scheme as Build IPA, so both workflows share the cache.
