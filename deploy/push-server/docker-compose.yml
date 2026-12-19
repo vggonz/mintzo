@@ -18,6 +18,8 @@ services:
   fpush:
     build: ../fpush
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - ./fpush-config:/config:ro
     depends_on:

@@ -24,6 +24,8 @@ permissions:
 
 env:
   XCODEGEN_VERSION: "2.49.1"
+  # SHA-256 of xcodegen.zip for that release (matches the digest GitHub shows for the asset).
+  XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
 
 jobs:
   build:
@@ -31,6 +33,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Toolchain versions
         run: |
@@ -41,6 +45,7 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
@@ -62,12 +67,14 @@ jobs:
             -clonedSourcePackagesDirPath .build/SourcePackages
 
       - name: Archive (unsigned)
+        env:
+          CONFIGURATION: ${{ inputs.configuration }}
         run: |
           set -o pipefail
           mkdir -p build
           xcodebuild archive \
             -project Mintzo.xcodeproj -scheme Mintzo \
-            -configuration "${{ inputs.configuration }}" \
+            -configuration "$CONFIGURATION" \
             -destination 'generic/platform=iOS' \
             -archivePath build/Mintzo.xcarchive \
             -clonedSourcePackagesDirPath .build/SourcePackages \

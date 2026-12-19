@@ -88,7 +88,7 @@ final class TLSEngineTests: XCTestCase {
     }
 
     func testIPAddressesAreAcceptedAsServerNames() throws {
-        let engine = try TLSEngine(serverName: "192.168.0.215")
+        let engine = try TLSEngine(serverName: "192.0.2.1")
         XCTAssertFalse(engine.startHandshake().network.isEmpty)
     }
 

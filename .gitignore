@@ -30,5 +30,10 @@ Packages/*/Package.resolved
 *.p8
 *.p12
 *.mobileprovision
+*.key
+*.pem
+*.csr
+*.cer
+key.txt
 .env
 apns

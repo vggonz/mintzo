@@ -7,6 +7,9 @@ services:
     build: ./fpush
     container_name: fpush
     restart: unless-stopped
+    # The binary needs no privileges: it runs as an unprivileged user and only talks to Prosody and APNs.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     # Host networking: the XEP-0114 component link to Prosody (127.0.0.1:5347) is unencrypted and must stay on this machine.
     network_mode: host
     volumes:

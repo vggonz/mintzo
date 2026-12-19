@@ -1,7 +1,7 @@
 # fpush (monal-im/fpush), the XEP-0357 app server used by Mintzo, built from source at a pinned commit.
 # The upstream Dockerfile needs Nix; this one only needs Docker and works on x86_64 and arm64.
 FROM rust:1-bookworm AS build
-ARG FPUSH_REV=9c69814
+ARG FPUSH_REV=9c69814d60d22eb4c7fe6ce97f409b40ae1e61fc
 RUN git clone https://github.com/monal-im/fpush /src \
     && git -C /src checkout "$FPUSH_REV"
 WORKDIR /src

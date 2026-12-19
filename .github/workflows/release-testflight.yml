@@ -32,6 +32,8 @@ permissions:
 
 env:
   XCODEGEN_VERSION: "2.49.1"
+  # SHA-256 of xcodegen.zip for that release (matches the digest GitHub shows for the asset).
+  XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
 
 jobs:
   release:
@@ -39,6 +41,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Check secrets and inputs
         env:
@@ -92,6 +96,7 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
@@ -112,7 +117,10 @@ jobs:
             -project Mintzo.xcodeproj -scheme Mintzo \
             -clonedSourcePackagesDirPath .build/SourcePackages
 
+      # Only the cloud-managed signing mode needs the API key before the upload. With a local certificate it is
+      # written in the upload step instead, after the third-party packages have been built.
       - name: Write App Store Connect API key
+        if: env.SIGNING_MODE == 'cloud'
         env:
           ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ASC_KEY: ${{ secrets.APPSTORE_API_KEY }}
@@ -376,8 +384,12 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.APPSTORE_API_KEY }}
         run: |
           set -o pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
           # altool looks for AuthKey_<id>.p8 in this directory.
           export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/asc"
           xcrun altool --upload-app --type ios \
@@ -402,8 +414,10 @@ jobs:
           rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/dist.mobileprovision"
           if [ -n "${DIST_KEYCHAIN:-}" ]; then security delete-keychain "$DIST_KEYCHAIN" || true; fi
 
+      # Only after a failure: the logs name the signing identity, the profile and the team. An artifact of a public
+      # repository can be downloaded by anyone, so a successful release leaves nothing behind.
       - name: Upload build logs
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: release-logs

@@ -12,22 +12,28 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   XCODEGEN_VERSION: "2.49.1"
+  # SHA-256 of xcodegen.zip for that release (matches the digest GitHub shows for the asset).
+  XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
 
 jobs:
   compile:
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
+      # The build runs third-party package code, so the checkout keeps no token behind.
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Install XcodeGen
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
@@ -57,7 +63,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             2>&1 | tee build/xcodebuild.log
 
-      - name: Publish result
+      - name: Summarize result
         if: always()
         env:
           BUILD_OUTCOME: ${{ steps.build.outcome }}
@@ -77,15 +83,46 @@ jobs:
             grep -E "(Mintzo|Packages/Mintzo[A-Za-z]+)/.*warning:" build/xcodebuild.log | sort -u | head -100 || true
           } > "$out/summary.txt"
           gzip -c build/xcodebuild.log > "$out/xcodebuild.log.gz" || true
-          cd "$out"
+
+      - name: Hand the result to the publish job
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: compile-result
+          path: ${{ runner.temp }}/result
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Fail when the build failed
+        if: steps.build.outcome == 'failure'
+        run: exit 1
+
+  # Only this job can write to the repository, and it runs no code from the build.
+  publish:
+    needs: compile
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: compile-result
+          path: result
+
+      - name: Publish to the ci-results branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd result
           git init -q
           git checkout -q -b ci-results
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add .
           git commit -q -m "Compile check result for $GITHUB_SHA"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" ci-results
-
-      - name: Fail when the build failed
-        if: steps.build.outcome == 'failure'
-        run: exit 1
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=Authorization: basic $auth" \
+            push -q -f "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" ci-results

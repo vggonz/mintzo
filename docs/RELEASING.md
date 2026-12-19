@@ -29,9 +29,11 @@ the repository or in GitHub; Xcode has Apple create them the first time and reus
    `idevice_id -l` (libimobiledevice) or by iLoader / SideStore.
 4. **Create the app** in App Store Connect → Apps → New App (platform iOS, bundle ID `com.denibol.mintzo`, any SKU).
    TestFlight needs the app record before the first upload.
-5. **Create an API key** in App Store Connect → Users and Access → Integrations → App Store Connect API. Give it the
-   **Admin** role, which Xcode needs to create the cloud-managed distribution certificate. Download the `.p8` once
-   (Apple does not show it again) and note the **Key ID** and the **Issuer ID** shown above the key list.
+5. **Create an API key** in App Store Connect → Users and Access → Integrations → App Store Connect API. In cloud mode
+   it needs the **Admin** role, which Xcode uses to create the cloud-managed distribution certificate. With a local
+   certificate (see below) the key is only used to upload the build, so **App Manager** is enough and is the better
+   choice: a leaked key can then do less. Download the `.p8` once (Apple does not show it again) and note the **Key ID**
+   and the **Issuer ID** shown above the key list.
 6. **Add four repository secrets** (Settings → Secrets and variables → Actions):
 
    | Secret | Value |
@@ -42,7 +44,9 @@ the repository or in GitHub; Xcode has Apple create them the first time and reus
    | `APPLE_TEAM_ID` | Team ID (10 characters) |
 
    The workflow fails at once with the list of missing secrets if any is empty. Revoke the API key in App Store Connect
-   if it ever leaks.
+   if it ever leaks. The workflow writes the `.p8` to disk only for the upload step in local-certificate mode, and the
+   logs of a run are attached as an artifact only when it fails. If the repository becomes public, store the secrets in a
+   GitHub *Environment* with required reviewers and add `environment:` to the job, so that nothing else can use them.
 7. **Add yourself as an internal tester** (App Store Connect → Users and Access, then TestFlight → Internal Testing →
    a new group) and install the *TestFlight* app on the iPhone.
 8. **Only if the name on your developer account has non-ASCII characters** (á, ñ, ü, ç…): create a local distribution
@@ -111,8 +115,8 @@ Actions → *Release to TestFlight* → Run workflow.
 | `push` | Adds the `aps-environment` entitlement so the app can register for push. On by default; turn it off only to build without push |
 
 After a successful run the build appears in TestFlight once Apple finishes processing it (usually minutes). Builds
-expire after **90 days**, so upload a new one before that. The signed build is not kept as an artifact (only the logs, for
-3 days); it lives in App Store Connect.
+expire after **90 days**, so upload a new one before that. The signed build is not kept as an artifact (a failed run keeps
+its logs for 3 days); it lives in App Store Connect.
 
 Expected cost: a successful run (archive + export + upload) took about 3 billed minutes (≈$0.19), measured on the first
 one that worked; see [`CI-BUDGET.md`](CI-BUDGET.md). The first upload may also surface App Store validation errors
