@@ -178,6 +178,8 @@ one that worked; see [`CI-BUDGET.md`](CI-BUDGET.md). The first upload may also s
   questions. It is a legal statement made by the account holder.
 - **Privacy.** The App Store and external TestFlight testing require a privacy policy URL and the privacy
   questionnaire; internal testing does not.
+- **Tips.** The in-app tips (coffee, star) need the Paid Apps Agreement, two consumable products and, for the first
+  review, attaching them to the app version; see [`DONATIONS.md`](DONATIONS.md).
 - **Signing without a device.** If you would rather not register a device, the workflow could archive unsigned and let
   the export step sign it. That is less common and untested here.
 

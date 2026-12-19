@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.sharesLocalTimeKey) private var sharesLocalTime = false
     @State private var confirmsSignOut = false
     @State private var alertsDenied = false
+    private let donations = DonationStore.shared
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
@@ -51,6 +52,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: model.ownName ?? model.myJid).font(.headline)
                 Text(verbatim: model.myJid).font(.subheadline).foregroundStyle(.secondary)
+                DonationBadge(summary: donations.summary).padding(.top, 2)
             }
         }
         .padding(.vertical, 4)
@@ -162,6 +164,22 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 } header: {
                     Text("Notifications")
+                }
+
+                Section {
+                    NavigationLink {
+                        SupportView()
+                    } label: {
+                        HStack {
+                            Label {
+                                Text("Support Mintzo")
+                            } icon: {
+                                Image(systemName: "heart.fill").foregroundStyle(.pink)
+                            }
+                            Spacer()
+                            DonationBadge(summary: donations.summary)
+                        }
+                    }
                 }
 
                 Section {

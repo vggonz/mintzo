@@ -498,7 +498,25 @@
     "Removing a device deletes its keys from your account. If you still use it, it adds itself again the next time it connects." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Quitar un dispositivo borra sus claves de tu cuenta. Si todavía lo usas, se añadirá de nuevo la próxima vez que se conecte." } } } },
     "Last used from %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Último uso desde %@" } } } },
     "Last active %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Última actividad: %@" } } } },
-    "First seen %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Visto por primera vez: %@" } } } }
+    "First seen %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Visto por primera vez: %@" } } } },
+    "Support Mintzo" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Apoya Mintzo" } } } },
+    "Mintzo is free, open source and has no ads or tracking. If you enjoy it, you can leave a tip to support its development. Tips are optional and don't unlock anything." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintzo es gratuita, de código abierto y no tiene anuncios ni rastreo. Si te gusta, puedes dejar una propina para apoyar su desarrollo. Las propinas son opcionales y no desbloquean nada." } } } },
+    "Leave a tip" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Dejar una propina" } } } },
+    "Coffee" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Café" } } } },
+    "Star" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Estrella" } } } },
+    "A small thank-you" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Un pequeño agradecimiento" } } } },
+    "A big thank-you" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Un gran agradecimiento" } } } },
+    "Coffees: %lld" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Cafés: %lld" } } } },
+    "Stars: %lld" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Estrellas: %lld" } } } },
+    "Your badge" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Tu distintivo" } } } },
+    "Thank you for your support!" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "¡Gracias por tu apoyo!" } } } },
+    "Only you see this badge. It's kept in your iCloud Keychain, so it follows you to your other devices." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Solo tú ves este distintivo. Se guarda en tu llavero de iCloud, así que te acompaña a tus otros dispositivos." } } } },
+    "This build counts test purchases made with TestFlight; the App Store version won't." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Esta versión cuenta las compras de prueba hechas con TestFlight; la de la App Store no las contará." } } } },
+    "Your purchase is waiting for approval. It will count once it's approved." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Tu compra está pendiente de aprobación. Contará cuando se apruebe." } } } },
+    "Tips aren't available right now. They only work in builds installed from TestFlight or the App Store." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Las propinas no están disponibles ahora. Solo funcionan en versiones instaladas desde TestFlight o la App Store." } } } },
+    "You can leave as many tips as you like. Payments are handled by Apple; Mintzo never sees your payment details." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Puedes dejar tantas propinas como quieras. Los pagos los gestiona Apple; Mintzo nunca ve tus datos de pago." } } } },
+    "The App Store couldn't verify this purchase." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "La App Store no ha podido verificar esta compra." } } } },
+    "The purchase couldn't be completed: %@" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "No se ha podido completar la compra: %@" } } } }
   },
   "version" : "1.0"
 }

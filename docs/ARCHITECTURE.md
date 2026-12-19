@@ -220,6 +220,17 @@ turns each one into the real alert. The code is split so that most of it is test
 - Whether the extension may *suppress* an alert is decided by the Info.plist key `MintzoCanSuppress`, switched on only
   after Apple grants the filtering entitlement.
 
+## Tips (MintzoCore + app)
+
+- `DonationTier` (coffee, star; product ids `com.denibol.mintzo.donation.*`), `DonationRecord` and `DonationLedger` live
+  in MintzoCore and are tested on Linux: each StoreKit transaction id counts once, a refund is final, test purchases
+  count only in a TestFlight build.
+- `Mintzo/Features/Support`: `DonationStore` (StoreKit 2: loads the two products, buys through SwiftUI's `purchase`
+  action, listens to `Transaction.updates` from the first window on, finishes a transaction only after it is kept),
+  `DonationVault` (iCloud Keychain, one synchronizable item per transaction, independent of the XMPP accounts),
+  `SupportView` and `DonationBadge` (Settings header, profile and the Support row).
+- The badge is local: nothing about tips is sent to contacts or servers. Setup and rules in [`DONATIONS.md`](DONATIONS.md).
+
 ## Concurrency
 
 - MintzoCore: Swift 6 language mode.

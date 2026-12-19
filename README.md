@@ -36,6 +36,7 @@ Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://gi
 | File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats; Jingle File Transfer (XEP-0234/0260/0261) |
 | Voice and video calls | Jingle (XEP-0166/0167/0176/0320) + JMI (0353) + TURN via XEP-0215 |
 | Push notifications | XEP-0357 with an app server ([fpush](https://github.com/monal-im/fpush)) and APNs; needs a build signed with a paid developer account, see [`docs/PUSH.md`](docs/PUSH.md) |
+| Tips | Optional consumable in-app purchases (a coffee and a star, repeatable); the app stays free and shows the user their own badge, see [`docs/DONATIONS.md`](docs/DONATIONS.md) |
 
 The goal is feature parity with [Conversations](https://conversations.im/); see the parity table in
 [`docs/XEPS.md`](docs/XEPS.md).

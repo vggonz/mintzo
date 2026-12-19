@@ -31,7 +31,10 @@ private struct AppContentView: View {
                     "Couldn't start Mintzo", systemImage: "exclamationmark.triangle", description: Text(message))
             }
         }
-        .task { await launch.bootstrap() }
+        .task {
+            DonationStore.shared.start()
+            await launch.bootstrap()
+        }
         .onChange(of: scenePhase) { _, newPhase in launch.scenePhaseChanged(newPhase) }
     }
 }

@@ -21,6 +21,7 @@ struct ProfileView: View {
                     AvatarView(name: model.ownName ?? model.myJid, seed: model.myJid, size: 132)
                         .overlay { if isWorking { ProgressView().controlSize(.large).tint(.white) } }
                     Text(verbatim: model.myJid).font(.subheadline).foregroundStyle(.secondary)
+                    DonationBadge(summary: DonationStore.shared.summary, font: .subheadline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
