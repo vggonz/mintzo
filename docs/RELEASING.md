@@ -4,8 +4,9 @@ Needs a paid Apple Developer Program account. Until then use the unsigned IPA + 
 ([`SIDELOADING.md`](SIDELOADING.md)). Everything runs on GitHub's macOS runners; no Mac is needed.
 
 The workflow is [`.github/workflows/release-testflight.yml`](../.github/workflows/release-testflight.yml)
-(`workflow_dispatch` only). It archives the app with **cloud-managed signing** through an App Store Connect API key,
-exports it for `app-store-connect` and uploads it to TestFlight. No certificate or provisioning profile is stored in
+(`workflow_dispatch` only). By default it archives the app with **cloud-managed signing** through an App Store Connect
+API key (accounts whose name has non-ASCII characters need the local certificate described below instead), exports it
+for `app-store-connect` and uploads it to TestFlight. In cloud mode no certificate or provisioning profile is stored in
 the repository or in GitHub; Xcode has Apple create them the first time and reuses them afterwards. The only files it adds are
 [`release/ExportOptions.plist`](../release/ExportOptions.plist) and
 [`release/Mintzo.entitlements`](../release/Mintzo.entitlements) (used only when the `push` input is on).
@@ -88,12 +89,15 @@ through that code path, so it works.
    | `DIST_CERT_PASSWORD` | The password from step 3 |
    | `DIST_PROFILE` | `base64 -w0 <the downloaded>.mobileprovision` |
 
-The workflow switches to this mode by itself when all three secrets exist (and fails if only some do). The archive step is
-unchanged; the export step then creates a temporary keychain, imports the certificate, checks that the profile matches
-the bundle ID, is an App Store profile and contains the certificate, and signs locally. Keep `mintzo-dist.key` safe: if
-it is lost, revoke the certificate and repeat the steps. Certificate and profile expire after a year; repeat steps 1-5
-(or 4-5 for the profile alone) before then. Apple allows only a few distribution certificates per account, so reuse this
-one rather than creating a new one for every release.
+The workflow switches to this mode by itself when all three secrets exist (and fails if only some do). It then creates a
+temporary keychain, imports the certificate, checks that the profile matches the bundle ID, is an App Store profile (with
+push enabled when the `push` input is on) and contains the certificate, and signs both the archive and the export locally.
+Nothing is created in Apple's cloud, so the account stops collecting *Created via API* certificates. In cloud mode (no
+`DIST_*` secrets) every run creates a new *Apple Development: Created via API* certificate, because the runner is
+discarded together with that certificate's private key; they are harmless and can be revoked in the portal. Keep
+`mintzo-dist.key` safe: if it is lost, revoke the certificate and repeat the steps. Certificate and profile expire after a
+year; repeat steps 1-5 (or 4-5 for the profile alone) before then. Apple allows only a few distribution certificates per
+account, so reuse this one rather than creating a new one for every release.
 
 ## Running it
 

@@ -121,42 +121,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
 
-      - name: Archive (signed)
-        env:
-          ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          INPUT_VERSION: ${{ inputs.marketing_version }}
-          INPUT_BUILD: ${{ inputs.build_number }}
-          INPUT_PUSH: ${{ inputs.push }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          set -o pipefail
-          mkdir -p build
-          settings=(
-            DEVELOPMENT_TEAM="$TEAM_ID"
-            CODE_SIGN_STYLE=Automatic
-            CURRENT_PROJECT_VERSION="${INPUT_BUILD:-$RUN_NUMBER}"
-          )
-          [ -z "$INPUT_VERSION" ] || settings+=(MARKETING_VERSION="$INPUT_VERSION")
-          [ "$INPUT_PUSH" != "true" ] || settings+=(CODE_SIGN_ENTITLEMENTS=release/Mintzo.entitlements)
-          xcodebuild archive \
-            -project Mintzo.xcodeproj -scheme Mintzo \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath build/Mintzo.xcarchive \
-            -clonedSourcePackagesDirPath .build/SourcePackages \
-            -skipPackagePluginValidation -skipMacroValidation \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            "${settings[@]}" \
-            2>&1 | tee build/xcodebuild-archive.log
-
       # Cloud-managed distribution signing hands codesign a requirement string with non-ASCII characters of the
       # certificate name (e.g. "García") in decomposed Unicode, so Apple rejects the upload with error 90035. A local
-      # certificate avoids that code path. Used when the three DIST_* secrets are set (docs/RELEASING.md).
+      # certificate avoids that code path. Used when the three DIST_* secrets are set (docs/RELEASING.md). It also keeps
+      # the build off Apple's cloud signing, which would create a new "Created via API" development certificate on
+      # every run because the runner is discarded together with that certificate's private key.
       - name: Install distribution certificate and profile
         if: env.SIGNING_MODE == 'manual'
         env:
@@ -164,6 +133,7 @@ jobs:
           DIST_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
           DIST_PROFILE_B64: ${{ secrets.DIST_PROFILE }}
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          INPUT_PUSH: ${{ inputs.push }}
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/dist.keychain-db"
@@ -201,10 +171,19 @@ jobs:
           profile_name="$(pb Name)"
           profile_uuid="$(pb UUID)"
           app_id="$(pb Entitlements:application-identifier)"
-          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleIdentifier' build/Mintzo.xcarchive/Info.plist)"
+          bundle_id="$(sed -n 's/^ *PRODUCT_BUNDLE_IDENTIFIER: *//p' project.yml | head -1)"
           echo "Profile: $profile_name ($profile_uuid), expires $(pb ExpirationDate), app id $app_id"
           if [ "$app_id" != "$TEAM_ID.$bundle_id" ]; then
             echo "::error::The provisioning profile is for $app_id, but the app is $TEAM_ID.$bundle_id"
+            exit 1
+          fi
+          # The name is written into a generated XcodeGen spec and an export options plist.
+          if ! echo "$profile_name" | grep -Eq '^[A-Za-z0-9 ._-]+$'; then
+            echo "::error::The profile name \"$profile_name\" must only use ASCII letters, digits, spaces, dots, dashes and underscores. Recreate the profile with a simpler name."
+            exit 1
+          fi
+          if [ "$INPUT_PUSH" = "true" ] && ! pb Entitlements:aps-environment > /dev/null 2>&1; then
+            echo "::error::The profile has no push entitlement. Enable Push Notifications on the App ID, then recreate the profile (or run with push turned off)."
             exit 1
           fi
           if /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$profile" > /dev/null 2>&1; then
@@ -233,6 +212,63 @@ jobs:
             echo "DIST_PROFILE_NAME=$profile_name"
             echo "DIST_BUNDLE_ID=$bundle_id"
           } >> "$GITHUB_ENV"
+
+      # Cloud mode lets Xcode create and download certificates and profiles with the API key. Manual mode signs the
+      # app target only with the local certificate and profile: the signing settings go into a generated XcodeGen spec
+      # (a command-line override would also reach the Swift package targets, which do not accept a profile).
+      - name: Archive (signed)
+        env:
+          ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          INPUT_VERSION: ${{ inputs.marketing_version }}
+          INPUT_BUILD: ${{ inputs.build_number }}
+          INPUT_PUSH: ${{ inputs.push }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          mkdir -p build
+          settings=(
+            DEVELOPMENT_TEAM="$TEAM_ID"
+            CURRENT_PROJECT_VERSION="${INPUT_BUILD:-$RUN_NUMBER}"
+          )
+          [ -z "$INPUT_VERSION" ] || settings+=(MARKETING_VERSION="$INPUT_VERSION")
+          [ "$INPUT_PUSH" != "true" ] || settings+=(CODE_SIGN_ENTITLEMENTS=release/Mintzo.entitlements)
+          signing_args=()
+          if [ "$SIGNING_MODE" = manual ]; then
+            cat > project-manual-signing.yml <<'EOF'
+          include:
+            - project.yml
+          targets:
+            Mintzo:
+              settings:
+                base:
+                  CODE_SIGN_STYLE: Manual
+                  CODE_SIGN_IDENTITY: "${DIST_IDENTITY}"
+                  PROVISIONING_PROFILE_SPECIFIER: "${DIST_PROFILE_NAME}"
+                  OTHER_CODE_SIGN_FLAGS: "--keychain ${DIST_KEYCHAIN}"
+          EOF
+            xcodegen generate --spec project-manual-signing.yml
+            rm -f project-manual-signing.yml
+          else
+            settings+=(CODE_SIGN_STYLE=Automatic)
+            signing_args=(
+              -allowProvisioningUpdates
+              -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+              -authenticationKeyID "$ASC_KEY_ID"
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            )
+          fi
+          xcodebuild archive \
+            -project Mintzo.xcodeproj -scheme Mintzo \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Mintzo.xcarchive \
+            -clonedSourcePackagesDirPath .build/SourcePackages \
+            -skipPackagePluginValidation -skipMacroValidation \
+            "${signing_args[@]}" \
+            "${settings[@]}" \
+            2>&1 | tee build/xcodebuild-archive.log
 
       # Export to a local IPA first so its signature can be inspected before uploading.
       - name: Export IPA
