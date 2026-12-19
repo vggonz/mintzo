@@ -65,12 +65,13 @@ struct SupportView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: tier.title).font(.headline).foregroundStyle(.primary)
                     Text(verbatim: tier.detail).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 if donations.buying == tier {
                     ProgressView()
                 } else if let price = donations.price(for: tier) {
-                    Text(verbatim: price).font(.headline)
+                    Text(verbatim: price).font(.headline).fixedSize()
                 } else if donations.catalog == .loading {
                     ProgressView()
                 }
