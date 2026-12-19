@@ -196,7 +196,9 @@ turns each one into the real alert. The code is split so that most of it is test
   `appExtension` only uses it) with `suspendAll`/`resumeAll` for the `0xdead10cc` rule.
 - **MintzoXMPP:** `PushCatchUp`, a minimal session (no presence) that connects, reads the newest MAM items from the stored
   anchor, decrypts OMEMO with the same stores as the app (`OMEMOService` takes the cross-process lock around
-  decryption), stores the messages and returns what is new. It skips group chats in this version.
+  decryption), stores the messages and returns what is new. Rooms the app joins (`ChatStore.roomsForPushCatchUp`) are
+  read from their own archives, addressed to the room without joining it, from the newest message the app stored; what
+  is stored is a gap-free prefix of the room's history, because the app resumes a room from its newest stored message.
 - **`Mintzo/Shared/`**, compiled into both the app and the extension (so it cannot refer to app-only types):
   `SharedContainer` (+ `SharedSettings`, the preview choice both read), `CredentialVault`, `PreviewText` and
   `NotificationKeys`, `DatabaseChangeSignal` (a Darwin notification that tells the app to re-read what the extension

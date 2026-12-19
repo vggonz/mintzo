@@ -83,7 +83,44 @@ public enum PushPlanner {
     }
 }
 
+/// A room the notification extension reads the archive of.
+public struct PushRoom: Sendable, Equatable {
+    public var jid: String
+    /// Our nickname in the room, which tells our own messages from everybody else's.
+    public var nickname: String
+    /// Archive id of the newest stored message: where the app would carry on reading. `nil` when none is stored.
+    public var cursor: String?
+
+    public init(jid: String, nickname: String, cursor: String? = nil) {
+        self.jid = jid
+        self.nickname = nickname
+        self.cursor = cursor
+    }
+}
+
 extension ChatStore {
+    /// The rooms a push may be about: those the app joins, that are not muted, most recently active first.
+    public func roomsForPushCatchUp(accountId: Int64, limit: Int, now: Date = Date()) async throws -> [PushRoom] {
+        try await database.writer.read { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT room.jid AS jid, room.nickname AS nickname,
+                        (SELECT message.serverId FROM message
+                         WHERE message.conversationId = conversation.id AND message.serverId IS NOT NULL
+                         ORDER BY message.sentAt DESC, message.id DESC LIMIT 1) AS cursor
+                    FROM room
+                    JOIN conversation ON conversation.accountId = room.accountId AND conversation.jid = room.jid
+                    WHERE room.accountId = ? AND room.autojoin = 1
+                        AND (conversation.mutedUntil IS NULL OR conversation.mutedUntil <= ?)
+                    ORDER BY conversation.lastActivityAt DESC, room.jid
+                    LIMIT ?
+                    """,
+                arguments: [accountId, now, limit])
+            return rows.map { PushRoom(jid: $0["jid"], nickname: $0["nickname"], cursor: $0["cursor"]) }
+        }
+    }
+
     /// Tells the observers (`ValueObservation`) that another process, the notification extension, changed the database:
     /// GRDB can't see the writes of other processes by itself.
     public func notifyExternalChanges() async throws {

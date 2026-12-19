@@ -5,7 +5,8 @@ import MintzoCore
 
 /// What the notification extension does when a push arrives while the app is not running: signs in with a minimal
 /// session (no presence, so the server keeps routing messages to the archive), reads the newest messages of the
-/// account archive (XEP-0313), decrypts and stores what is new, and reports it so the alert can say what was written.
+/// account archive (XEP-0313) and of the rooms the app is in, decrypts and stores what is new, and reports it so the
+/// alert can say what was written.
 ///
 /// The extension and the app share one database and one set of OMEMO keys. The cross-process lock is held for the
 /// whole run, so the ratchet never moves under the app's feet, and what was decrypted is stored before the lock goes.
@@ -19,6 +20,8 @@ public final class PushCatchUp {
         case connection(ConnectionFailure)
         case noArchive
         case timedOut
+        /// Nothing new was found, but some group could not be read to the end, so that proves nothing.
+        case incomplete
 
         public var description: String {
             switch self {
@@ -27,6 +30,7 @@ public final class PushCatchUp {
             case .connection(let failure): return "connection failed (\(failure))"
             case .noArchive: return "the server has no message archive"
             case .timedOut: return "ran out of time"
+            case .incomplete: return "some groups could not be read"
             }
         }
     }
@@ -43,6 +47,20 @@ public final class PushCatchUp {
     /// recent one is news.
     private static let unreadableFreshness: TimeInterval = 180
 
+    /// How many rooms are read in one run, the most recently active first.
+    private static let maxRooms = 10
+    /// Messages per request to a room, and how many requests one room gets. A room that has more waiting than this
+    /// leaves the rest to the app.
+    private static let roomPageSize = 30
+    private static let maxRoomPages = 3
+    /// What is asked from a room the app has stored nothing of yet: only the very latest can be news.
+    private static let firstRoomItems = 3
+    /// A room that does not answer must not use up the time of the others.
+    private static let roomQueryTimeout: TimeInterval = 5
+    /// Older messages of a room are stored all the same (the app carries on after the newest one), but they are not
+    /// worth an alert.
+    private static let roomNewsWindow: TimeInterval = 600
+
     private let accountId: Int64
     private let jid: String
     private let password: String
@@ -51,8 +69,10 @@ public final class PushCatchUp {
     private let appInfo: XMPPAccountSession.AppInfo
     private let log: @Sendable (String) -> Void
 
-    private var news: [IncomingNotice] = []
+    private var news: [(sentAt: Date, notice: IncomingNotice)] = []
     private var sawEncryptedContent = false
+    /// Some room could not be read to the end.
+    private var isIncomplete = false
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, lockURL: URL,
@@ -67,8 +87,8 @@ public final class PushCatchUp {
         self.log = log
     }
 
-    /// The new messages of one-to-one chats, oldest first. When something went wrong after some messages were stored
-    /// those are returned anyway: the app will not announce them again.
+    /// The new messages of one-to-one chats and of rooms, oldest first. When something went wrong after some messages
+    /// were stored those are returned anyway: the app will not announce them again.
     public func run(timeout: TimeInterval = 20) async throws -> [IncomingNotice] {
         let deadline = Date().addingTimeInterval(timeout)
         guard try await store.archiveAnchor(accountId: accountId) != nil else { throw Failure.notSynced }
@@ -84,12 +104,14 @@ public final class PushCatchUp {
         let domain = BareJID(jid).domain
         ConnectorSetup.configure(client, domain: domain, selector: selector)
 
+        // Encrypted room messages name their sender by nickname only; what the app learned about who is who is needed.
         let directory = RoomDirectory(store: store, accountId: accountId)
+        await directory.loadStored()
         let omemo = OMEMOService(
             accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store, directory: directory,
             processLock: lock, holdsProcessLock: true)
         let (stream, continuation) = AsyncStream<Item>.makeStream()
-        let messageModule = MintzoMessageModule(omemo: omemo) { message, origin in
+        let messageModule = MintzoMessageModule(omemo: omemo, ignoresLiveRooms: true) { message, origin in
             continuation.yield(Item(message: message, origin: origin))
         }
         Self.register(on: client, omemo: omemo, messages: messageModule, appInfo: appInfo)
@@ -102,6 +124,7 @@ public final class PushCatchUp {
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
             try await fetchNewest(client, me: me.bareString, omemo: omemo, continuation: continuation, deadline: deadline)
+            await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline)
         } catch {
             failure = error
         }
@@ -117,8 +140,14 @@ public final class PushCatchUp {
         }
         try? await client.disconnect(force: true)
 
-        if let failure, news.isEmpty { throw failure }
-        return news
+        if news.isEmpty {
+            if let failure { throw failure }
+            if isIncomplete { throw Failure.incomplete }
+        }
+        // Messages of several conversations come in the order they were read, not the order they were written.
+        return news.enumerated()
+            .sorted { ($0.element.sentAt, $0.offset) < ($1.element.sentAt, $1.offset) }
+            .map { $0.element.notice }
     }
 
     // MARK: Session
@@ -200,6 +229,8 @@ public final class PushCatchUp {
     ) -> AnyCancellable {
         mam.archivedMessagesPublisher.sink { received in
             guard received.query.id == queryId, received.source.description.lowercased() == source else { return }
+            // Room messages are read from the room's own archive (below); decrypting one here would use up its key.
+            guard received.message.type != .groupchat else { return }
             let origin = MessageOrigin.archive(id: received.messageId, timestamp: received.timestamp, isCatchUp: true)
             MintzoMessageModule.deliver(received.message, origin: origin, omemo: omemo) { message, origin in
                 continuation.yield(Item(message: message, origin: origin))
@@ -208,14 +239,14 @@ public final class PushCatchUp {
     }
 
     /// Martin calls the completion handler on its own queue, and not at all when the connection is lost: the deadline
-    /// ends the wait either way.
+    /// ends the wait either way. `component` is the room whose archive is read, or `nil` for the account's own.
     private nonisolated static func runQuery(
-        mam: MessageArchiveManagementModule, version: MessageArchiveManagementModule.Version, form: MAMQueryForm,
-        queryId: String, rsm: RSM.Query, deadline: Date
+        mam: MessageArchiveManagementModule, version: MessageArchiveManagementModule.Version, component: Martin.JID? = nil,
+        form: MAMQueryForm, queryId: String, rsm: RSM.Query, deadline: Date
     ) async throws -> MessageArchiveManagementModule.QueryResult {
         try await withCheckedThrowingContinuation { continuation in
             let pending = PendingQuery(continuation)
-            mam.queryItems(version: version, componentJid: nil, query: form, queryId: queryId, rsm: rsm) { result in
+            mam.queryItems(version: version, componentJid: component, query: form, queryId: queryId, rsm: rsm) { result in
                 pending.finish(result.mapError { $0 })
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow)) {
@@ -241,6 +272,195 @@ public final class PushCatchUp {
         }
     }
 
+    // MARK: Rooms
+
+    /// A message of a room's archive, kept until the whole page is in.
+    private struct ArchivedItem: @unchecked Sendable {
+        let message: Martin.Message
+        let id: String
+        let timestamp: Date
+    }
+
+    private final class RoomPage: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [ArchivedItem] = []
+
+        func append(_ item: ArchivedItem) { lock.withLock { items.append(item) } }
+
+        func take() -> [ArchivedItem] {
+            lock.withLock { () -> [ArchivedItem] in
+                defer { items = [] }
+                return items
+            }
+        }
+    }
+
+    /// Hands the result of `MintzoMessageModule.deliver` (which is synchronous) back to the caller.
+    private final class Decoded: @unchecked Sendable {
+        var message: InboundMessage?
+    }
+
+    /// Reads what the rooms the app is in have said since the app last looked. A room is asked for its archive
+    /// without joining it: joining would show us as present and take longer than the extension can spare.
+    ///
+    /// The app carries on with a room from the newest message it has stored, so what is stored here has to be
+    /// everything up to some point, with no gaps: a room's messages are handled in its order, and the first one that
+    /// cannot be stored (one that cannot be decrypted yet) stops that room and leaves the rest to the app.
+    private func catchUpRooms(
+        _ client: XMPPClient, interpreter: MessageInterpreter, omemo: OMEMOService?, deadline: Date
+    ) async {
+        var rooms: [PushRoom]
+        do {
+            rooms = try await store.roomsForPushCatchUp(accountId: accountId, limit: Self.maxRooms + 1)
+        } catch {
+            log("Could not list the groups: \(error.localizedDescription)")
+            isIncomplete = true
+            return
+        }
+        if rooms.count > Self.maxRooms {
+            isIncomplete = true
+            rooms.removeLast()
+        }
+        guard !rooms.isEmpty else { return }
+        let mam = client.module(.mam)
+        guard let version = mam.availableVersions.first else { return }
+
+        for room in rooms {
+            // Keep a second for the rest of the run.
+            guard Date() < deadline.addingTimeInterval(-1) else {
+                isIncomplete = true
+                return
+            }
+            await catchUp(room, mam: mam, version: version, interpreter: interpreter, omemo: omemo, deadline: deadline)
+        }
+    }
+
+    private func catchUp(
+        _ room: PushRoom, mam: MessageArchiveManagementModule, version: MessageArchiveManagementModule.Version,
+        interpreter: MessageInterpreter, omemo: OMEMOService?, deadline: Date
+    ) async {
+        var cursor = room.cursor
+        // With nothing stored there is no position to carry on from; only what was said a moment ago can be news. Older
+        // messages are dropped before they are decrypted, as a decrypted message has to be stored.
+        let notBefore = cursor == nil ? Date().addingTimeInterval(-Self.unreadableFreshness) : nil
+        let page = RoomPage()
+        for _ in 0..<Self.maxRoomPages {
+            let queryId = UUID().uuidString
+            let subscription = Self.subscribe(
+                mam: mam, queryId: queryId, room: room.jid.lowercased(), notBefore: notBefore, page: page)
+            let rsm = cursor.map { RSM.Query(after: $0, max: Self.roomPageSize) } ?? RSM.Query(lastItems: Self.firstRoomItems)
+            let result: MessageArchiveManagementModule.QueryResult
+            do {
+                result = try await Self.runQuery(
+                    mam: mam, version: version, component: Martin.JID(room.jid), form: MAMQueryForm(version: version),
+                    queryId: queryId, rsm: rsm, deadline: min(deadline, Date().addingTimeInterval(Self.roomQueryTimeout)))
+                subscription.cancel()
+            } catch {
+                subscription.cancel()
+                // The room keeps no archive, does not know our position, or did not answer: the app will have to look.
+                isIncomplete = true
+                log("The archive of a group could not be read: \(Self.describe(error))")
+                return
+            }
+            guard await process(page.take(), in: room, interpreter: interpreter, omemo: omemo) else { return }
+            if notBefore != nil || result.complete { return }
+            guard let last = result.rsm?.last else { return }
+            cursor = last
+        }
+        // More is waiting than one run reads; the app reads the rest.
+        isIncomplete = true
+    }
+
+    /// Runs on Martin's queue, hence not tied to the main actor.
+    private nonisolated static func subscribe(
+        mam: MessageArchiveManagementModule, queryId: String, room: String, notBefore: Date?, page: RoomPage
+    ) -> AnyCancellable {
+        mam.archivedMessagesPublisher.sink { received in
+            // Only the room that was asked is believed to speak for itself.
+            guard received.query.id == queryId, received.source.description.lowercased() == room else { return }
+            if let notBefore, received.timestamp < notBefore { return }
+            page.append(ArchivedItem(message: received.message, id: received.messageId, timestamp: received.timestamp))
+        }
+    }
+
+    /// Decrypts and stores one page of a room, in order. Returns whether all of it could be handled.
+    private func process(
+        _ items: [ArchivedItem], in room: PushRoom, interpreter: MessageInterpreter, omemo: OMEMOService?
+    ) async -> Bool {
+        let nicknames = [room.jid: room.nickname]
+        for item in items {
+            // Whatever the archive hands over under another room's name is not part of this room.
+            guard item.message.from?.bareJid.description.lowercased() == room.jid.lowercased() else { continue }
+            let origin = MessageOrigin.archive(id: item.id, timestamp: item.timestamp, isCatchUp: true)
+            let decoded = Decoded()
+            MintzoMessageModule.deliver(item.message, origin: origin, omemo: omemo) { message, _ in decoded.message = message }
+            guard let message = decoded.message else { continue }
+            for event in interpreter.interpret(message, origin: origin, roomNicknames: nicknames) {
+                switch event {
+                case .message(let incoming, _):
+                    guard await storeRoomMessage(incoming) else { return false }
+                case .reactions(let jid, let target, let sender, let emojis, let date):
+                    do {
+                        _ = try await store.applyReactions(
+                            accountId: accountId, conversationJid: jid, target: target, senderKey: sender, emojis: emojis, at: date)
+                    } catch {
+                        log("Could not store a reaction: \(error.localizedDescription)")
+                        isIncomplete = true
+                        return false
+                    }
+                case .retraction(let jid, let target, let sender):
+                    // Files of a message taken back are removed when the app next starts.
+                    do {
+                        _ = try await store.applyRetraction(
+                            accountId: accountId, conversationJid: jid, targetId: target, senderJid: sender)
+                    } catch {
+                        log("Could not apply a retraction: \(error.localizedDescription)")
+                        isIncomplete = true
+                        return false
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        return true
+    }
+
+    /// Stores a message of a room (ours too, so the history has no hole) and reports it when it is news.
+    private func storeRoomMessage(_ incoming: IncomingMessage) async -> Bool {
+        if incoming.isEncrypted || incoming.decryptionFailed { sawEncryptedContent = true }
+        let isFresh = abs(incoming.sentAt.timeIntervalSinceNow) < Self.roomNewsWindow
+        if incoming.decryptionFailed {
+            // What is stored already comes back as unreadable. Anything else may be readable to the app later, so it is
+            // not stored, and nothing after it is either: the app would carry on after it and never show it.
+            if store.hasMessage(
+                accountId: accountId, serverId: incoming.serverId, stanzaId: incoming.stanzaId, senderJid: incoming.senderJid)
+            { return true }
+            isIncomplete = true
+            if incoming.direction == .incoming, isFresh { report(incoming) }
+            return false
+        }
+        do {
+            let result = try await store.ingest(incoming)
+            if case .inserted = result, incoming.direction == .incoming, incoming.countsAsUnread, isFresh { report(incoming) }
+            return true
+        } catch {
+            log("Could not store a message: \(error.localizedDescription)")
+            isIncomplete = true
+            return false
+        }
+    }
+
+    private func report(_ incoming: IncomingMessage) {
+        news.append((incoming.sentAt, Self.notice(for: incoming)))
+    }
+
+    /// What goes into the log: the kind of failure, never anything the server or a person wrote.
+    private static func describe(_ error: Error) -> String {
+        if let error = error as? XMPPError { return error.errorCondition.rawValue }
+        return error is Failure ? "no answer" : "failed"
+    }
+
     // MARK: Storing
 
     private func consume(_ stream: AsyncStream<Item>, interpreter: MessageInterpreter, messages: MintzoMessageModule) async {
@@ -264,7 +484,7 @@ public final class PushCatchUp {
             if store.hasMessage(
                 accountId: accountId, serverId: incoming.serverId, stanzaId: incoming.stanzaId, senderJid: incoming.senderJid)
             { return }
-            if abs(incoming.sentAt.timeIntervalSinceNow) < Self.unreadableFreshness { news.append(Self.notice(for: incoming)) }
+            if abs(incoming.sentAt.timeIntervalSinceNow) < Self.unreadableFreshness { report(incoming) }
             return
         }
         do {
@@ -275,7 +495,7 @@ public final class PushCatchUp {
         }
         // The app finds these stored when it catches up, so it will not acknowledge them: that is up to this run.
         if let acknowledgement { await acknowledge(acknowledgement, with: messages) }
-        if incoming.countsAsUnread { news.append(Self.notice(for: incoming)) }
+        if incoming.countsAsUnread { report(incoming) }
     }
 
     private static func notice(for incoming: IncomingMessage) -> IncomingNotice {

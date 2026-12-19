@@ -37,9 +37,16 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     /// Called on Martin's queue for each message; it must only hand the work over.
     private let onInbound: @Sendable (InboundMessage, MessageOrigin) -> Void
     private let omemo: OMEMOService?
+    /// Live room messages are dropped before they are decrypted. The notification extension reads rooms from their
+    /// archives, and a message decrypted here and then dropped would use up its key for good.
+    private let ignoresLiveRooms: Bool
 
-    init(omemo: OMEMOService?, onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void) {
+    init(
+        omemo: OMEMOService?, ignoresLiveRooms: Bool = false,
+        onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void
+    ) {
         self.omemo = omemo
+        self.ignoresLiveRooms = ignoresLiveRooms
         self.onInbound = onInbound
         super.init()
     }
@@ -48,6 +55,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
 
     func process(stanza: Stanza) throws {
         guard let message = stanza as? Martin.Message, let me = context?.userBareJid else { return }
+        if ignoresLiveRooms, message.type == .groupchat { return }
 
         // Archive results are delivered through MessageArchiveManagementModule.
         if message.element.findChild(where: { Self.archiveNamespaces.contains($0.xmlns ?? "") }) != nil { return }

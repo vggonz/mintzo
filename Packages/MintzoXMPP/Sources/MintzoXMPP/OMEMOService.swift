@@ -268,9 +268,10 @@ final class OMEMOService: @unchecked Sendable {
     private func senderAddress(of nickname: String, in room: String, device sid: UInt32, key: Element?) -> String? {
         if let known = directory.realJid(room: room, nickname: nickname) { return known }
         // The directory is fed from a Martin queue, so a message can overtake the presence of a person who has just
-        // arrived (whose first message carries a pre-key); the room itself answers synchronously.
+        // arrived (whose first message carries a pre-key); the room itself answers synchronously. The notification
+        // extension has no room module, and anybody may address a stanza to it, so a missing module is not an error.
         if let context = module.context,
-            let occupant = context.module(.muc).roomManager.room(for: context, with: BareJID(room))?.occupant(nickname: nickname),
+            let occupant = context.moduleOrNil(.muc)?.roomManager.room(for: context, with: BareJID(room))?.occupant(nickname: nickname),
             let address = occupant.jid?.bareJid.description
         {
             directory.record(room: room, occupants: [nickname: address])

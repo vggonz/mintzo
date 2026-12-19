@@ -503,8 +503,30 @@ seconds, in a separate process with a small memory budget.
   decrypted once. The app waits at most 8 seconds for the lock and then goes on without it, which accepts a very rare
   double attempt instead of a stuck app. An extension that runs while the app is in the foreground only finds duplicates
   and produces the generic alert, which `willPresent` hides.
-- **Not covered yet.** Group chats (the catch-up skips MUC, so a group message keeps the generic alert and the badge
-  is refreshed the next time the app opens), calls with the app closed (below) and mentions-only filtering.
+- **Not covered yet.** Calls with the app closed (below) and mentions-only filtering.
+- **Groups.** The server needs nothing beyond what 1:1 chats need: Snikket's `muc_offline_delivery` (on by default)
+  forwards a room's message to the bare JID of every member who is not in the room, and `mod_cloud_notify` counts a
+  groupchat message with a body as important, so `mod_push_important_only` lets its push through. The extension then
+  reads what the rooms said since the app last looked:
+  - **Which rooms.** Those the app joins automatically and that are not muted, the 10 most recently active (more than
+    that and the run is reported as incomplete, so the generic alert stays if nothing was found).
+  - **How.** A MAM query addressed to the room's JID, *without joining it* (joining would show us as present and cost
+    time), starting after the newest archive id the app has stored for that room, at most 30 items per page, 3 pages
+    and 5 seconds per room. A room with nothing stored yet reads only its last 3 items and only keeps the ones from the
+    last 3 minutes, before decrypting them, so nothing is decrypted and thrown away.
+  - **What is stored.** Everything up to the point reached, in the room's order and with no gaps, our own messages
+    included, plus reactions and retractions: the app resumes a room from its newest stored message, so a gap would be
+    skipped for good. The first message that cannot be stored (an OMEMO message that cannot be decrypted yet, or a
+    database error) stops that room; the rest is left to the app. A message is only reported when it is new, incoming,
+    counts as unread and is at most 10 minutes old.
+  - **Trust.** Only items that the queried room itself archived under its own address are used. The account archive
+    never yields group messages (a live or archived `groupchat` stanza there is dropped before it is decrypted), because
+    anyone can claim to be a room. OMEMO senders are resolved through the nickname map the app stored
+    (`RoomDirectory.loadStored`); a nickname the app never saw makes the message unreadable and stops that room.
+  - **Alert.** Title = the room's name, body = "nick: text" (or the generic preview text), thread = the room.
+  - **Limits.** Reading a room's archive without joining needs the room to allow it: members-only rooms (Snikket's
+    default) do; open rooms are unverified. Only the newest 10 rooms are read, and a burst of more than 90 messages in
+    a room is left to the app.
 - **What the extension shows in Settings → About → Diagnostics.** A "Notification extension" section lists the last
   runs (timestamp, outcome, available memory at start, time taken). It never contains message text or JIDs, only
   the kind of failure. It can be shared or cleared there. It is empty in builds without the extension.
@@ -573,11 +595,9 @@ and the extension handing the `<propose/>` over. Calls still only ring while the
 
 1. **Calls with the app closed.** Needs the filtering entitlement, a PushKit/VoIP registry and `UIBackgroundModes: voip`
    (see above). The server cannot tell a call from a message, so it needs no change.
-2. **Group chats in the extension.** Needs the room join state in the catch-up (MAM on the room JID after a
-   presence join) and a cap on how many rooms are joined in a run.
-3. **Disabled-notification events.** Martin reports when the server drops a registration
+2. **Disabled-notification events.** Martin reports when the server drops a registration
    (`NotificationsDisabledEvent`); the app does not react to it yet and relies on the next connection's `<enable/>`.
-4. **Privacy.** The app server sees who is being notified and when. Pushes without message content
+3. **Privacy.** The app server sees who is being notified and when. Pushes without message content
    (`tigase:push:filter:*` and the encrypted variants help) are the default here.
 
 ## Moving from a free to a paid account (checklist)
