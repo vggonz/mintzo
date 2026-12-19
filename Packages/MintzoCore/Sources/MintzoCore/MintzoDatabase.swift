@@ -20,7 +20,14 @@ public final class MintzoDatabase: Sendable {
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var configuration = Configuration()
         configuration.busyMode = .timeout(5)
-        return try MintzoDatabase(writer: DatabasePool(path: url.path, configuration: configuration))
+        configuration.prepareDatabase { db in
+            // A burst of writes (history catch-up) must not leave a multi-megabyte write-ahead log behind.
+            try db.execute(sql: "PRAGMA journal_size_limit = 4194304")
+        }
+        let database = try MintzoDatabase(writer: DatabasePool(path: url.path, configuration: configuration))
+        // Refreshes the planner's statistics where the data changed a lot since the last run; cheap when nothing did.
+        try database.writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
+        return database
     }
 
     static var migrator: DatabaseMigrator {
@@ -294,6 +301,28 @@ public final class MintzoDatabase: Sendable {
                 t.add(column: "lastSeenAt", .datetime)
                 t.add(column: "lastResource", .text)
             }
+        }
+
+        migrator.registerMigration("v15_query_indexes") { db in
+            // Only a handful of outgoing messages wait to be sent or to be read, so these index just those rows:
+            // the outbox and the "displayed" marker no longer walk the whole history of a chat.
+            try db.execute(sql: """
+                CREATE INDEX message_pending ON message(sentAt, id)
+                WHERE direction = 'outgoing' AND status = 'pending'
+                """)
+            try db.execute(sql: """
+                CREATE INDEX message_awaiting_marker ON message(conversationId, sentAt, id)
+                WHERE direction = 'outgoing' AND status IN ('sent', 'delivered')
+                """)
+            // The search index only depends on the body, so status changes, receipts and edits of other columns
+            // must not rewrite it (GRDB's own trigger fires on every UPDATE).
+            try db.execute(sql: """
+                DROP TRIGGER __message_ft_au;
+                CREATE TRIGGER __message_ft_au AFTER UPDATE OF id, body ON message BEGIN
+                    INSERT INTO message_ft(message_ft, rowid, body) VALUES('delete', old.id, old.body);
+                    INSERT INTO message_ft(rowid, body) VALUES (new.id, new.body);
+                END;
+                """)
         }
 
         return migrator

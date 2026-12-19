@@ -35,8 +35,8 @@ extension ChatStore {
         try await database.writer.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT message.*, conversation.jid AS conversationJid, conversation.kind AS conversationKind
-                FROM message
-                JOIN conversation ON conversation.id = message.conversationId
+                FROM message INDEXED BY message_pending
+                CROSS JOIN conversation ON conversation.id = message.conversationId
                 WHERE conversation.accountId = ? AND message.direction = 'outgoing' AND message.status = 'pending'
                 ORDER BY message.sentAt, message.id
                 """, arguments: [accountId])
@@ -69,7 +69,7 @@ extension ChatStore {
             var changed = false
             if message.status.canTransition(to: status) {
                 message.status = status
-                try message.update(db)
+                try message.update(db, columns: [Column("status")])
                 changed = true
             }
             if status == .displayed {

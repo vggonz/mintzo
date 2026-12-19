@@ -300,7 +300,7 @@ public struct ChatStore: Sendable {
                     existing.status = .sent
                     changed = true
                 }
-                if changed { try existing.update(db) }
+                if changed { try existing.update(db, columns: [Column("serverId"), Column("status")]) }
                 return .merged(existing)
             }
 
@@ -388,7 +388,7 @@ public struct ChatStore: Sendable {
             else { return false }
             message.status = status
             message.sendError = status == .failed ? error : nil
-            try message.update(db)
+            try message.update(db, columns: [Column("status"), Column("sendError")])
             return true
         }
     }
@@ -411,41 +411,52 @@ public struct ChatStore: Sendable {
 
     /// Whether a message is already stored, by archive id or by stanza id and sender. Synchronous because the
     /// decryption pipeline needs the answer before it decides whether to use up a one-time key.
+    /// Each lookup starts from the account's conversations and probes the per-conversation indexes, so its cost does not
+    /// grow with the number of stored messages.
     public func hasMessage(accountId: Int64, serverId: String?, stanzaId: String?, senderJid: String) -> Bool {
         let found: Bool? = try? database.writer.read { db in
-            try Bool.fetchOne(
-                db,
-                sql: """
-                    SELECT EXISTS (
-                        SELECT 1 FROM message
-                        JOIN conversation ON conversation.id = message.conversationId
-                        WHERE conversation.accountId = ?
-                          AND ((? IS NOT NULL AND message.serverId = ?)
-                               OR (? IS NOT NULL AND message.stanzaId = ? AND message.senderJid = ?))
-                    ) OR EXISTS (
-                        SELECT 1 FROM message_correction
-                        JOIN message ON message.id = message_correction.messageId
-                        JOIN conversation ON conversation.id = message.conversationId
-                        WHERE conversation.accountId = ?
-                          AND ((? IS NOT NULL AND message_correction.serverId = ?)
-                               OR (? IS NOT NULL AND message_correction.stanzaId = ?
-                                   AND message_correction.senderJid = ?))
-                    )
-                    """,
-                arguments: [
-                    accountId, serverId, serverId, stanzaId, stanzaId, senderJid,
-                    accountId, serverId, serverId, stanzaId, stanzaId, senderJid,
-                ])
+            if let serverId, try Self.exists(db, sql: """
+                SELECT EXISTS (
+                    SELECT 1 FROM conversation JOIN message ON message.conversationId = conversation.id
+                    WHERE conversation.accountId = ? AND message.serverId = ?)
+                """, arguments: [accountId, serverId]) { return true }
+            if let stanzaId, try Self.exists(db, sql: """
+                SELECT EXISTS (
+                    SELECT 1 FROM conversation JOIN message ON message.conversationId = conversation.id
+                    WHERE conversation.accountId = ? AND message.stanzaId = ? AND message.senderJid = ?)
+                """, arguments: [accountId, stanzaId, senderJid]) { return true }
+            if let serverId, try Self.exists(db, sql: """
+                SELECT EXISTS (
+                    SELECT 1 FROM message_correction
+                    JOIN message ON message.id = message_correction.messageId
+                    JOIN conversation ON conversation.id = message.conversationId
+                    WHERE message_correction.serverId = ? AND conversation.accountId = ?)
+                """, arguments: [serverId, accountId]) { return true }
+            if let stanzaId, try Self.exists(db, sql: """
+                SELECT EXISTS (
+                    SELECT 1 FROM message_correction
+                    JOIN message ON message.id = message_correction.messageId
+                    JOIN conversation ON conversation.id = message.conversationId
+                    WHERE message_correction.stanzaId = ? AND message_correction.senderJid = ?
+                      AND conversation.accountId = ?)
+                """, arguments: [stanzaId, senderJid, accountId]) { return true }
+            return false
         }
         return found ?? false
     }
 
+    private static func exists(_ db: Database, sql: String, arguments: StatementArguments) throws -> Bool {
+        try Bool.fetchOne(db, sql: sql, arguments: arguments) ?? false
+    }
+
     /// Outgoing messages not yet confirmed, in send order, to retry after reconnecting.
+    /// The statement is pinned to the partial index of waiting messages and walks it first: left to itself, SQLite
+    /// starts from the conversations and reads each one's whole history.
     public func pendingOutgoing(accountId: Int64) async throws -> [Message] {
         try await database.writer.read { db in
             try Message.fetchAll(db, sql: """
-                SELECT message.* FROM message
-                JOIN conversation ON conversation.id = message.conversationId
+                SELECT message.* FROM message INDEXED BY message_pending
+                CROSS JOIN conversation ON conversation.id = message.conversationId
                 WHERE conversation.accountId = ? AND message.direction = 'outgoing' AND message.status = 'pending'
                 ORDER BY message.sentAt, message.id
                 """, arguments: [accountId])
@@ -550,7 +561,7 @@ public struct ChatStore: Sendable {
         let observation = ValueObservation.tracking { db in
             try ConversationListItem.fetchAll(db, sql: """
                 SELECT conversation.*,
-                       message.body AS lastBody,
+                       substr(message.body, 1, 500) AS lastBody,
                        message.direction AS lastDirection,
                        message.status AS lastStatus,
                        message.decryptionFailed AS lastDecryptionFailed,
@@ -576,13 +587,16 @@ public struct ChatStore: Sendable {
         return Self.stream(observation, in: database.writer)
     }
 
-    static func stream<Value: Sendable>(
+    /// Streams what the observation fetches, skipping fetches that return what was already delivered: a write
+    /// anywhere in the tracked tables (another chat's message, a delivery receipt) re-runs the query, but the
+    /// screen only needs to hear about real changes.
+    static func stream<Value: Sendable & Equatable>(
         _ observation: ValueObservation<ValueReducers.Fetch<Value>>, in writer: any DatabaseWriter
     ) -> AsyncThrowingStream<Value, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    for try await value in observation.values(in: writer) {
+                    for try await value in observation.removeDuplicates().values(in: writer) {
                         continuation.yield(value)
                     }
                     continuation.finish()
@@ -654,10 +668,15 @@ public struct ChatStore: Sendable {
         let wanted = Set(messages.compactMap(\.replyToStanzaId))
         guard !wanted.isEmpty else { return [:] }
         let isGroup = try Conversation.fetchOne(db, key: conversationId)?.kind == .groupchat
-        let candidates = try Message
-            .filter(Column("conversationId") == conversationId)
-            .filter(wanted.contains(Column("stanzaId")) || wanted.contains(Column("serverId")))
-            .fetchAll(db)
+        // Two lookups instead of one with OR, so that each can use its own (conversationId, …) index.
+        let wantedIds = Array(wanted)
+        let candidates =
+            try Message
+                .filter(Column("conversationId") == conversationId && wantedIds.contains(Column("stanzaId")))
+                .fetchAll(db)
+            + Message
+                .filter(Column("conversationId") == conversationId && wantedIds.contains(Column("serverId")))
+                .fetchAll(db)
         var byStanzaId: [String: Message] = [:]
         var byServerId: [String: Message] = [:]
         for candidate in candidates {
