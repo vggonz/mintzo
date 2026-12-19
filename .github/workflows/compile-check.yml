@@ -43,7 +43,7 @@ jobs:
         run: xcodegen generate --spec project-notifications.yml
 
       - name: Cache Swift packages
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .build/SourcePackages
           # The cache stores absolute checkout paths, so the key is versioned per project name.
