@@ -18,4 +18,9 @@ enum ConnectorSetup {
             }
         }
     }
+
+    /// Whether the stream is wrapped in TLS, from the start (Direct TLS) or after STARTTLS.
+    static func isEncrypted(_ client: XMPPClient) -> Bool {
+        client.connector?.activeFeatures.contains(.TLS) ?? false
+    }
 }

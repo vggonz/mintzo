@@ -113,7 +113,7 @@ public final class XMPPAccountSession {
         ConnectorSetup.configure(client, domain: domain, selector: selector)
 
         let modules = client.modulesManager
-        modules.register(AuthModule())
+        modules.register(SecureAuthModule(isEncrypted: { [weak client] in client.map(ConnectorSetup.isEncrypted) ?? false }))
         modules.register(StreamFeaturesModule())
         modules.register(StreamManagementModule())
         modules.register(SaslModule())
@@ -617,6 +617,8 @@ public final class XMPPAccountSession {
         case .sslCertError: return .certificateRejected
         case .xmlError(let message): return .streamError(message ?? "xml error")
         case .streamError(let element): return .streamError(element.children.first?.name ?? "stream error")
+        // Nothing was sent: another address (one that starts encrypted) may work.
+        case .authenticationFailure(let error) where error is SecureAuthModule.Refused: return .connectionLost
         case .authenticationFailure: return .authenticationFailed
         case .noRouteToServer: return .serverNotFound
         }
@@ -633,6 +635,8 @@ public final class XMPPAccountSession {
             return "TLS certificate rejected (\(detail))"
         case .xmlError(let message): return "XML error (\(message ?? "no details"))"
         case .streamError(let element): return "stream error (\(element.children.first?.name ?? "unknown"))"
+        case .authenticationFailure(let error as SecureAuthModule.Refused):
+            return "refused to sign in: \(error.localizedDescription)"
         case .authenticationFailure(let error): return "authentication failed (\(error.localizedDescription))"
         case .noRouteToServer: return "no route to server"
         }

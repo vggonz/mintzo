@@ -77,6 +77,12 @@ public final class AccountRegistrar {
         while true {
             do {
                 try await client.loginAndWait()
+                // Martin carries on without TLS when the server's STARTTLS offer is stripped; nothing has been sent yet.
+                guard ConnectorSetup.isEncrypted(client) else {
+                    selector.onEvent?("Refused to register: the server didn't offer an encrypted connection")
+                    try? await client.disconnect(force: true)
+                    throw XMPPClient.State.DisconnectionReason.none
+                }
                 selector.markWorking()
                 return
             } catch let reason as XMPPClient.State.DisconnectionReason {
