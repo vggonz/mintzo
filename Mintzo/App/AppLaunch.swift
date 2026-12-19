@@ -50,6 +50,11 @@ final class AppLaunch {
 
     // MARK: Start-up
 
+    /// Makes the app the notification delegate; called as the app finishes launching, before any window exists.
+    func installNotificationDelegate() {
+        notifications.install()
+    }
+
     /// Starts the app up once, however many ask: the window does when it appears, and a call push does when it starts
     /// the app without one.
     func bootstrap() async {

@@ -3,10 +3,19 @@ import UserNotifications
 /// Notifications for messages: local ones while the app is running, and the alerts the push server sends otherwise.
 @MainActor
 final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
-    var onOpenChat: (@MainActor (String) -> Void)?
+    /// Opens a conversation. A tap that arrives before anyone listens (a cold start from the alert) waits for it.
+    var onOpenChat: (@MainActor (String) -> Void)? {
+        didSet { deliverPendingTap() }
+    }
     private let center = UNUserNotificationCenter.current()
+    private var pendingTap: (jid: String, at: Date)?
+    private var isInstalled = false
 
-    func activate() {
+    /// Becomes the notification delegate. iOS wants this done before the app finishes launching, or the tap that
+    /// launched it is lost.
+    func install() {
+        guard !isInstalled else { return }
+        isInstalled = true
         center.delegate = self
         // The notification extension tags rich alerts with this category: it supplies the text shown when previews are
         // hidden on the lock screen and the "N more messages" line a conversation's stack ends with.
@@ -16,6 +25,10 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
             categorySummaryFormat: NSLocalizedString("%u more messages from %@", comment: "Notification stack summary"),
             options: [])
         center.setNotificationCategories([category])
+    }
+
+    func activate() {
+        install()
         Task { _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound]) }
     }
 
@@ -60,18 +73,58 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: UNUserNotificationCenterDelegate
 
+    // These are the completion-handler forms on purpose. The `async` forms hand the completion back to UIKit from a
+    // background thread, and UIKit answers with "Call must be made on main thread": every tap on an alert crashed the app.
+
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
         // A push that reaches an open app (the server counted us as away for a moment) says nothing the chat doesn't.
-        notification.request.trigger is UNPushNotificationTrigger ? [] : [.banner, .list, .sound]
+        let options: UNNotificationPresentationOptions =
+            notification.request.trigger is UNPushNotificationTrigger ? [] : [.banner, .list, .sound]
+        nonisolated(unsafe) let finish = completionHandler
+        Self.onMain { finish(options) }
     }
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         // Push alerts carry no conversation: opening one just opens the app, which then catches up.
-        guard let jid = response.notification.request.content.userInfo[NotificationKeys.jid] as? String else { return }
-        await MainActor.run { onOpenChat?(jid) }
+        let jid = response.notification.request.content.userInfo[NotificationKeys.jid] as? String
+        nonisolated(unsafe) let finish = completionHandler
+        Self.onMain { [self] in
+            if let jid { open(jid) }
+            finish()
+        }
+    }
+
+    private func open(_ jid: String) {
+        if let onOpenChat {
+            onOpenChat(jid)
+        } else {
+            pendingTap = (jid, Date())
+        }
+    }
+
+    private func deliverPendingTap() {
+        guard let onOpenChat else {
+            pendingTap = nil
+            return
+        }
+        guard let tap = pendingTap else { return }
+        pendingTap = nil
+        // An old tap must not open a chat after a sign-in that happened long afterwards.
+        if Date().timeIntervalSince(tap.at) < 60 { onOpenChat(tap.jid) }
+    }
+
+    /// UIKit calls the delegate on the main thread; this makes sure the answer goes back there either way.
+    private nonisolated static func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(body)
+        } else {
+            Task { @MainActor in body() }
+        }
     }
 }

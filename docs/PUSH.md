@@ -472,6 +472,11 @@ Symptom: "New Message" alerts arrive that match no message (sometimes in bursts,
   local alert is skipped when push is active, because the server pushes too and one alert is enough.
 - **Mute.** Muting a chat in Mintzo only silences the local alerts: the server cannot tell the app server which
   conversation a push is about, so a muted chat still produces the generic alert while the app is closed.
+- **Taps.** `LocalNotifications` is the notification delegate and is installed in `didFinishLaunching` (iOS loses the
+  tap that launched the app otherwise). It uses the completion-handler forms of `willPresent` and `didReceive` and
+  answers on the main thread. The `async` forms crash on every tap with "Call must be made on main thread": the
+  compiler's bridge calls UIKit's completion from the cooperative thread pool, and UIKit asserts. A tap that arrives
+  before the account is up (a cold start) is kept for up to a minute and opens its chat once the app is ready.
 
 ## The notification service extension
 
