@@ -236,7 +236,8 @@ final class AppLaunch {
         let avatars = avatarFiles ?? AttachmentFiles(directory: SharedContainer.avatarsDirectory)
         let session = XMPPAccountSession(
             accountId: account.id ?? 0, jid: account.jid, password: password, store: store, appInfo: Self.appInfo,
-            attachments: files, avatarFiles: avatars)
+            attachments: files, avatarFiles: avatars,
+            omemoLockURL: SharedContainer.isShared ? SharedContainer.omemoLockURL : nil)
         let coordinator = AttachmentCoordinator(
             files: files, ownDomain: JID(account.jid)?.domain ?? "",
             fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) },

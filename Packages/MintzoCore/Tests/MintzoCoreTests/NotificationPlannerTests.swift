@@ -99,6 +99,21 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(badge, 0)
     }
 
+    func testMutedConversationsAreRecognisedUntilTheyExpire() async throws {
+        try await receive("a1", from: "bob@example.org")
+        let bob = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat)
+        let unmuted = try await store.isConversationMuted(accountId: account.id!, jid: "bob@example.org", now: t0)
+        XCTAssertFalse(unmuted)
+        try await store.setMuted(conversationId: bob.id!, until: t0.addingTimeInterval(60))
+        let muted = try await store.isConversationMuted(accountId: account.id!, jid: "bob@example.org", now: t0)
+        XCTAssertTrue(muted)
+        let expired = try await store.isConversationMuted(
+            accountId: account.id!, jid: "bob@example.org", now: t0.addingTimeInterval(120))
+        XCTAssertFalse(expired)
+        let unknown = try await store.isConversationMuted(accountId: account.id!, jid: "nobody@example.org", now: t0)
+        XCTAssertFalse(unknown)
+    }
+
     func testTitleIsTheRosterNameThenThePublishedOneThenTheAddress() async throws {
         let id = account.id!
         try await receive("a1", from: "bob@example.org")

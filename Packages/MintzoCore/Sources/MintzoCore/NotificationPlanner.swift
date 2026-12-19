@@ -103,6 +103,14 @@ extension ChatStore {
         }
     }
 
+    /// Whether alerts about `jid` are silenced right now.
+    public func isConversationMuted(accountId: Int64, jid: String, now: Date = Date()) async throws -> Bool {
+        try await database.writer.read { db in
+            let conversation = try Conversation.filter(Column("accountId") == accountId && Column("jid") == jid).fetchOne(db)
+            return conversation?.isMuted(at: now) ?? false
+        }
+    }
+
     /// What an alert about `jid` is titled: the roster name, else the name the person publishes, else the title of
     /// the conversation (a room's own name), else the address.
     public func notificationTitle(accountId: Int64, jid: String) async throws -> String {

@@ -64,6 +64,12 @@ final class OMEMOService: @unchecked Sendable {
     private let ownJid: String
     /// The ratchet needs messages in order: one decryption at a time, in arrival order.
     private let decryptLock = NSLock()
+    /// The same rule between the app and its notification extension, which share the keys and sessions.
+    private let processLock: ProcessLock?
+    /// The extension takes `processLock` for its whole run (it must also store what it decrypted before the app can look
+    /// at the same message), so decrypting does not take it again.
+    private let holdsProcessLock: Bool
+    private static let processLockTimeout: TimeInterval = 8
     private let stateLock = NSLock()
     private var statusCache: [String: (status: OMEMOPeerStatus, date: Date)] = [:]
     private var memberDevices: [String: (devices: DeviceList, date: Date)] = [:]
@@ -76,7 +82,20 @@ final class OMEMOService: @unchecked Sendable {
         DispatchQueue.global().async { self.module.mamSyncFinished(for: nil) }
     }
 
-    init?(accountId: Int64, ownJid: String, chat: MintzoCore.ChatStore, directory: RoomDirectory) {
+    /// The same, returning once the used keys are removed locally; the bundle and session messages go out on their own.
+    func archiveSyncFinishedAndWait() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                self.module.mamSyncFinished(for: nil)
+                continuation.resume()
+            }
+        }
+    }
+
+    init?(
+        accountId: Int64, ownJid: String, chat: MintzoCore.ChatStore, directory: RoomDirectory,
+        processLock: ProcessLock? = nil, holdsProcessLock: Bool = false
+    ) {
         let keys = OMEMOStore(database: chat.database, accountId: accountId, ownJid: ownJid)
         let storage = MintzoSignalStorage(keys: keys)
         guard let context = SignalContext(withStorage: storage), keys.registrationId() != 0 else { return nil }
@@ -85,7 +104,21 @@ final class OMEMOService: @unchecked Sendable {
         self.accountId = accountId
         self.ownJid = ownJid
         self.directory = directory
+        self.processLock = processLock
+        self.holdsProcessLock = holdsProcessLock
         self.module = OMEMOModule(aesGCMEngine: MintzoAESGCMEngine(), signalContext: context, signalStorage: storage)
+    }
+
+    /// Takes the in-process lock and, unless the extension already holds it, the one shared with the other process.
+    /// Returns what lets both go. When the other process keeps the lock for too long, decryption goes ahead without it:
+    /// a message that cannot be read is worse than the small chance of both processes decrypting at once.
+    private func lockDecryption() -> () -> Void {
+        decryptLock.lock()
+        let tookProcessLock = !holdsProcessLock && (processLock?.acquireBlocking(timeout: Self.processLockTimeout) ?? false)
+        return { [self] in
+            if tookProcessLock { processLock?.release() }
+            decryptLock.unlock()
+        }
     }
 
     /// Our own keys are published, so contacts can answer. False while the stream is still starting.
@@ -123,8 +156,8 @@ final class OMEMOService: @unchecked Sendable {
         }
         let stanzaId = message.id ?? message.originId
 
-        decryptLock.lock()
-        defer { decryptLock.unlock() }
+        let unlock = lockDecryption()
+        defer { unlock() }
 
         // A message that is stored already must not use up its one-time key again; handing it on lets the store merge it.
         if hasPayload, chat.hasMessage(
@@ -201,8 +234,8 @@ final class OMEMOService: @unchecked Sendable {
         }
         let ownDevice = keys.registrationId()
 
-        decryptLock.lock()
-        defer { decryptLock.unlock() }
+        let unlock = lockDecryption()
+        defer { unlock() }
 
         guard let senderJid = senderAddress(
             of: nickname, in: roomJid, device: sid, key: Self.keyElement(in: header, for: ownDevice))

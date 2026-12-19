@@ -99,7 +99,8 @@ public final class XMPPAccountSession {
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, appInfo: AppInfo,
-        attachments: AttachmentFiles, avatarFiles: AttachmentFiles, policy: ReconnectPolicy = ReconnectPolicy()
+        attachments: AttachmentFiles, avatarFiles: AttachmentFiles, omemoLockURL: URL? = nil,
+        policy: ReconnectPolicy = ReconnectPolicy()
     ) {
         self.accountId = accountId
         self.jid = jid
@@ -162,7 +163,10 @@ public final class XMPPAccountSession {
         modules.register(jingle)
         modules.register(ExternalServiceDiscoveryModule())
         let directory = RoomDirectory(store: store, accountId: accountId)
-        let omemo = OMEMOService(accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store, directory: directory)
+        // With a lock file, decryption is ordered against the notification extension, which shares the keys.
+        let omemo = OMEMOService(
+            accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store, directory: directory,
+            processLock: omemoLockURL.map { ProcessLock(url: $0) })
         if let omemo { modules.register(omemo.module) }
         let me = MintzoCore.JID(jid) ?? MintzoCore.JID(local: nil, domain: domain)!
         let transport = ChatTransport(
