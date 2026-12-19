@@ -13,3 +13,8 @@ services:
       - ./fpush/config:/config:ro
     depends_on:
       - snikket_server
+
+  # Not a new service: this adds the push filter module to Snikket's own container (see push-filter.cfg.lua).
+  snikket_server:
+    volumes:
+      - ./fpush/mod_push_important_only:/etc/prosody/modules/mod_push_important_only:ro

@@ -3,12 +3,15 @@
 
     pip install slixmpp
     client.py enable --jid me@chat.example.org --push-jid push.chat.example.org
-    client.py send   --jid friend@chat.example.org --to me@chat.example.org
+    client.py send   --jid friend@chat.example.org --to me@chat.example.org [--kind chat-state]
 
 `enable` registers a fake device token with the account and disconnects, so the account is
 offline. `send` then sends it a message from another account, which makes the server publish
-a push to the app server. The password is asked on the terminal (or read from the
-XMPP_PASSWORD variable) and is never stored or sent anywhere but to the XMPP server.
+a push to the app server. `--kind` picks what is sent: a text message (default), a typing
+indicator, a delivery receipt, an OMEMO key transport (no payload) or an OMEMO message with a
+payload; the last two carry made-up keys, which is all the server looks at. The password is
+asked on the terminal (or read from the XMPP_PASSWORD variable) and is never stored or sent
+anywhere but to the XMPP server.
 """
 
 import argparse
@@ -31,6 +34,21 @@ ENABLE = (
 )
 
 
+# Payloads for `send --kind`; everything but the first has no <body>, like what real clients send.
+EXTRAS = {
+    "chat-state": "<composing xmlns='http://jabber.org/protocol/chatstates'/>",
+    "receipt": "<received xmlns='urn:xmpp:receipts' id='made-up-id'/>",
+    "omemo-key-transport": (
+        "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'>"
+        "<key rid='2'>AAAA</key><iv>AAAA</iv></header></encrypted>"
+    ),
+    "omemo-message": (
+        "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'>"
+        "<key rid='2'>AAAA</key><iv>AAAA</iv></header><payload>AAAA</payload></encrypted>"
+    ),
+}
+
+
 class Client(slixmpp.ClientXMPP):
     def __init__(self, args, password):
         super().__init__(args.jid, password)
@@ -50,11 +68,20 @@ class Client(slixmpp.ClientXMPP):
         if self.args.command == "enable":
             await self.enable()
         else:
-            self.send_message(mto=self.args.to, mbody=self.args.body, mtype="chat")
-            print(f"message sent to {self.args.to}")
+            self.send_kind()
+            print(f"{self.args.kind} sent to {self.args.to}")
             self.exit_code = 0
         await asyncio.sleep(1)
         self.disconnect()
+
+    def send_kind(self):
+        extra = EXTRAS.get(self.args.kind)
+        if extra is None:
+            self.send_message(mto=self.args.to, mbody=self.args.body, mtype="chat")
+            return
+        message = self.make_message(mto=self.args.to, mtype="chat")
+        message.xml.append(ET.fromstring(extra))
+        message.send()
 
     async def enable(self):
         node = self.args.node or secrets.token_hex(32)
@@ -87,6 +114,7 @@ def main():
     send = sub.choices["send"]
     send.add_argument("--to", required=True, help="account that enabled push (must be offline)")
     send.add_argument("--body", default="push check")
+    send.add_argument("--kind", default="message", choices=["message", *EXTRAS], help="what to send (default: a text message)")
     args = parser.parse_args()
 
     password = os.environ.get("XMPP_PASSWORD") or getpass.getpass(f"Password for {args.jid}: ")

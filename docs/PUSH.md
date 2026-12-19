@@ -411,6 +411,42 @@ Prosody serving it for the component's name.
 - **Self-hosting.** The push domain is one value, `MintzoPushServiceJID` in the Info.plist section of `project.yml`, so
   a fork can point to its own service (empty or missing turns push off).
 
+## Alerts with nothing to read
+
+Symptom: "New Message" alerts arrive that match no message (sometimes in bursts, every 20 s or so), and fpush logs
+`Send push message to token …` for each one. This is not a bug in the app.
+
+- **Why.** While the app is closed, the server keeps the session in a hibernating state (XEP-0198, up to 72 hours when
+  push is registered) and publishes a push for **every stanza** it queues: presence updates, typing notifications,
+  delivery receipts, reactions, PEP updates and the key-transport messages OMEMO uses to set up sessions. Prosody
+  (`mod_cloud_notify`) marks the pushes that are worth an alert as "important" (a non-empty body, an OMEMO message,
+  a call proposal) and puts the flag into the publication, but **fpush ignores it**: every publication becomes the same
+  visible "New Message" alert. fpush also rate-limits to one push per token per 20 seconds, which is the
+  `Ignoring push request … due to ratelimit` line.
+- **What fixes it.** Not the app: iOS shows the alert before the app can run, and the only client-side tool is a
+  notification service extension that drops the alert, which needs the filtering entitlement that is still pending
+  (see below). Until then, drop the useless pushes on the server, before they reach fpush:
+  [`deploy/fpush/mod_push_important_only`](../deploy/fpush/mod_push_important_only/mod_push_important_only.lua) is a
+  Prosody module for the user host that blocks a publication when Prosody did not mark it important, or when it is an
+  OMEMO key transport (an `<encrypted>` element with no `<payload>`, which Prosody does call important).
+  Text messages, OMEMO messages with a payload and call proposals still push. Nothing that could have shown something
+  readable is dropped; the app catches up with MAM when it is opened, as before.
+- **Install** (Snikket, next to the fpush files):
+  1. Copy `deploy/fpush/mod_push_important_only/` into `./fpush/` (the compose fragment mounts it read-only at
+     `/etc/prosody/modules/mod_push_important_only` in the Snikket container; Snikket's Prosody already searches
+     `/etc/prosody/modules`).
+  2. Copy [`push-filter.cfg.lua`](../deploy/fpush/push-filter.cfg.lua) to `<snikket_data>/prosody/` next to
+     `push.cfg.lua`. It re-enters the user host and appends the module to the modules Snikket already enabled.
+  3. `docker compose up -d` (recreates `snikket_server` with the new mount), then check that the log has no
+     `push_important_only` error. `docker exec snikket prosodyctl shell "module:list('chat.example.org')"` lists it, with
+     the real domain.
+- **Check** with the dry-run device: `client.py send --kind chat-state|receipt|omemo-key-transport|message|omemo-message`
+  sends that kind of stanza to the account that holds a fake registration. With the module loaded, the stub (or the fpush
+  log) sees a push for `message` and `omemo-message` only; without it, it sees one for every kind. Verified in a lab
+  with a Snikket `:dev` image.
+- **Limits.** The module cannot make the alert show the text; that is the extension's job. A genuine message still
+  produces the generic "New Message" alert, and fpush's 20 second rate limit still applies to it.
+
 ## How the app behaves
 
 - **Token.** `AppDelegate` asks iOS for a token at launch, when the Settings switch is turned on, and whenever the app
