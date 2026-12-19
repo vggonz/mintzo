@@ -9,7 +9,9 @@ API key (accounts whose name has non-ASCII characters need the local certificate
 for `app-store-connect` and uploads it to TestFlight. In cloud mode no certificate or provisioning profile is stored in
 the repository or in GitHub; Xcode has Apple create them the first time and reuses them afterwards. The only files it adds are
 [`release/ExportOptions.plist`](../release/ExportOptions.plist) and
-[`release/Mintzo.entitlements`](../release/Mintzo.entitlements) (used only when the `push` input is on).
+[`release/Mintzo.entitlements`](../release/Mintzo.entitlements) (used only when the `push` input is on); the optional
+notification extension adds [`project-notifications.yml`](../project-notifications.yml) and the entitlements next to it
+(see [Notification extension](#notification-extension)).
 
 ## One-time setup
 
@@ -103,6 +105,46 @@ discarded together with that certificate's private key; they are harmless and ca
 year; repeat steps 1-5 (or 4-5 for the profile alone) before then. Apple allows only a few distribution certificates per
 account, so reuse this one rather than creating a new one for every release.
 
+## Notification extension
+
+The extension (message text, one thread per conversation and the unread badge for pushes received with the app closed;
+see [`PUSH.md`](PUSH.md#the-notification-service-extension)) is a second target with its own bundle ID and provisioning
+profile, so it needs more portal objects than the app alone. It is signed with the local certificate (the cloud mode
+would have to create everything by itself, which is the path that breaks the upload), so the three `DIST_*` secrets above
+are required. It is built only when the workflow runs with the `notifications` input on; the default release is unchanged.
+
+1. **App Group.** Certificates, Identifiers & Profiles → Identifiers → **+** → *App Groups* → identifier
+   `group.com.denibol.mintzo`.
+2. **App ID of the app.** Open `com.denibol.mintzo` → enable *App Groups* → Configure → select the group → Save. Push
+   Notifications stays enabled.
+3. **App ID of the extension.** Identifiers → **+** → *App IDs* → App → explicit bundle ID
+   `com.denibol.mintzo.NotificationService`, enable *App Groups* and select the same group. (The extension does not need
+   Push Notifications.)
+4. **Profiles.** Profiles → **+** → *App Store Connect*:
+   - **Regenerate the app's profile** (edit the existing one and save, or create a new one) so it now includes the App
+     Group, and update the `DIST_PROFILE` secret with the new file. The old one lacks the group and the workflow refuses it.
+   - **Create the extension's profile** for `com.denibol.mintzo.NotificationService` with the same distribution
+     certificate and a name without accents (e.g. `Mintzo NSE App Store`).
+5. **Add one repository secret**: `DIST_PROFILE_NSE` = `base64 -w0 <the extension's>.mobileprovision`.
+6. **Run the workflow** with `notifications` on (and `push` on, which it requires). It checks both profiles (bundle ID,
+   App Store type, no device list, the certificate inside, the group, and push for the app), signs the app and the
+   extension each with its own profile and entitlements, and re-signs both if Xcode's export still fails verification.
+
+The Keychain access group needs no portal step: the profiles of a team include `TEAMID.*`.
+
+**Things to know before the first run with the extension**
+
+- The first launch of the new build moves the database, downloaded files and avatars into the App Group container and
+  **there is no going back** to a build without the group (it would start without the history and the OMEMO keys). See
+  [`PUSH.md`](PUSH.md#storage-shared-with-the-app).
+- Nothing about the extension can be checked without a device: its memory and time limits and the way the shared
+  libraries are linked are only proven on the phone. Settings → About → Diagnostics → *Notification extension* shows each
+  run, with the memory available, so a failing extension can be diagnosed from the app.
+- The code of the extension is built in CI by every `check/*` run (`compile-check.yml` generates the notifications spec),
+  so it is compiled before it reaches a release.
+- Until Apple grants the filtering entitlement the extension cannot hide an alert, so a push that carries nothing new
+  still shows "New Message"; see [`PUSH.md`](PUSH.md#after-apple-grants-the-filtering-entitlement) for the switch.
+
 ## Running it
 
 Actions → *Release to TestFlight* → Run workflow.
@@ -113,6 +155,7 @@ Actions → *Release to TestFlight* → Run workflow.
 | `marketing_version` | Version users see, e.g. `0.2.0`. Empty keeps `MARKETING_VERSION` from `project.yml` |
 | `build_number` | Must grow with every upload. Empty uses the run number of this workflow |
 | `push` | Adds the `aps-environment` entitlement so the app can register for push. On by default; turn it off only to build without push |
+| `notifications` | Builds with the notification service extension and the App Group (see [Notification extension](#notification-extension)). Off by default; needs push and the local certificate secrets plus `DIST_PROFILE_NSE` |
 
 After a successful run the build appears in TestFlight once Apple finishes processing it (usually minutes). Builds
 expire after **90 days**, so upload a new one before that. The signed build is not kept as an artifact (a failed run keeps

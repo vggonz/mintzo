@@ -23,7 +23,7 @@ on:
         type: boolean
         default: true
       notifications:
-        description: Build with the notification service extension (message text, grouping and badge for pushes). Needs the App Group, the extension's App ID and profile (docs/PUSH.md); the app's data then moves to the shared container for good
+        description: Build with the notification service extension (message text, grouping and badge for pushes). Needs the App Group, the extension's App ID and profile (docs/RELEASING.md); the app's data then moves to the shared container for good
         type: boolean
         default: false
 
@@ -99,7 +99,7 @@ jobs:
           # both on its own, which is the signing path that breaks the upload (see below).
           if [ "$INPUT_NOTIFICATIONS" = "true" ]; then
             if [ "$dist_set" -ne 3 ] || [ -z "$DIST_PROFILE_NSE" ]; then
-              echo "::error::The notification extension is signed with the local certificate: set DIST_CERT_P12, DIST_CERT_PASSWORD, DIST_PROFILE and DIST_PROFILE_NSE (see docs/PUSH.md)"
+              echo "::error::The notification extension is signed with the local certificate: set DIST_CERT_P12, DIST_CERT_PASSWORD, DIST_PROFILE and DIST_PROFILE_NSE (see docs/RELEASING.md)"
               exit 1
             fi
             if [ "$INPUT_PUSH" != "true" ]; then

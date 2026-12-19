@@ -166,7 +166,7 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 
 ## App start-up and accounts (Mintzo/App)
 
-`AppLaunch` decides what the user sees: `launching` → `needsLogin` (sign-in form) → `ready(AppModel)` (live account or demo). On launch it opens `Application Support/Mintzo/mintzo.sqlite` and, if an account has a password in the Keychain, connects automatically.
+`AppLaunch` decides what the user sees: `launching` → `needsLogin` (sign-in form) → `ready(AppModel)` (live account or demo). On launch it opens `mintzo.sqlite` in the directory `SharedContainer` returns (the App Group container in builds that have the group, `Application Support/Mintzo` otherwise) and, if an account has a password in the Keychain, connects automatically.
 
 - **Sign-in** connects once without retrying so the form can report the exact failure; only after success is the password saved in the Keychain (`CredentialVault`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) and the account kept in the database. If the Keychain write fails the session still works and the user is warned.
 - **Sign-out** closes the stream, deletes the Keychain item and removes the account (chats and contacts cascade). *Delete account* does the same after unregistering from the server.
@@ -183,6 +183,32 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 - User-facing strings are localized (English and Spanish) with string catalogs: `Resources/Localizable.xcstrings` and `Resources/InfoPlist.xcstrings`.
 - `scripts/make-icon.py` regenerates the app icon (an italic "M!" whose dot is a speech bubble; the "!" doubles as the "i" of "Mintzo").
 
+## Notification extension (MintzoCore + MintzoXMPP + NotificationService + app)
+
+Pushes that arrive with the app closed carry no content (see [`PUSH.md`](PUSH.md)), so a **notification service
+extension** (`NotificationService/`, target `MintzoNotificationService`, built only from `project-notifications.yml`)
+turns each one into the real alert. The code is split so that most of it is testable on Linux:
+
+- **MintzoCore:** `PushPlanner` (what to do with a push: show the newest message, suppress, or leave the generic alert),
+  `NotificationBody`/`NotificationPlan` (what an alert says and under which thread), `ChatStore.unreadBadgeCount`,
+  `notificationTitle` and `isConversationMuted`, `ProcessLock` (a file lock that orders work between the two processes),
+  `StorageMigration` (moving the data into the App Group once) and `MintzoDatabase.Role` (`app` owns the schema,
+  `appExtension` only uses it) with `suspendAll`/`resumeAll` for the `0xdead10cc` rule.
+- **MintzoXMPP:** `PushCatchUp`, a minimal session (no presence) that connects, reads the newest MAM items from the stored
+  anchor, decrypts OMEMO with the same stores as the app (`OMEMOService` takes the cross-process lock around
+  decryption), stores the messages and returns what is new. It skips group chats in this version.
+- **`Mintzo/Shared/`**, compiled into both the app and the extension (so it cannot refer to app-only types):
+  `SharedContainer` (+ `SharedSettings`, the preview choice both read), `CredentialVault`, `PreviewText` and
+  `NotificationKeys`, `DatabaseChangeSignal` (a Darwin notification that tells the app to re-read what the extension
+  wrote, since GRDB cannot see another process's writes) and `ExtensionLog` (the small log shown in Diagnostics).
+- **`NotificationService/`:** `NotificationService` decides within a 17 second run and a 24 second watchdog, delivers
+  exactly once (`PendingPush`) and sets title, body, `threadIdentifier`, category and badge.
+- **App:** `AppModel` keeps the badge in step while it runs; `AppLaunch` re-reads the database (`notifyExternalChanges`)
+  when the extension signals a change and when the app comes back to the foreground; `LocalNotifications` registers the
+  message category and removes generic alerts that the real ones replaced.
+- Whether the extension may *suppress* an alert is decided by the Info.plist key `MintzoCanSuppress`, switched on only
+  after Apple grants the filtering entitlement.
+
 ## Concurrency
 
 - MintzoCore: Swift 6 language mode.
@@ -192,4 +218,7 @@ SQLite via GRDB. Migration `v1_initial`: `account`, `conversation`, `message` (p
 
 - Passwords and key material live in the Keychain.
 - Database file protection: `completeUntilFirstUserAuthentication`. The database also holds the OMEMO identity key, sessions and prekeys, so the whole `Application Support/Mintzo` directory (database, downloaded files, avatars) is excluded from iCloud and Finder backups: restoring a backup on another phone would otherwise clone this OMEMO device. Passwords live in the Keychain with `AfterFirstUnlockThisDeviceOnly`, which never migrates either. Encrypting the database itself (SQLCipher or a Keychain-held key) is the next step if the threat model needs it.
-- No special entitlements (compatible with a free account).
+- No special entitlements in the sideload build (compatible with a free account). The TestFlight build adds push; with the
+  notification extension it also adds the App Group and a Keychain access group (see [`PUSH.md`](PUSH.md)). The extension
+  reads the account password from the Keychain, opens the same database as the app and never logs message text or
+  addresses.

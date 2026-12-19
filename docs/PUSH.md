@@ -7,8 +7,8 @@ Settings → Notifications says push is unavailable, and the app behaves as befo
 messages arrive when it is opened (the connection resumes through Stream Management and the archive fills the gaps
 through MAM), and local notifications appear only while the app runs.
 
-The alert a push produces is generic ("New Message"): fpush sends no sender or text, and showing them would need a
-notification service extension (see "What is still open").
+The alert a push produces is generic ("New Message"): fpush sends no sender or text. Builds with the notification service
+extension rewrite it on the phone (see "The notification service extension").
 
 ## How push works for XMPP (XEP-0357)
 
@@ -473,29 +473,108 @@ Symptom: "New Message" alerts arrive that match no message (sometimes in bursts,
 - **Mute.** Muting a chat in Mintzo only silences the local alerts: the server cannot tell the app server which
   conversation a push is about, so a muted chat still produces the generic alert while the app is closed.
 
+## The notification service extension
+
+fpush's alert ("New Message?", marked `mutable-content`, `apns-push-type: alert`) carries no sender, text, conversation
+or unread count, and with OMEMO the server cannot know the text, so the content has to be produced on the phone. That
+is what Monal and Signal do, and what the **notification service extension** (`NotificationService/`, target
+`MintzoNotificationService`) does. iOS runs it for every push that carries `mutable-content` and gives it about 30
+seconds, in a separate process with a small memory budget.
+
+- **Run.** It opens the shared database (role `appExtension`), reads the account and its password from the Keychain
+  and runs `PushCatchUp` (MintzoXMPP): a minimal session with no presence (so the server does not mark the account
+  as online), a MAM query for the latest 30 items from the stored archive anchor, OMEMO decryption, storage, and the
+  delivery receipt and chat marker. The app's own anchor is not moved, so the app still reconciles on its next start. The
+  run holds a cross-process lock for its whole duration and gives up after 17 seconds; a watchdog at 24 seconds delivers
+  the generic alert if anything is stuck, and iOS's own expiry hands the generic alert too.
+- **Decision.** `PushPlanner` (MintzoCore, tested on Linux) turns the outcome into one of three results:
+  - **show**: the newest message becomes the alert, with the contact's name as title, the text as body (only when
+    "Show previews" is on; otherwise "New message"), `threadIdentifier` = the conversation (so iOS groups the alerts per
+    conversation), `summaryArgument` = the contact, and the conversation JID in `userInfo` so a tap opens that chat.
+    Up to 5 earlier news from other conversations are posted as local notifications with their own thread.
+  - **suppress**: nothing new to show (typing state, receipt, a message already seen, a muted conversation). It
+    needs the filtering entitlement (below); without it the result degrades to the generic alert.
+  - **generic**: the catch-up could not finish (no network, the app is syncing, the archive was never synced,
+    a decryption failure). The alert stays the generic one and only the badge is set when it is known.
+- **Badge.** The extension sets the app icon number from the shared database: unread incoming messages in
+  conversations that are not muted. The app keeps the same number up to date while it runs.
+- **Open race.** The extension and the app can both be alive for a moment (the app in the foreground while a push is
+  delivered). They are ordered by a file lock around the OMEMO decryption and SQLite handles the rest, so a message is
+  decrypted once. The app waits at most 8 seconds for the lock and then goes on without it, which accepts a very rare
+  double attempt instead of a stuck app. An extension that runs while the app is in the foreground only finds duplicates
+  and produces the generic alert, which `willPresent` hides.
+- **Not covered yet.** Group chats (the catch-up skips MUC, so a group message keeps the generic alert and the badge
+  is refreshed the next time the app opens), calls with the app closed (below) and mentions-only filtering.
+- **What the extension shows in Settings → About → Diagnostics.** A "Notification extension" section lists the last
+  runs (timestamp, outcome, available memory at start, time taken). It never contains message text or JIDs, only
+  the kind of failure. It can be shared or cleared there. It is empty in builds without the extension.
+
+### Storage shared with the app
+
+The app and the extension read and write the same SQLite file and the same OMEMO state, so they live in the **App Group**
+`group.com.denibol.mintzo`.
+
+- `SharedContainer` (`Mintzo/Shared`, compiled into both targets) returns the App Group directory when the build has the
+  entitlement and the app's own Application Support directory otherwise. On the first launch of a build that has the
+  group, the database, downloaded files and avatars are moved into the group (`StorageMigration.adopt`, which only moves
+  when the destination holds no files). If the move fails the data stays where it was.
+- **Do not go back to a build without the App Group after the data moved**: the older build would find an empty
+  directory and start without the history and, worse, without the OMEMO keys, so its devices would look new to
+  everyone. Sideloaded builds (free account) have no group and keep using the old location; do not alternate between a
+  sideloaded and a TestFlight build on the same phone with the same account. To go back to a sideloaded build, delete
+  the TestFlight one first (which also deletes its data), after removing its OMEMO device from the account.
+- The database is opened with `role: .appExtension` in the extension: a 5 second busy timeout, and it never creates or
+  migrates the schema. If the database is missing (nobody signed in) or the app has not applied all the migrations this
+  extension build knows (an update the app has not run yet), the extension falls back to the generic alert.
+  When the app is about to be suspended it closes its database (`suspendAll`), because iOS kills an app that holds a
+  lock on a SQLite file in a shared container while suspended (`0xdead10cc`). It opens it again on `resumeAll`.
+- **Keychain.** The password stays in the Keychain with `AfterFirstUnlockThisDeviceOnly`. The default access group of
+  the app (`$(AppIdentifierPrefix)com.denibol.mintzo`) is declared in both targets' entitlements, so items saved by
+  older builds stay readable and the extension reads them. After a restart and before the first unlock the extension
+  cannot read it and produces the generic alert.
+
+### Enabling it in a build
+
+The extension is only built from `project-notifications.yml` (the plain `project.yml` has none, so SideStore builds and
+the unsigned build workflow are not affected). The release workflow's `notifications` input selects it and needs extra
+portal objects and a secret; see [`RELEASING.md`](RELEASING.md#notification-extension). `compile-check.yml` always builds
+the notifications spec, unsigned, so a compile error in the extension is found before a release.
+
+### After Apple grants the filtering entitlement
+
+Without `com.apple.developer.usernotifications.filtering` ([request
+form](https://developer.apple.com/contact/request/notification-service)) the extension can rewrite an alert but not drop
+it, so a push that carries nothing new still shows "New Message". Once Apple approves:
+
+1. Enable the capability on the extension's App ID and regenerate the extension's provisioning profile (and the app's,
+   if Apple asks for it there) and update the `DIST_PROFILE_NSE` secret.
+2. Add the entitlement to `release/NotificationService.entitlements`:
+   `<key>com.apple.developer.usernotifications.filtering</key><true/>`.
+3. Set `MintzoCanSuppress` to `true` in the extension's Info.plist block of `project-notifications.yml`. Until then the
+   extension never suppresses, so the generic alert is the worst case.
+4. With the module `mod_push_important_only` also loaded on the server, the remaining wasted alerts are those from
+   servers without the module, which the extension then drops.
+
+The same entitlement is what allows `CXProvider.reportNewIncomingVoIPPushPayload` and thus ringing for an incoming call
+with the app closed, which is **not implemented yet**: it needs `UIBackgroundModes: voip`, a PushKit registry in the app
+and the extension handing the `<propose/>` over. Calls still only ring while the app is open or just left.
+
+### Limits that can only be checked on a device
+
+- **Memory.** An extension is killed above a limit (roughly 24 MB up to 50 MB depending on the device and iOS version).
+  It links Martin, OpenSSL, libsignal and GRDB. Each run writes the memory available at start to the log. If the
+  extension is killed, iOS shows the generic alert and nothing is lost: the app catches up with MAM when opened.
+- **Time.** The 17 second run timeout and the 24 second watchdog assume the 30 seconds iOS gives. A slow link just
+  produces the generic alert.
+- **Library embedding.** Swift packages used by both the app and the extension may be linked as frameworks embedded in
+  the app, found through the extension's `@executable_path/../../Frameworks` runpath. This is configured but unproven.
+
 ## What is still open
 
-1. **Message text and calls with the app closed (the next big feature).** fpush's alert ("New Message?", marked
-   `mutable-content`, `apns-push-type: alert`) carries no sender or text, and with OMEMO the server cannot know the
-   text, so the content has to be produced on the phone. That is what Monal and Signal do: a **notification service
-   extension** wakes on every push (30 s of background time), opens its own XMPP connection, reads what arrived,
-   decrypts it and rewrites the alert with the conversation and a preview. For a call (a JMI `<propose/>`), the same
-   extension hands it to the app with `CXProvider.reportNewIncomingVoIPPushPayload`, and the app, which registers a
-   PushKit VoIP registry, rings through CallKit. No server change and no separate VoIP push are needed (the server
-   cannot tell a call from a message anyway). Requirements:
-   - Apple must grant the **`com.apple.developer.usernotifications.filtering`** entitlement
-     ([request form](https://developer.apple.com/contact/request/notification-service)); without it the extension may
-     still rewrite alerts but cannot silence one, and `reportNewIncomingVoIPPushPayload` is not allowed.
-   - An **App Group** shared by the app and the extension for the database (`AppLaunch.databaseURL()` and the
-     attachments directory next to it: a path change plus a one-time copy) and a **Keychain access group** for the
-     account password. The extension decrypts OMEMO, so it must use the same ratchet state as the app, and a message
-     must never be decrypted twice (once by the extension and again by the app's catch-up).
-   - A small session for the extension (connect, resume or catch up by MAM, decrypt, store, stop) that fits the
-     extension's memory limit, which can only be checked on a device.
-   - `UIBackgroundModes: voip` in the app.
-2. **Order of work.** The extension cannot be tried without a signed build on a real device, so the generic push goes to
-   TestFlight first (it validates APNs, fpush and Prosody, which the extension depends on), and the extension follows
-   in later builds while the entitlement is pending.
+1. **Calls with the app closed.** Needs the filtering entitlement, a PushKit/VoIP registry and `UIBackgroundModes: voip`
+   (see above). The server cannot tell a call from a message, so it needs no change.
+2. **Group chats in the extension.** Needs the room join state in the catch-up (MAM on the room JID after a
+   presence join) and a cap on how many rooms are joined in a run.
 3. **Disabled-notification events.** Martin reports when the server drops a registration
    (`NotificationsDisabledEvent`); the app does not react to it yet and relies on the next connection's `<enable/>`.
 4. **Privacy.** The app server sees who is being notified and when. Pushes without message content
@@ -511,5 +590,5 @@ Symptom: "New Message" alerts arrive that match no message (sometimes in bursts,
 - Revisit the licence: see "Licence and publishing" in [`RELEASING.md`](RELEASING.md). Martin is AGPL-3.0 and its OMEMO
   and Signal libraries GPL-3.0. A private build for yourself has no obligation; distributing the app through TestFlight
   or the App Store requires publishing the source under a compatible licence.
-- If notification service extensions or PushKit are added later, add the App Group and Keychain access group and move
-  the database to the group container on first launch (copy, verify, delete the old file).
+- If PushKit is added later (calls with the app closed), also add `UIBackgroundModes: voip`; the App Group and Keychain
+  access group already exist with the notification extension.
