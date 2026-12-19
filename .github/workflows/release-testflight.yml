@@ -138,7 +138,8 @@ jobs:
             "${settings[@]}" \
             2>&1 | tee build/xcodebuild-archive.log
 
-      - name: Export and upload to TestFlight
+      # Export to a local IPA first so its signature can be inspected before uploading.
+      - name: Export IPA
         env:
           ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
@@ -153,6 +154,60 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             2>&1 | tee build/xcodebuild-export.log
+
+      - name: Inspect exported signature
+        if: always()
+        run: |
+          mkdir -p build
+          {
+            ipa=build/export/Mintzo.ipa
+            if [ ! -f "$ipa" ]; then echo "No IPA was exported"; ls -la build/export 2>&1; exit 0; fi
+            rm -rf build/verify && mkdir -p build/verify && unzip -q "$ipa" -d build/verify
+            app=build/verify/Payload/Mintzo.app
+            echo "== codesign details =="
+            for item in "$app" "$app"/Frameworks/*.framework; do
+              echo "-- $item"
+              codesign -dvv "$item" 2>&1 | grep -E "^(Identifier|Format|CodeDirectory|Authority|TeamIdentifier|Timestamp|Signed Time|Runtime)" || true
+            done
+            echo "== codesign verify =="
+            codesign --verify --deep --strict -vv "$app" 2>&1 || true
+            echo "== app entitlements =="
+            codesign -d --entitlements :- "$app" 2>/dev/null || true
+            echo "== embedded profile =="
+            security cms -D -i "$app/embedded.mobileprovision" > "$RUNNER_TEMP/profile.plist" 2>/dev/null || true
+            for key in Name TeamIdentifier ExpirationDate Platform; do
+              echo "$key: $(/usr/libexec/PlistBuddy -c "Print :$key" "$RUNNER_TEMP/profile.plist" 2>&1 | tr '\n' ' ')"
+            done
+            echo "ProvisionedDevices: $(/usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$RUNNER_TEMP/profile.plist" >/dev/null 2>&1 && echo yes || echo no)"
+            echo "ProvisionsAllDevices: $(/usr/libexec/PlistBuddy -c 'Print :ProvisionsAllDevices' "$RUNNER_TEMP/profile.plist" 2>&1)"
+            echo "Entitlements:"
+            /usr/libexec/PlistBuddy -c 'Print :Entitlements' "$RUNNER_TEMP/profile.plist" 2>&1
+            echo "Certificates in profile:"
+            i=0
+            while plutil -extract "DeveloperCertificates.$i" raw -o - "$RUNNER_TEMP/profile.plist" > "$RUNNER_TEMP/cert.b64" 2>/dev/null; do
+              base64 -D -i "$RUNNER_TEMP/cert.b64" | openssl x509 -inform der -noout -subject -enddate 2>&1
+              i=$((i + 1))
+            done
+          } 2>&1 | tee build/signature.log
+          # Xcode's own export log bundle says which certificate and profile it picked.
+          mkdir -p build/distribution
+          for bundle in "$TMPDIR"/*.xcdistributionlogs; do
+            [ -d "$bundle" ] || continue
+            for f in "$bundle"/*; do cp "$f" "build/distribution/$(basename "$bundle")-$(basename "$f").log" 2>/dev/null || true; done
+          done
+
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          # altool looks for AuthKey_<id>.p8 in this directory.
+          export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/asc"
+          xcrun altool --upload-app --type ios \
+            --file build/export/Mintzo.ipa \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
+            2>&1 | tee build/altool-upload.log
           {
             echo "### Uploaded to App Store Connect"
             echo "Version $(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' build/Mintzo.xcarchive/Info.plist)" \
@@ -163,7 +218,7 @@ jobs:
       - name: Show errors
         if: failure()
         run: |
-          grep -h -E "error:|warning: unable to|Communication with Apple failed|No profiles|no devices" build/*.log | sort -u | head -60 || true
+          grep -h -E "error:|ERROR|warning: unable to|Communication with Apple failed|No profiles|no devices" build/*.log | sort -u | head -60 || true
 
       - name: Remove API key
         if: always()
@@ -174,6 +229,8 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: release-logs
-          path: build/*.log
+          path: |
+            build/*.log
+            build/distribution/*.log
           retention-days: 3
           if-no-files-found: ignore
