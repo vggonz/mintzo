@@ -135,6 +135,30 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 }
 
+/// How many alerts this process is working on. iOS may run several instances of the extension in one process, and
+/// `MintzoDatabase.suspendAll()` reaches every database of the process, so it must wait for the last one.
+private enum ActiveRuns {
+    private static let lock = NSLock()
+    private static var count = 0
+
+    static func started() {
+        lock.withLock { count += 1 }
+    }
+
+    /// Suspends the databases when no other alert is being worked on. It is done while holding the lock so that an
+    /// instance that starts at the same moment does not open a database that is suspended right after.
+    static func finished() {
+        lock.withLock {
+            count -= 1
+            if count <= 0 {
+                count = 0
+                // iOS ends a process that is suspended while it holds a lock on a database in the shared container.
+                MintzoDatabase.suspendAll()
+            }
+        }
+    }
+}
+
 /// The alert being worked on: it is handed to the system exactly once, by whichever finishes first (the work, the
 /// watchdog or the system's own time limit).
 private final class PendingPush: @unchecked Sendable {
@@ -145,6 +169,7 @@ private final class PendingPush: @unchecked Sendable {
     var isFinished: Bool { lock.withLock { handler == nil } }
 
     func begin(base: UNMutableNotificationContent, handler: @escaping (UNNotificationContent) -> Void) {
+        ActiveRuns.started()
         lock.withLock {
             self.base = base
             self.handler = handler
@@ -173,8 +198,9 @@ private final class PendingPush: @unchecked Sendable {
             base.badge = NSNumber(value: badge)
             content = base
         }
-        // iOS ends a process that is suspended while it holds a lock on a database in the shared container.
-        MintzoDatabase.suspendAll()
+        // Only the last alert in flight suspends the databases (see `ActiveRuns`), right before the system may
+        // suspend the process.
+        ActiveRuns.finished()
         handler(content)
         return true
     }
