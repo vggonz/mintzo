@@ -9,6 +9,7 @@ enum Preferences {
     static let notificationPreviewsKey = SharedSettings.notificationPreviewsKey
     static let sharesLocalTimeKey = "shareLocalTime"
     static let pushNotificationsKey = "pushNotifications"
+    static let linkPreviewsKey = "linkPreviews"
     /// The reaction palette as saved by `ReactionPalette.encoded` (read with `ReactionPalette(encoded:)`).
     static let reactionPaletteKey = "reactionPalette"
     private static let ownStatusKey = "ownStatus"
@@ -21,6 +22,8 @@ enum Preferences {
     static var usesPush: Bool { bool(pushNotificationsKey) }
     /// Off until the user allows it: a contact learns the time zone we are in.
     static var sharesLocalTime: Bool { UserDefaults.standard.bool(forKey: sharesLocalTimeKey) }
+    /// Off until the user allows it: showing a preview means this device contacts the site a message links to.
+    static var showsLinkPreviews: Bool { UserDefaults.standard.bool(forKey: linkPreviewsKey) }
 
     /// The status shown to contacts, kept across launches.
     static var ownStatus: OwnStatus {

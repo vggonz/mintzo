@@ -84,10 +84,12 @@ extension ChatStore {
         }
     }
 
-    /// Removes the account and, through cascades, all of its conversations, messages and contacts.
+    /// Removes the account and, through cascades, all of its conversations, messages and contacts, along with the
+    /// previews of the links they contained.
     public func removeAccount(id: Int64) async throws {
         try await database.writer.write { db in
             _ = try Account.deleteOne(db, key: id)
+            _ = try LinkPreviewRecord.deleteAll(db)
         }
     }
 
@@ -134,8 +136,13 @@ extension ChatStore {
     /// Whether a file may be fetched without asking: it came from the user's own device, from a member of a group
     /// the user is in, or from a trusted contact (`Contact.isTrusted`).
     public func isTrustedSource(of attachment: Attachment) async throws -> Bool {
+        try await isTrustedSource(ofMessage: attachment.messageId)
+    }
+
+    /// The same rule for anything a message points to, such as a link to preview.
+    public func isTrustedSource(ofMessage messageId: Int64) async throws -> Bool {
         try await database.writer.read { db in
-            guard let message = try Message.fetchOne(db, key: attachment.messageId),
+            guard let message = try Message.fetchOne(db, key: messageId),
                 let conversation = try Conversation.fetchOne(db, key: message.conversationId)
             else { return false }
             if message.direction == .outgoing { return true }

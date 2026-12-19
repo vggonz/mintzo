@@ -1,0 +1,138 @@
+import MintzoCore
+import SwiftUI
+import UIKit
+
+/// The preview of the page a message links to, shown under the text. It loads by itself only when the sender is
+/// trusted (a contact, a group, the user); otherwise a button asks first, since loading lets the linked site see this
+/// device's address. It is left out when the page cannot be read or has nothing to say.
+struct LinkPreviewCard: View {
+    let url: URL
+    let messageId: Int64
+    let isOutgoing: Bool
+    let previews: LinkPreviews
+
+    private struct Loaded {
+        let title: String?
+        let summary: String?
+        let site: String?
+        let image: UIImage?
+    }
+
+    private enum Phase {
+        case checking
+        case askToLoad
+        case loading
+        case ready(Loaded)
+        case hidden
+    }
+
+    @State private var phase = Phase.checking
+    @Environment(\.openURL) private var openURL
+
+    private static let width: CGFloat = 260
+
+    var body: some View {
+        content
+            .task(id: url) { await start() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch phase {
+        case .checking, .hidden:
+            EmptyView()
+        case .askToLoad:
+            Button {
+                Task { await load() }
+            } label: {
+                Label("Load link preview", systemImage: "link")
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(tint, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .frame(width: Self.width, alignment: .leading)
+        case .loading:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(verbatim: domain).font(.caption).opacity(0.75)
+            }
+            .frame(width: Self.width, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        case .ready(let page):
+            card(page)
+        }
+    }
+
+    private func card(_ page: Loaded) -> some View {
+        Button {
+            openURL(url)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                if let image = page.image {
+                    Color.clear
+                        .frame(height: 120)
+                        .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                        .clipped()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: page.site ?? domain).font(.caption2).opacity(0.7).lineLimit(1)
+                    if let title = page.title {
+                        Text(verbatim: title).font(.footnote.weight(.semibold)).lineLimit(2)
+                    }
+                    if let summary = page.summary {
+                        Text(verbatim: summary).font(.caption).opacity(0.85).lineLimit(3)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: Self.width)
+            .background(tint)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Text("Opens the link"))
+    }
+
+    private var tint: Color { isOutgoing ? Color.white.opacity(0.18) : Color.black.opacity(0.06) }
+
+    private var domain: String {
+        let host = url.host(percentEncoded: false) ?? url.absoluteString
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    private func start() async {
+        switch await previews.cached(url) {
+        case .ready(let record):
+            phase = .ready(Self.loaded(record))
+        case .failed:
+            phase = .hidden
+        case .missing:
+            if await previews.isTrusted(messageId: messageId) {
+                await load()
+            } else {
+                phase = .askToLoad
+            }
+        }
+    }
+
+    private func load() async {
+        phase = .loading
+        if let record = await previews.preview(for: url) {
+            phase = .ready(Self.loaded(record))
+        } else {
+            phase = .hidden
+        }
+    }
+
+    private static func loaded(_ record: LinkPreviewRecord) -> Loaded {
+        Loaded(
+            title: record.title, summary: record.summary, site: record.siteName,
+            image: record.imageData.flatMap { UIImage(data: $0) })
+    }
+}

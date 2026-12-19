@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.notificationPreviewsKey) private var showsPreviews = true
     @AppStorage(Preferences.pushNotificationsKey) private var usesPush = true
     @AppStorage(Preferences.sharesLocalTimeKey) private var sharesLocalTime = false
+    @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
     @State private var confirmsSignOut = false
     @State private var alertsDenied = false
     private let donations = DonationStore.shared
@@ -140,8 +141,11 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink("Reaction emojis") { ReactionEmojisView() }
+                    Toggle("Link previews", isOn: $showsLinkPreviews)
                 } header: {
                     Text("Chats")
+                } footer: {
+                    Text("A preview shows the title and picture of a linked page. To make one, this device contacts the site the link points to, which can see your address and the time. Previews load by themselves only in chats with your contacts and in groups; elsewhere you tap to load them.")
                 }
 
                 Section {
@@ -195,6 +199,7 @@ struct SettingsView: View {
             .onChange(of: sendsTypingState) { model.applyPrivacy() }
             .onChange(of: sharesLocalTime) { model.applyTimeSharing() }
             .onChange(of: usesPush) { model.pushSwitchChanged() }
+            .onChange(of: showsLinkPreviews) { if !showsLinkPreviews { Task { await model.linkPreviews.clear() } } }
             .task(id: scenePhase) {
                 let settings = await UNUserNotificationCenter.current().notificationSettings()
                 alertsDenied = settings.authorizationStatus == .denied

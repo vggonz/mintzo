@@ -367,6 +367,19 @@ public final class MintzoDatabase: Sendable {
                 """)
         }
 
+        migrator.registerMigration("v16_link_preview") { db in
+            // What was read from the pages linked in messages (title, description, a small picture), by address.
+            try db.create(table: "link_preview") { t in
+                t.primaryKey("url", .text)
+                t.column("title", .text)
+                t.column("summary", .text)
+                t.column("siteName", .text)
+                t.column("imageData", .blob)
+                t.column("fetchedAt", .datetime).notNull()
+                t.column("failed", .boolean).notNull().defaults(to: false)
+            }
+        }
+
         return migrator
     }
 }

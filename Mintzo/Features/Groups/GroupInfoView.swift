@@ -306,6 +306,7 @@ struct GroupInfoView: View {
             defer { isWorking = false }
             do {
                 try await rooms.destroy(room: jid)
+                ConversationDonor.forget(jid: jid)
                 dismiss()
                 onLeft()
             } catch {
@@ -352,6 +353,7 @@ struct GroupInfoView: View {
             defer { isWorking = false }
             do {
                 try await rooms.leave(room: jid)
+                ConversationDonor.forget(jid: jid)
                 dismiss()
                 onLeft()
             } catch {

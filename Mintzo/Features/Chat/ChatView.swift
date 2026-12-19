@@ -20,6 +20,7 @@ struct ChatView: View {
     @State private var isDragging = false
     @FocusState private var composerFocused: Bool
     @AppStorage(Preferences.reactionPaletteKey) private var reactionPaletteData = Data()
+    @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
     @Environment(\.dismiss) private var dismiss
 
     private struct ScrollMetrics: Equatable {
@@ -248,6 +249,7 @@ struct ChatView: View {
         let onReply: (() -> Void)? = viewModel.canReply(to: row) ? { viewModel.beginReply(row) } : nil
         MessageBubbleView(
             item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
+            linkPreviews: showsLinkPreviews ? viewModel.model.linkPreviews : nil,
             peerName: conversation.displayTitle,
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
             reactionEmojis: ReactionPalette(encoded: reactionPaletteData).emojis,

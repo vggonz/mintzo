@@ -21,6 +21,11 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(body("", unreadable: true), .unreadable)
     }
 
+    func testTheQuoteOfAReplyIsLeftOutOfTheAlert() {
+        XCTAssertEqual(body("> Anna wrote:\n> are you coming?\n\nYes!"), .text("Yes!"))
+        XCTAssertEqual(body("> only a quote"), .text("only a quote"))
+    }
+
     func testHiddenPreviewsRevealNothingAboutTheMessage() {
         XCTAssertEqual(body("secret", previews: false), .hidden)
         XCTAssertEqual(body("", unreadable: true, previews: false), .hidden)

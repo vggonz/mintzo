@@ -8,15 +8,17 @@ enum ConversationDonor {
     /// The side of the picture handed over with a donation, in pixels.
     private static let avatarPixels = 192
 
-    /// Records that a message went to the one-to-one conversation with `jid`. `avatarFile` is the person's picture, if any.
-    static func donate(jid: String, title: String, avatarFile: URL?) {
+    /// Records that a message went to the conversation with `jid`: a person, or a group when `isGroup` (then `jid` is
+    /// the room's address). `avatarFile` is the picture, if there is one.
+    static func donate(jid: String, title: String, avatarFile: URL?, isGroup: Bool = false) {
         Task.detached(priority: .utility) {
             let image = avatarFile.flatMap(avatarData(at:)).map { INImage(imageData: $0) }
             let person = INPerson(
                 personHandle: INPersonHandle(value: jid, type: .unknown), nameComponents: nil, displayName: title,
                 image: image, contactIdentifier: nil, customIdentifier: jid)
             let intent = INSendMessageIntent(
-                recipients: [person], outgoingMessageType: .outgoingMessageText, content: nil, speakableGroupName: nil,
+                recipients: [person], outgoingMessageType: .outgoingMessageText, content: nil,
+                speakableGroupName: isGroup ? INSpeakableString(spokenPhrase: title) : nil,
                 conversationIdentifier: jid, serviceName: nil, sender: nil, attachments: nil)
             let interaction = INInteraction(intent: intent, response: nil)
             interaction.direction = .outgoing

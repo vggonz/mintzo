@@ -103,7 +103,7 @@ public enum SharePlanner {
     }
 }
 
-/// Somebody a share can go to.
+/// Somebody, or some group, a share can go to.
 public struct ShareTarget: Sendable, Equatable, Identifiable {
     public var jid: String
     public var title: String
@@ -111,21 +111,48 @@ public struct ShareTarget: Sendable, Equatable, Identifiable {
     public var avatarHash: String?
     /// The user's own account: notes to oneself, shared between devices.
     public var isSelf: Bool
+    /// A person (`.chat`) or a group (`.groupchat`, the address of the room).
+    public var kind: ConversationKind
 
     public var id: String { jid }
+    public var isGroup: Bool { kind == .groupchat }
 
-    public init(jid: String, title: String, avatarHash: String? = nil, isSelf: Bool = false) {
+    public init(
+        jid: String, title: String, avatarHash: String? = nil, isSelf: Bool = false, kind: ConversationKind = .chat
+    ) {
         self.jid = jid
         self.title = title
         self.avatarHash = avatarHash
         self.isSelf = isSelf
+        self.kind = kind
+    }
+}
+
+/// How a share reaches its target.
+public enum ShareRoute: Sendable, Equatable {
+    /// Over the account's stream, to a person.
+    case direct
+    /// Join the room with the nickname the app uses there, send, and leave again.
+    case joinRoom(nickname: String, password: String?)
+    /// Nothing is sent from the extension: everything waits in the queue for the app.
+    case queueOnly
+
+    /// A room the app has no record of (or without a nickname) cannot be joined the way the app joins it, so what is
+    /// shared to it waits for the app.
+    public static func route(kind: ConversationKind, room: RoomRecord?) -> ShareRoute {
+        switch kind {
+        case .chat:
+            return .direct
+        case .groupchat:
+            guard let room, !room.nickname.isEmpty else { return .queueOnly }
+            return .joinRoom(nickname: room.nickname, password: room.password)
+        }
     }
 }
 
 extension ChatStore {
-    /// The people the share sheet offers: the one-to-one conversations (pinned first, then the most recent), then the
-    /// contacts the user has no conversation with yet, then oneself. Groups are not offered: writing to one means
-    /// joining it, which an extension should not do.
+    /// What the share sheet offers: the conversations of the chat list, one-to-one and groups together (pinned first,
+    /// then the most recent), then the contacts the user has no conversation with yet, then oneself.
     public func shareTargets(accountId: Int64) async throws -> [ShareTarget] {
         try await database.writer.read { db in
             guard let account = try Account.fetchOne(db, key: accountId) else { return [] }
@@ -142,7 +169,7 @@ extension ChatStore {
                 try AvatarRecord.filter(Column("accountId") == accountId).fetchAll(db).map { ($0.jid, $0.hash) },
                 uniquingKeysWith: { $1 })
             let conversations = try Conversation
-                .filter(Column("accountId") == accountId && Column("kind") == ConversationKind.chat.rawValue)
+                .filter(Column("accountId") == accountId)
                 .order(Column("isPinned").desc, Column("lastActivityAt").desc)
                 .fetchAll(db)
 
@@ -150,7 +177,12 @@ extension ChatStore {
                 ShareTarget(jid: jid, title: directory.name(for: jid) ?? fallbackTitle, avatarHash: avatars[jid], isSelf: jid == me)
             }
 
-            var targets = conversations.map { target($0.jid, fallbackTitle: $0.displayTitle) }
+            var targets = conversations.map { conversation in
+                // A group is named by its own subject or name, never by what the roster calls a person.
+                conversation.kind == .groupchat
+                    ? ShareTarget(jid: conversation.jid, title: conversation.displayTitle, kind: .groupchat)
+                    : target(conversation.jid, fallbackTitle: conversation.displayTitle)
+            }
             var listed = Set(targets.map(\.jid))
             for contact in directory.resolving(contacts) where contact.isTrusted && !listed.contains(contact.jid) {
                 targets.append(target(contact.jid, fallbackTitle: contact.displayName))

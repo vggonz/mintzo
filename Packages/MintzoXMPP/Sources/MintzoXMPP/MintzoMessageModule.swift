@@ -43,14 +43,17 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     /// Nothing that arrives is read. The share extension only writes; a message it decrypted and could not keep would be
     /// lost, because its key is used up.
     private let ignoresInbound: Bool
+    /// Looks at what a room sends back about our own messages, even when everything else is ignored.
+    private let echoes: RoomEchoes?
 
     init(
-        omemo: OMEMOService?, ignoresLiveRooms: Bool = false, ignoresInbound: Bool = false,
+        omemo: OMEMOService?, ignoresLiveRooms: Bool = false, ignoresInbound: Bool = false, echoes: RoomEchoes? = nil,
         onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void
     ) {
         self.omemo = omemo
         self.ignoresLiveRooms = ignoresLiveRooms
         self.ignoresInbound = ignoresInbound
+        self.echoes = echoes
         self.onInbound = onInbound
         super.init()
     }
@@ -58,6 +61,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     // MARK: Receiving
 
     func process(stanza: Stanza) throws {
+        if let echoes, let message = stanza as? Martin.Message { echoes.consider(message) }
         guard !ignoresInbound, let message = stanza as? Martin.Message, let me = context?.userBareJid else { return }
         if ignoresLiveRooms, message.type == .groupchat { return }
 

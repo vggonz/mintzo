@@ -6,6 +6,8 @@ struct MessageBubbleView: View {
     let item: TimelineMessage
     let isGroup: Bool
     let attachments: AttachmentCoordinator
+    /// Present when previews of linked pages are switched on.
+    var linkPreviews: LinkPreviews?
     /// The other side of a one-to-one chat, named in "/me" actions.
     var peerName = ""
     var allowsReactions = true
@@ -90,7 +92,10 @@ struct MessageBubbleView: View {
                     .italic()
                     .multilineTextAlignment(.leading)
             } else if !message.body.isEmpty {
-                LinkedText(text: message.body, tint: isOutgoing ? .white : .accentColor)
+                MessageBody(text: message.body, isOutgoing: isOutgoing)
+                if let linkPreviews, row.attachments.isEmpty, let id = message.id, let url = LinkPreviewPolicy.eligibleURL(in: message.body) {
+                    LinkPreviewCard(url: url, messageId: id, isOutgoing: isOutgoing, previews: linkPreviews)
+                }
             }
             footer
         }

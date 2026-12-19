@@ -70,7 +70,7 @@ struct ShareView: View {
                 }
                 TextField("Add a message (optional)", text: $model.note, axis: .vertical).lineLimit(1...4)
             }
-            Section("Send to") {
+            Section {
                 if model.visibleTargets.isEmpty {
                     if model.search.isEmpty {
                         Text("Add contacts in Mintzo to share with them.").foregroundStyle(.secondary)
@@ -83,7 +83,8 @@ struct ShareView: View {
                         model.selected = target.jid
                     } label: {
                         HStack(spacing: 12) {
-                            TargetAvatar(title: model.title(of: target), file: model.avatarURL(of: target))
+                            TargetAvatar(
+                                title: model.title(of: target), file: model.avatarURL(of: target), isGroup: target.isGroup)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: model.title(of: target)).foregroundStyle(.primary)
                                 if !target.isSelf {
@@ -99,6 +100,12 @@ struct ShareView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(model.selected == target.jid ? .isSelected : [])
+                }
+            } header: {
+                Text("Send to")
+            } footer: {
+                if model.selectedIsGroup {
+                    Text("Mintzo joins the group for a moment to send this, so its members may see you come and go.")
                 }
             }
         }
@@ -191,16 +198,20 @@ struct ShareView: View {
     }
 }
 
-/// A round picture of the person, or their initials when they have none.
+/// A round picture of the person, or their initials when they have none; a group has an icon.
 private struct TargetAvatar: View {
     let title: String
     let file: URL?
+    var isGroup = false
     @State private var image: UIImage?
 
     var body: some View {
         ZStack {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if isGroup {
+                Color.accentColor.opacity(0.18)
+                Image(systemName: "person.2.fill").font(.subheadline).foregroundStyle(.tint)
             } else {
                 Color.accentColor.opacity(0.18)
                 Text(verbatim: initials).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)

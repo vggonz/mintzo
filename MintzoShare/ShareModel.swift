@@ -85,6 +85,8 @@ final class ShareModel {
         target.avatarHash.map { avatarFiles.url(for: $0) }
     }
 
+    var selectedIsGroup: Bool { targets.first { $0.jid == selected }?.isGroup ?? false }
+
     var hasNote: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canSend: Bool { stage == .choosing && selected != nil }
     var isWorking: Bool {
@@ -128,7 +130,7 @@ final class ShareModel {
 
     // MARK: Sending
 
-    /// Sends what was shared to the chosen contact. `close` is called once the sheet has nothing more to show.
+    /// Sends what was shared to the chosen contact or group. `close` is called once the sheet has nothing more to show.
     func send(close: @escaping @MainActor () -> Void) async {
         guard canSend, let store, let account, let accountId = account.id, let jid = selected,
             let target = targets.first(where: { $0.jid == jid }),
@@ -153,7 +155,7 @@ final class ShareModel {
             appInfo: Self.appInfo, log: { ExtensionLog.add("share: \($0)") })
         do {
             let outcome = try await session.run(
-                content, to: jid, usesOMEMOByDefault: SharedSettings.usesOMEMOByDefault,
+                content, to: jid, kind: target.kind, usesOMEMOByDefault: SharedSettings.usesOMEMOByDefault,
                 onChange: { DatabaseChangeSignal.post() },
                 onPhase: { [weak self] phase in
                     Task { @MainActor in self?.report(phase) }
@@ -174,7 +176,8 @@ final class ShareModel {
         }
 
         if finish.sent + finish.queued > 0 {
-            ConversationDonor.donate(jid: jid, title: title(of: target), avatarFile: avatarURL(of: target))
+            ConversationDonor.donate(
+                jid: jid, title: title(of: target), avatarFile: avatarURL(of: target), isGroup: target.isGroup)
         }
         if finish.queued > 0 { await remindToOpenApp(for: target) }
         stage = .finished(finish)

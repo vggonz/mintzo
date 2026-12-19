@@ -151,6 +151,15 @@ final class ReplyTests: XCTestCase {
         XCTAssertEqual(context.author, "bob")
     }
 
+    func testAReplyToAMessageThatQuotedShowsOnlyItsOwnWords() async throws {
+        let original = try await ingest("m1", body: "> Ann wrote:\n> cake?\n\nyes, at five")
+        let answer = try await ingest("m2", body: "great", replyTo: "m1", direction: .outgoing, at: 1)
+        let all = try await rows(answer)
+        XCTAssertEqual(all[1].replyTo?.text, "yes, at five")
+        XCTAssertEqual(all[0].quotableText, "yes, at five")
+        XCTAssertEqual(all[0].message.id, original.id)
+    }
+
     func testAReplyToAMessageNotInTheHistoryShowsTheQuote() async throws {
         let answer = try await ingest(
             "m2", body: "yes", replyTo: "gone", quote: "> Anna wrote:\n> cake?\n", direction: .outgoing)

@@ -38,6 +38,8 @@ final class AppModel {
     let attachments: AttachmentCoordinator
     /// The pictures people published for themselves.
     let avatars: AvatarStore
+    /// Previews of the pages linked in messages (only used while the setting is on).
+    let linkPreviews: LinkPreviews
     /// Voice and video calls; `nil` in demo mode.
     private(set) var calls: CallManager?
 
@@ -50,6 +52,7 @@ final class AppModel {
         self.session = session
         self.attachments = attachments
         self.avatars = avatars
+        self.linkPreviews = LinkPreviews(store: store)
         self.notifications = notifications
         if let session {
             calls = CallManager(
@@ -472,9 +475,12 @@ final class AppModel {
         }
     }
 
-    /// The conversations the user writes to are offered as targets in the share sheet.
+    /// The conversations the user writes to, people and groups, are offered as targets in the share sheet.
     private func donateSuggestion(for conversation: Conversation) {
-        guard conversation.kind == .chat else { return }
+        if conversation.kind == .groupchat {
+            ConversationDonor.donate(jid: conversation.jid, title: conversation.displayTitle, avatarFile: nil, isGroup: true)
+            return
+        }
         let title = isSelf(conversation.jid) ? String(localized: "Notes to yourself") : displayName(for: conversation.jid)
         ConversationDonor.donate(jid: conversation.jid, title: title, avatarFile: avatars.fileURL(for: conversation.jid))
     }

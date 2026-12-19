@@ -50,7 +50,7 @@ public enum PeerName {
     }
 
     /// Bidirectional formatting characters can make a name pretend to be something else.
-    private static func isDirectionControl(_ scalar: Unicode.Scalar) -> Bool {
+    static func isDirectionControl(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return true
         default: return false

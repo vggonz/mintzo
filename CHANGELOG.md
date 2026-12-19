@@ -17,7 +17,10 @@ All notable changes to this project are documented in this file. The format foll
   per-conversation grouping and the unread badge.
 - Group notifications read from the room archives without joining the rooms.
 - Share extension: Mintzo appears in the share sheet of other apps for images, videos, files, text and links, sends to
-  a chosen contact directly or queues the content for the app, and donates direct share suggestions.
+  a chosen contact or group directly or queues the content for the app, and donates direct share suggestions.
+- Full-screen viewer for pictures and videos with zoom, a drag-down gesture to close it, and sharing or saving to Photos.
+- Optional link previews, off by default, built on the device with strict limits on what is fetched.
+- Quotes written as `>` lines by other clients are shown as quotes; only the first level of nesting is kept.
 - Room administration and moderation, roster management, profiles and account management.
 - Optional tips as consumable in-app purchases.
 - English and Spanish localization.

@@ -41,4 +41,55 @@ final class MessageTextTests: XCTestCase {
         XCTAssertEqual(addresses("https://example.org/a" + String(repeating: ")", count: 500)), ["https://example.org/a"])
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
     }
+
+    // MARK: Quotes
+
+    func testAQuoteIsSeparatedFromTheReply() {
+        XCTAssertEqual(
+            MessageText.blocks(in: "> We should bake a cake\n\nGood idea"),
+            [.quote(author: nil, text: "We should bake a cake"), .text("Good idea")])
+        XCTAssertEqual(
+            MessageText.blocks(in: "> Anna wrote:\n> first line\n> second line\nand my answer"),
+            [.quote(author: "Anna", text: "first line\nsecond line"), .text("and my answer")])
+        XCTAssertEqual(
+            MessageText.blocks(in: "before\n> quoted\nafter"),
+            [.text("before"), .quote(author: nil, text: "quoted"), .text("after")])
+        XCTAssertEqual(MessageText.blocks(in: ">no space\r\n>\r\n> next"), [.quote(author: nil, text: "no space\n\nnext")])
+    }
+
+    func testOnlyTheFirstLevelOfQuotesIsKept() {
+        XCTAssertEqual(
+            MessageText.blocks(in: "> > older\n> Anna wrote:\n> recent\nreply"),
+            [.quote(author: "Anna", text: "recent"), .text("reply")])
+        XCTAssertEqual(
+            MessageText.blocks(in: ">> older\n>>> oldest\n> recent\n\nreply"),
+            [.quote(author: nil, text: "recent"), .text("reply")])
+        XCTAssertEqual(MessageText.blocks(in: "> one\n>> deep\n> two"), [.quote(author: nil, text: "one\ntwo")])
+    }
+
+    func testAMessageOfOnlyDeepQuotesIsNotLeftBlank() {
+        XCTAssertEqual(MessageText.blocks(in: ">> older\n>> older still"), [.quote(author: nil, text: "older\nolder still")])
+    }
+
+    func testTextWithoutQuoteLinesIsReturnedUntouched() {
+        XCTAssertEqual(MessageText.blocks(in: "a > b and 3 > 2"), [.text("a > b and 3 > 2")])
+        XCTAssertEqual(MessageText.blocks(in: " > indented\n\nplain  "), [.text(" > indented\n\nplain  ")])
+        XCTAssertEqual(MessageText.blocks(in: ""), [.text("")])
+    }
+
+    func testPreviewsDropTheQuotes() {
+        XCTAssertEqual(MessageText.withoutQuotes("> Anna wrote:\n> hi\n\nhello back"), "hello back")
+        XCTAssertEqual(MessageText.withoutQuotes("> only a quote"), "only a quote")
+        XCTAssertEqual(MessageText.withoutQuotes("> > older\n> recent\nreply"), "reply")
+        XCTAssertEqual(MessageText.withoutQuotes("plain"), "plain")
+    }
+
+    func testHostileQuoteBodiesAreHandledQuickly() {
+        let started = Date()
+        XCTAssertEqual(MessageText.blocks(in: String(repeating: ">", count: 90_000)).count, 1)
+        _ = MessageText.blocks(in: String(repeating: "> a\n", count: 20_000))
+        let long = String(repeating: "x", count: 200_000) + "\n> q"
+        XCTAssertEqual(MessageText.blocks(in: long), [.text(long)])
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    }
 }

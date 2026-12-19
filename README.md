@@ -25,8 +25,8 @@ implements.
 ## Features
 
 - **Chat.** One-to-one conversations with delivery receipts, read markers, typing notifications, replies, edits,
-  deletion, emoji reactions, drafts, full-text message search, tappable links and a conversation with oneself for notes
-  between devices.
+  deletion, emoji reactions, drafts, full-text message search, tappable links, optional link previews, quoted
+  messages and a conversation with oneself for notes between devices.
 - **Group chat.** Join, create and bookmark rooms; direct invitations; member and room administration; moderation of
   other people's messages where the room allows it.
 - **End-to-end encryption.** OMEMO in one-to-one chats and in groups, switched on by default whenever the other side
@@ -35,10 +35,11 @@ implements.
 - **Voice and video calls.** Jingle with WebRTC media and the system call interface (CallKit), including incoming calls
   while the app is closed.
 - **Files and media.** Photo library, camera, documents, voice notes and location, uploaded with HTTP File Upload and
-  encrypted in OMEMO conversations.
+  encrypted in OMEMO conversations. Pictures and videos open in a full-screen viewer with zoom, a drag-down gesture to
+  close it, and sharing or saving to Photos.
 - **Share sheet.** Mintzo is offered in the share sheet of other apps (Photos, Files, Safari and so on) for images,
-  videos, files, text and links: pick a contact, add an optional note and send. Recent conversations appear as direct
-  share suggestions.
+  videos, files, text and links: pick a contact or a group, add an optional note and send. Recent conversations appear
+  as direct share suggestions.
 - **Push notifications.** Message text, per-conversation grouping and an unread badge produced on the device by a
   notification service extension, so message content never reaches a push service.
 - **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking and optional sharing of
@@ -56,7 +57,7 @@ implements.
 | Core | RFC 6120, RFC 6121, SASL SCRAM-SHA-1 and SCRAM-SHA-256, [XEP-0368] Direct TLS and STARTTLS (TLS 1.2 and 1.3) |
 | Session | [XEP-0198] Stream Management, [XEP-0352] Client State Indication, [XEP-0199] Ping, [XEP-0092] Software Version, [XEP-0359] Unique and Stable Stanza IDs |
 | Discovery | [XEP-0030] Service Discovery, [XEP-0115] Entity Capabilities, [XEP-0163] Personal Eventing Protocol |
-| Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions |
+| Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions, [XEP-0393] Message Styling (block quotes) |
 | Message actions | [XEP-0308] Last Message Correction, [XEP-0424] Message Retraction, [XEP-0425] Message Moderation, [XEP-0428] Fallback Indication, [XEP-0444] Message Reactions, [XEP-0461] Message Replies, [XEP-0334] Message Processing Hints |
 | Contacts | RFC 6121 roster and presence, [XEP-0237] Roster Versioning, [XEP-0191] Blocking Command, [XEP-0084] User Avatar, [XEP-0054] and [XEP-0292] vCards, [XEP-0172] User Nickname, [XEP-0202] Entity Time |
 | Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers |
@@ -102,6 +103,7 @@ exposed), because legacy OMEMO encrypts message bodies only.
 [XEP-0234]: https://xmpp.org/extensions/xep-0234.html
 [XEP-0237]: https://xmpp.org/extensions/xep-0237.html
 [XEP-0245]: https://xmpp.org/extensions/xep-0245.html
+[XEP-0393]: https://xmpp.org/extensions/xep-0393.html
 [XEP-0249]: https://xmpp.org/extensions/xep-0249.html
 [XEP-0260]: https://xmpp.org/extensions/xep-0260.html
 [XEP-0261]: https://xmpp.org/extensions/xep-0261.html
@@ -218,6 +220,23 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   body only when it covers a `>`-prefixed quote at the very start, so a forged range cannot hide text. Retractions and
   corrections are idempotent: the ids of every applied correction are remembered so the archive, carbons and room
   reflections cannot apply one twice.
+- **Quotes.** Many clients quote by prefixing lines with `>` instead of sending a reply element. `MessageText.blocks(in:)`
+  (MintzoCore) splits a body into text and quote blocks following the block quote rule of [XEP-0393]. Only the first
+  level is shown, which is the message being answered; deeper levels are the history that message already carried and
+  are dropped, unless nothing else is left, so that a message is never blank. A first line of the form "name wrote:" is
+  taken as the author of the quote. Quotes are removed from conversation list rows and notifications, which show the
+  new text. The work is bounded for hostile bodies.
+- **Link previews.** Off by default; Settings turns them on. A preview of the first `https` link of a message is built
+  by the device itself: `LinkPreviewFetcher` makes one request with an ephemeral session (no cookies, no cache, no
+  credentials, a generic user agent), limited to 10 seconds, 512 KB of HTML, a 2 MB image and three redirects, each of
+  which must again lead to a public `https` host. `LinkPreviewPolicy` refuses literal IP addresses, local and reserved
+  names, non-standard ports and addresses in private, loopback or link-local ranges, and `LinkMetadataParser` reads
+  only the Open Graph, Twitter card and `<title>` data without running anything. The result (title, site, description
+  and a reduced picture) is cached in the database for 30 days. A preview loads by itself only for senders the app
+  trusts (the user, roster contacts and members of the user's rooms); for anyone else a tap loads it. Messages with
+  attachments and quoted links get none. Because the device contacts the linked site, that site sees the address and
+  the time of the request. A host name is checked when the request is made; a name that resolves to a private address
+  only afterwards (DNS rebinding) is not detected.
 - **Contact names.** The roster name wins, then the contact's published nickname, then the vCard name, then the address.
   Published names are sanitised (control and bidirectional characters removed, length capped) and never written to the
   roster.
@@ -285,6 +304,11 @@ An attachment row belongs to a message. A file message has an empty body; the st
   is the user, a roster contact or a member of one of the user's rooms. Anything else shows a tap-to-download card.
   `GuardedDownloader` cancels a transfer the moment it exceeds the size limit and follows redirects only to the same
   host over HTTPS. Encrypted files are decrypted on arrival and only the plain data is kept.
+- **Viewer.** Pictures and videos open in `MediaViewer`, a full-screen cover. Pictures are decoded at reduced size
+  (at most 4096 px, so a 48-megapixel photo fits in memory) in a scroll view with pinch and double-tap zoom. A vertical
+  drag at normal zoom moves the picture, fades the background and closes the viewer past a distance or speed threshold,
+  or springs back. Videos play in the system player inside the same viewer. The viewer offers sharing and saving to
+  Photos, which only adds to the library. Other documents open in Quick Look.
 - **Picking and capture.** Photos and videos come from the system picker (no photo-library permission is needed) or the
   camera. Photos are re-encoded, which removes EXIF and GPS metadata. Voice notes are AAC recordings of up to five
   minutes.
@@ -317,10 +341,9 @@ extension, so it exists only in builds made from `project-extensions.yml`.
 
 - **Choosing.** The extension copies what it was handed into the shared attachments directory (photos are re-encoded,
   which removes EXIF and GPS metadata; a file may be up to 100 MB and a text up to 20,000 characters) and lists the
-  one-to-one conversations (pinned first, then the most recent), contacts without a conversation yet, and the
-  conversation with oneself, with a search field and an optional note. Groups are not offered, because writing to a room
-  means joining it, which an extension should not do. A share opened from a direct suggestion has its conversation
-  preselected.
+  conversations that appear in the Chats list, one-to-one and group (pinned first, then the most recent), contacts
+  without a conversation yet, and the conversation with oneself, with a search field and an optional note. A share
+  opened from a direct suggestion has its conversation preselected.
 - **Planning.** `SharePlanner` (MintzoCore, tested on Linux) turns a share into messages in a fixed order (each file,
   then the text and link, then the note) and decides which ones the extension sends itself. A plain file is uploaded
   from disk up to 50 MB; an encrypted file up to 20 MB, because it is held in memory twice while it is sealed; one share
@@ -330,6 +353,14 @@ extension, so it exists only in builds made from `project-extensions.yml`.
   never sent in the clear. Every message is written to the outbox as `pending` before anything is uploaded or sent, and
   is marked `sent` once the server has answered a [XEP-0199] ping that followed it: the server handles a stream in
   order, so the answer proves the message arrived. The whole run has a budget of 45 seconds.
+- **Groups.** `ShareRoute` (MintzoCore) decides how a group is reached: a room the app is a member of (a stored
+  nickname) is joined by the extension, a room without that record is only queued. The extension looks the room up
+  with service discovery to decide about encryption the same way the app does (a members-only, non-anonymous room is
+  encrypted), joins it with the stored nickname and password and without history, lists the members for OMEMO, sends,
+  and leaves in all cases. A message is confirmed when the room reflects the same id, or fails when the room answers
+  with an error for it (`RoomEchoes`). With no answer within eight seconds the message stays queued. When the app is not
+  in the room with the same nickname at that moment, the other occupants see the user join and leave. A room that
+  cannot be joined leaves everything in the outbox.
 - **Hand-over.** Whatever was not confirmed stays in the outbox. The extension then posts a local notification and the
   app sends the rest the next time it runs. A message may go out twice if iOS ends the extension at the wrong moment;
   the receiver drops the repeat because it carries the same stanza id.
@@ -338,9 +369,9 @@ extension, so it exists only in builds made from `project-extensions.yml`.
   change, so a row is never sent twice at once. The lock that orders OMEMO against the app's decryption is held only
   while a message is encrypted.
 - **Suggestions.** After each send from the app or from the extension, `ConversationDonor` donates an
-  `INSendMessageIntent` (conversation identifier = the contact's address, display name and avatar), which iOS shows as a
-  direct suggestion in the share sheet. Donations stay on the device and are deleted with the conversation and when the
-  account is removed.
+  `INSendMessageIntent` (conversation identifier = the contact's or room's address, display name and, for people, avatar),
+  which iOS shows as a direct suggestion in the share sheet. Donations stay on the device and are deleted with the
+  conversation, when a group is left or closed, and when the account is removed.
 
 ### Concurrency
 
@@ -356,6 +387,8 @@ publishes domain events through `AsyncStream`s.
 - Calls ring only for roster contacts. Automatic downloads are limited to trusted senders and bounded in size.
 - Message text that is rendered as links is limited to `http`, `https` and `www.` words, with a bound on the work done
   for hostile input.
+- Link previews are off by default, fetch only public `https` hosts with hard limits on size, time and redirects, and
+  never carry credentials or cookies.
 - The extensions never log message text, file names or addresses.
 - Workflows run with read-only repository permissions, pin their tool downloads by checksum and never keep a repository
   token in the checkout.

@@ -330,7 +330,10 @@ public final class RoomService {
     /// Whether messages to a room can be end-to-end encrypted. Everybody who may read them must be known by
     /// address, so only rooms that are private (members only) and show who is in them (not anonymous) qualify.
     public func encryptionSupport(of room: String) -> OMEMOPeerStatus {
-        let features = info(for: room).features
+        Self.encryptionSupport(of: info(for: room).features)
+    }
+
+    nonisolated static func encryptionSupport(of features: RoomFeatures) -> OMEMOPeerStatus {
         guard features.isDiscovered else { return .unknown }
         return features.isMembersOnly && features.isNonAnonymous ? .available : .unavailable
     }
@@ -670,7 +673,7 @@ extension RoomService {
     }
 
     /// The addresses the room lists under an affiliation, or `nil` when it would not say.
-    fileprivate nonisolated static func listAffiliates(
+    nonisolated static func listAffiliates(
         _ muc: MucModule, room: RoomProtocol, affiliation: MucAffiliation, timeout: TimeInterval
     ) async -> [String]? {
         await withCheckedContinuation { (continuation: CheckedContinuation<[String]?, Never>) in
@@ -689,7 +692,7 @@ extension RoomService {
     }
 
     /// Returns whether the room was created by this join.
-    fileprivate nonisolated static func joinRoom(
+    nonisolated static func joinRoom(
         muc: MucModule, room: RoomProtocol, history: RoomHistoryFetch, timeout: TimeInterval
     ) async throws -> Bool {
         try await withCheckedThrowingContinuation { continuation in
@@ -710,7 +713,7 @@ extension RoomService {
         }
     }
 
-    fileprivate nonisolated static func discover(
+    nonisolated static func discover(
         _ disco: DiscoveryModule, room: Martin.JID, timeout: TimeInterval
     ) async throws -> DiscoveryModule.DiscoveryInfoResult {
         try await withCheckedThrowingContinuation { continuation in

@@ -48,12 +48,15 @@ public enum ReplyFallback {
             return String(rest.hasPrefix(" ") ? rest.dropFirst() : rest)
         }
         while lines.last?.isEmpty == true { lines.removeLast() }
-        var author: String?
-        if let first = lines.first, first.hasSuffix(" wrote:"), first.count > " wrote:".count {
-            author = String(first.dropLast(" wrote:".count))
-            lines.removeFirst()
-        }
+        let author = takeAuthor(from: &lines)
         return (author, lines.joined(separator: "\n"))
+    }
+
+    /// Removes a leading "Anna wrote:" line and returns the name in it.
+    static func takeAuthor(from lines: inout [String]) -> String? {
+        guard let first = lines.first, first.hasSuffix(" wrote:"), first.count > " wrote:".count else { return nil }
+        lines.removeFirst()
+        return String(first.dropLast(" wrote:".count))
     }
 }
 

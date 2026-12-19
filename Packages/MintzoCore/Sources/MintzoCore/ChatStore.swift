@@ -164,9 +164,9 @@ public struct MessageRow: Sendable, Equatable, Identifiable {
         return inGroup ? message.serverId : message.stanzaId
     }
 
-    /// What a quote of this message shows: its text, or the name of the file it shares.
+    /// What a quote of this message shows: its text without the quote it carries, or the name of the file it shares.
     public var quotableText: String {
-        if !message.body.isEmpty { return message.body }
+        if !message.body.isEmpty { return MessageText.withoutQuotes(message.body) }
         return attachments.first.map { $0.fileName ?? $0.url } ?? ""
     }
 }
@@ -694,7 +694,7 @@ public struct ChatStore: Sendable {
                 contexts[id] = ReplyContext(
                     targetMessageId: target.id, isFromMe: target.direction == .outgoing,
                     author: target.senderNick ?? target.senderJid,
-                    text: target.isRetracted || target.decryptionFailed ? "" : target.body,
+                    text: target.isRetracted || target.decryptionFailed ? "" : MessageText.withoutQuotes(target.body),
                     isRetracted: target.isRetracted, hasAttachment: files.contains(target.id ?? 0))
             } else {
                 let quote = message.replyQuote.map(ReplyFallback.parse(quote:))

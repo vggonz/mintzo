@@ -5,6 +5,7 @@
     "Send" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Enviar" } } } },
     "Done" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Hecho" } } } },
     "Search" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Buscar" } } } },
+    "Mintzo joins the group for a moment to send this, so its members may see you come and go." : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Mintzo entra un momento en el grupo para enviarlo, así que sus miembros pueden verte entrar y salir." } } } },
     "Send to" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Enviar a" } } } },
     "Photos" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Fotos" } } } },
     "Videos" : { "localizations" : { "es" : { "stringUnit" : { "state" : "translated", "value" : "Vídeos" } } } },

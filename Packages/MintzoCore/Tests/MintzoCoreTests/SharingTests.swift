@@ -153,8 +153,41 @@ final class ShareTargetsTests: XCTestCase {
         let targets = try await store.shareTargets(accountId: id)
         XCTAssertEqual(
             targets.map(\.jid),
-            ["new@example.org", "old@example.org", "amy@example.org", "zed@example.org", "me@example.org"])
-        XCTAssertEqual(targets.map(\.isSelf), [false, false, false, false, true])
+            [
+                "room@muc.example.org", "new@example.org", "old@example.org", "amy@example.org", "zed@example.org",
+                "me@example.org",
+            ])
+        XCTAssertEqual(targets.map(\.isSelf), [false, false, false, false, false, true])
+        XCTAssertEqual(targets.map(\.isGroup), [true, false, false, false, false, false])
+    }
+
+    func testGroupsAreOfferedLikeChatsUnderTheirOwnName() async throws {
+        let id = account.id!
+        _ = try await store.ingest(message("bob@example.org", at: 0))
+        _ = try await store.conversation(accountId: id, jid: "team@muc.example.org", kind: .groupchat, title: "Team")
+        let bare = try await store.conversation(accountId: id, jid: "bare@muc.example.org", kind: .groupchat)
+        try await store.setPinned(conversationId: bare.id!, true)
+        // A contact that happens to share the address does not rename the room.
+        try await store.upsertContact(Contact(accountId: id, jid: "team@muc.example.org", name: "Not a room"))
+
+        let targets = try await store.shareTargets(accountId: id)
+        XCTAssertEqual(targets.first?.jid, "bare@muc.example.org")
+        XCTAssertEqual(targets.first?.title, "bare@muc.example.org")
+        let team = try XCTUnwrap(targets.first { $0.jid == "team@muc.example.org" })
+        XCTAssertEqual(team.title, "Team")
+        XCTAssertEqual(team.kind, .groupchat)
+        XCTAssertNil(team.avatarHash)
+        XCTAssertEqual(targets.first { $0.jid == "bob@example.org" }?.kind, .chat)
+    }
+
+    func testRoutesFollowTheKindAndTheRoomRecord() {
+        let room = RoomRecord(accountId: 1, jid: "team@muc.example.org", nickname: "me", password: "secret")
+        XCTAssertEqual(ShareRoute.route(kind: .chat, room: nil), .direct)
+        XCTAssertEqual(ShareRoute.route(kind: .groupchat, room: room), .joinRoom(nickname: "me", password: "secret"))
+        XCTAssertEqual(ShareRoute.route(kind: .groupchat, room: nil), .queueOnly)
+        var unnamed = room
+        unnamed.nickname = ""
+        XCTAssertEqual(ShareRoute.route(kind: .groupchat, room: unnamed), .queueOnly)
     }
 
     func testTitlesFollowTheRosterThenThePublishedName() async throws {

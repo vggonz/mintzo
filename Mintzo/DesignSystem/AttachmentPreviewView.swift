@@ -15,7 +15,10 @@ struct AttachmentPreviewView: View {
     /// Our own file waiting to be uploaded.
     var isUploading = false
 
+    /// A document or other file, shown by the system's preview.
     @State private var viewing: URL?
+    /// A picture or video, shown by Mintzo's own viewer.
+    @State private var viewingMedia: MediaViewerItem?
 
     private var localURL: URL? { coordinator.localURL(for: attachment) }
 
@@ -33,6 +36,7 @@ struct AttachmentPreviewView: View {
     var body: some View {
         content
             .quickLookPreview($viewing)
+            .fullScreenCover(item: $viewingMedia) { MediaViewer(item: $0) }
             .task {
                 if coordinator.shouldFetchAutomatically(attachment) {
                     coordinator.download(attachment, automatic: true)
@@ -45,13 +49,13 @@ struct AttachmentPreviewView: View {
         if let url = localURL {
             switch attachment.kind {
             case .image:
-                Button { viewing = url } label: {
+                Button { viewingMedia = MediaViewerItem(url: url, isVideo: false) } label: {
                     MediaThumbnail(source: .image(url), aspectRatio: aspectRatio, isUploading: isUploading)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Photo"))
             case .video:
-                Button { viewing = url } label: {
+                Button { viewingMedia = MediaViewerItem(url: url, isVideo: true) } label: {
                     MediaThumbnail(source: .video(url), aspectRatio: aspectRatio, isUploading: isUploading)
                 }
                 .buttonStyle(.plain)
