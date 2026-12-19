@@ -59,10 +59,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleLocalizations: [en, es]
-        # Standard encryption only and not distributed in France (App Store availability); see docs/EXPORT-COMPLIANCE.md.
-        # Distributing in France needs the French declaration, its compliance code and this set to true.
+        # Standard encryption only; availability excludes France, which would need its own declaration, its compliance
+        # code and this key set to true.
         ITSAppUsesNonExemptEncryption: false
-        # The push server (XEP-0357 app server) every account registers with; see docs/PUSH.md. Empty or missing turns push off.
+        # The push service (XEP-0357) every account registers with; see "Push notifications" in the README. Empty or
+        # missing turns push off.
         MintzoPushServiceJID: push.chat.denibol.com
         UILaunchScreen: {}
         UIApplicationSceneManifest:

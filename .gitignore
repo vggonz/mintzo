@@ -9,14 +9,6 @@ build/
 *.ipa
 *.xcarchive
 
-# Push app server secrets (APNs certificate, component secret)
-deploy/fpush/config/
-deploy/push-server/.env
-deploy/push-server/secrets/
-deploy/push-server/fpush-config/
-deploy/push-server/certs/
-*.p12
-
 # SwiftPM
 .build/
 .swiftpm/
@@ -37,4 +29,3 @@ Packages/*/Package.resolved
 *.cer
 key.txt
 .env
-apns

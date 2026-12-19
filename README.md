@@ -1,74 +1,606 @@
 # Mintzo
 
-Native iOS XMPP client (SwiftUI) with a modern UI inspired by [Monal](https://github.com/monal-im/), built on open XMPP standards.
+Mintzo is a native iOS client for [XMPP](https://xmpp.org/), written in Swift and SwiftUI. It talks to any
+standards-compliant XMPP server and implements one-to-one and group chat, OMEMO end-to-end encryption, voice and video
+calls, file sharing, message reactions and push notifications, using published XMPP extensions (XEPs) wherever one
+exists.
 
-- **Bundle ID:** `com.denibol.mintzo`
-- **UI languages:** English · Spanish
-- **License:** AGPL-3.0 (see `LICENSE`)
+Mintzo is free software licensed under the [AGPL-3.0](LICENSE). It is under active development; the sections
+[Supported standards](#supported-standards) and [Push notifications](#push-notifications) describe what the code
+implements.
 
-## Status
+## Contents
 
-| Milestone | State |
+- [Features](#features)
+- [Supported standards](#supported-standards)
+- [Architecture](#architecture)
+- [Push notifications](#push-notifications)
+- [Building](#building)
+- [Continuous integration](#continuous-integration)
+- [Tips](#tips)
+- [Contributing](#contributing)
+- [Security](#security)
+- [Licenses](#licenses)
+
+## Features
+
+- **Chat.** One-to-one conversations with delivery receipts, read markers, typing notifications, replies, edits,
+  deletion, emoji reactions, drafts, full-text message search, tappable links and a conversation with oneself for notes
+  between devices.
+- **Group chat.** Join, create and bookmark rooms; direct invitations; member and room administration; moderation of
+  other people's messages where the room allows it.
+- **End-to-end encryption.** OMEMO in one-to-one chats and in groups, switched on by default whenever the other side
+  can receive it. Trust on first use with *blind trust before verification*, fingerprint verification by QR code, and
+  management of the account's devices.
+- **Voice and video calls.** Jingle with WebRTC media and the system call interface (CallKit), including incoming calls
+  while the app is closed.
+- **Files and media.** Photo library, camera, documents, voice notes and location, uploaded with HTTP File Upload and
+  encrypted in OMEMO conversations.
+- **Push notifications.** Message text, per-conversation grouping and an unread badge produced on the device by a
+  notification service extension, so message content never reaches a push service.
+- **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking and optional sharing of
+  the local time.
+- **Account management.** In-band registration, password change, account deletion and message archive preferences.
+- **Languages.** English and Spanish.
+- **Optional tips.** Two consumable in-app purchases; nothing is locked behind them.
+
+## Supported standards
+
+### Implemented
+
+| Area | Standards |
 |---|---|
-| CI pipeline → unsigned IPA | Done (first build: 1m52s on `xcode-27`) |
-| Domain core + database (Linux tests) | Done |
-| UI shell with demo data, es/en localization | Done (installed and checked on a device) |
-| XMPP connection (sign-in, roster, presence, reconnection, TLS 1.3 through OpenSSL) | Done (checked against a real server) |
-| 1:1 chats (history, receipts, read markers, typing, carbons, contacts, local notifications) | In progress (written; awaiting a CI build and a device check) |
-| OMEMO for 1:1 chats and groups (on by default, trust and QR verification) | In progress (written; awaiting a CI build and a device check) |
-| Groups, reactions, files, profile pictures | In progress (compiled; awaiting a device check) |
-| Status, vCard profile, account management, group administration, mute durations | In progress (written; awaiting a CI build and a device check) |
-| Voice and video calls (Jingle + WebRTC + CallKit, call log) | In progress (compiled; awaiting a device check) |
-| Push notifications | Written (XEP-0357 registration, Settings switch); needs a TestFlight build with the push entitlement to be checked on a device |
+| Core | RFC 6120, RFC 6121, SASL SCRAM-SHA-1 and SCRAM-SHA-256, [XEP-0368] Direct TLS and STARTTLS (TLS 1.2 and 1.3) |
+| Session | [XEP-0198] Stream Management, [XEP-0352] Client State Indication, [XEP-0199] Ping, [XEP-0092] Software Version, [XEP-0359] Unique and Stable Stanza IDs |
+| Discovery | [XEP-0030] Service Discovery, [XEP-0115] Entity Capabilities, [XEP-0163] Personal Eventing Protocol |
+| Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions |
+| Message actions | [XEP-0308] Last Message Correction, [XEP-0424] Message Retraction, [XEP-0425] Message Moderation, [XEP-0428] Fallback Indication, [XEP-0444] Message Reactions, [XEP-0461] Message Replies, [XEP-0334] Message Processing Hints |
+| Contacts | RFC 6121 roster and presence, [XEP-0237] Roster Versioning, [XEP-0191] Blocking Command, [XEP-0084] User Avatar, [XEP-0054] and [XEP-0292] vCards, [XEP-0172] User Nickname, [XEP-0202] Entity Time |
+| Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers |
+| Encryption | [XEP-0384] OMEMO Encryption (version 0.3, namespace `eu.siacs.conversations.axolotl`) |
+| Files | [XEP-0363] HTTP File Upload, [XEP-0066] Out of Band Data, `aesgcm://` links for encrypted files, `geo:` URIs ([RFC 5870]) for locations |
+| Calls | [XEP-0166] Jingle, [XEP-0167] RTP Sessions, [XEP-0176] ICE-UDP Transport, [XEP-0320] DTLS-SRTP, [XEP-0353] Jingle Message Initiation, [XEP-0215] External Service Discovery |
+| Push | [XEP-0357] Push Notifications |
+| Accounts | [XEP-0077] In-Band Registration |
 
-## Planned features
+### Planned
 
-| Feature | Standard |
+- OMEMO 2 ([XEP-0384] version 0.8 and later).
+- Jingle File Transfer ([XEP-0234]) with SOCKS5 ([XEP-0260]) and In-Band Bytestreams ([XEP-0261]) transports.
+- SCRAM channel binding (SCRAM-*-PLUS, [XEP-0440] and RFC 9266).
+- Several accounts at once.
+- Roster groups as tags, address book integration and channel search.
+- Push filtering for conversations with mentions only.
+
+Reactions in OMEMO-encrypted chats are sent unencrypted by the protocol (only the emoji and the message id are
+exposed), because legacy OMEMO encrypts message bodies only.
+
+[RFC 5870]: https://www.rfc-editor.org/rfc/rfc5870
+[XEP-0030]: https://xmpp.org/extensions/xep-0030.html
+[XEP-0045]: https://xmpp.org/extensions/xep-0045.html
+[XEP-0054]: https://xmpp.org/extensions/xep-0054.html
+[XEP-0066]: https://xmpp.org/extensions/xep-0066.html
+[XEP-0077]: https://xmpp.org/extensions/xep-0077.html
+[XEP-0084]: https://xmpp.org/extensions/xep-0084.html
+[XEP-0085]: https://xmpp.org/extensions/xep-0085.html
+[XEP-0092]: https://xmpp.org/extensions/xep-0092.html
+[XEP-0115]: https://xmpp.org/extensions/xep-0115.html
+[XEP-0163]: https://xmpp.org/extensions/xep-0163.html
+[XEP-0166]: https://xmpp.org/extensions/xep-0166.html
+[XEP-0167]: https://xmpp.org/extensions/xep-0167.html
+[XEP-0172]: https://xmpp.org/extensions/xep-0172.html
+[XEP-0176]: https://xmpp.org/extensions/xep-0176.html
+[XEP-0184]: https://xmpp.org/extensions/xep-0184.html
+[XEP-0191]: https://xmpp.org/extensions/xep-0191.html
+[XEP-0198]: https://xmpp.org/extensions/xep-0198.html
+[XEP-0199]: https://xmpp.org/extensions/xep-0199.html
+[XEP-0202]: https://xmpp.org/extensions/xep-0202.html
+[XEP-0215]: https://xmpp.org/extensions/xep-0215.html
+[XEP-0234]: https://xmpp.org/extensions/xep-0234.html
+[XEP-0237]: https://xmpp.org/extensions/xep-0237.html
+[XEP-0245]: https://xmpp.org/extensions/xep-0245.html
+[XEP-0249]: https://xmpp.org/extensions/xep-0249.html
+[XEP-0260]: https://xmpp.org/extensions/xep-0260.html
+[XEP-0261]: https://xmpp.org/extensions/xep-0261.html
+[XEP-0280]: https://xmpp.org/extensions/xep-0280.html
+[XEP-0292]: https://xmpp.org/extensions/xep-0292.html
+[XEP-0308]: https://xmpp.org/extensions/xep-0308.html
+[XEP-0313]: https://xmpp.org/extensions/xep-0313.html
+[XEP-0320]: https://xmpp.org/extensions/xep-0320.html
+[XEP-0333]: https://xmpp.org/extensions/xep-0333.html
+[XEP-0334]: https://xmpp.org/extensions/xep-0334.html
+[XEP-0352]: https://xmpp.org/extensions/xep-0352.html
+[XEP-0353]: https://xmpp.org/extensions/xep-0353.html
+[XEP-0357]: https://xmpp.org/extensions/xep-0357.html
+[XEP-0359]: https://xmpp.org/extensions/xep-0359.html
+[XEP-0363]: https://xmpp.org/extensions/xep-0363.html
+[XEP-0368]: https://xmpp.org/extensions/xep-0368.html
+[XEP-0384]: https://xmpp.org/extensions/xep-0384.html
+[XEP-0402]: https://xmpp.org/extensions/xep-0402.html
+[XEP-0421]: https://xmpp.org/extensions/xep-0421.html
+[XEP-0424]: https://xmpp.org/extensions/xep-0424.html
+[XEP-0425]: https://xmpp.org/extensions/xep-0425.html
+[XEP-0428]: https://xmpp.org/extensions/xep-0428.html
+[XEP-0440]: https://xmpp.org/extensions/xep-0440.html
+[XEP-0444]: https://xmpp.org/extensions/xep-0444.html
+[XEP-0461]: https://xmpp.org/extensions/xep-0461.html
+
+## Architecture
+
+### Layers
+
+```mermaid
+flowchart LR
+    UI["Mintzo (SwiftUI app)"] -- observes --> Core[("MintzoCore<br/>GRDB / SQLite")]
+    XMPP["MintzoXMPP<br/>account session"] -- writes --> Core
+    XMPP --> Martin["Martin, MartinOMEMO<br/>and custom modules"]
+    XMPP --> TLS["MintzoTLS<br/>OpenSSL TLS engine"]
+    Calls["MintzoCalls<br/>Jingle ↔ WebRTC, CallKit"] --> XMPP
+    UI --> XMPP
+    UI --> Calls
+    NSE["NotificationService<br/>extension"] --> XMPP
+    NSE --> Core
+```
+
+| Component | Role |
 |---|---|
-| 1:1 chats | RFC 6120/6121, XEP-0085, 0184, 0333, 0280, 0313, 0237, 0191, 0245, 0308, 0424, 0461 |
-| Group chats | XEP-0045, 0048/0402, 0249, 0421, 0425 |
-| Profiles and avatars | XEP-0084, 0163, 0292, 0054 (vCard), own status and presence of contacts, 0202 (local time, shared only if enabled) |
-| Accounts | XEP-0077 (create an account, change password, delete account), 0313 archive preferences |
-| Group administration | XEP-0045: room settings, owners / admins / members / bans, remove people, delete a group |
-| Message reactions | XEP-0444 |
-| Search and links | Full-text search across chats (local), tappable web links, drafts, location sharing (`geo:` URI) |
-| Encryption | OMEMO (XEP-0384 0.3, interoperable with Conversations/Monal/Dino/Gajim), on by default in new conversations whenever the contact supports it; groups are encrypted when they are members-only and non-anonymous |
-| File transfer | XEP-0363 (HTTP Upload) + 0066; `aesgcm://` in OMEMO chats; Jingle File Transfer (XEP-0234/0260/0261) |
-| Voice and video calls | Jingle (XEP-0166/0167/0176/0320) + JMI (0353) + TURN via XEP-0215 |
-| Push notifications | XEP-0357 with an app server ([fpush](https://github.com/monal-im/fpush)) and APNs; needs a build signed with a paid developer account, see [`docs/PUSH.md`](docs/PUSH.md) |
-| Tips | Optional consumable in-app purchases (a coffee and a star, repeatable); the app stays free and shows the user their own badge, see [`docs/DONATIONS.md`](docs/DONATIONS.md) |
+| `Mintzo/` | SwiftUI app: start-up and accounts, design system, one folder per feature, localized resources. Never talks to the XMPP library directly; it reads the database and the observable account session. |
+| `Packages/MintzoCore` | Models, migrations, the chat store, outbox, interpretation of inbound messages and every decision that does not need an Apple framework. Depends only on GRDB, so it builds and is tested on Linux. |
+| `Packages/MintzoTLS` | A sans-IO TLS client engine on OpenSSL memory BIOs (bytes in, bytes out) plus AES-GCM. Tested on Linux against `openssl s_server`. |
+| `Packages/MintzoXMPP` | The connection, `XMPPAccountSession` (one main-actor `@Observable` object per account), custom XMPP modules, OMEMO stores and the notification catch-up session. |
+| `Packages/MintzoCalls` | Call state machine, `RTCPeerConnection` handling, camera capture and CallKit integration. |
+| `NotificationService/` | Notification service extension (see [below](#notification-extension-and-shared-storage)). |
 
-The goal is feature parity with [Conversations](https://conversations.im/); see the parity table in
-[`docs/XEPS.md`](docs/XEPS.md).
+### Persistence
 
-## Layout
+Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with FTS5 for message search and
+`ValueObservation` streams that feed SwiftUI.
 
+- Messages are de-duplicated by server id (the stanza-id of the account's own server) and, for outgoing messages, by the
+  outbox stanza id. The outbox moves forward only: `pending → sent → delivered → displayed`; `failed` is reachable only
+  from `pending` and `sent`.
+- Reactions are stored as the sender's complete current set per message; older updates are ignored by timestamp.
+- The database, downloaded files and avatars sit in one directory that is excluded from device backups, because it also
+  holds the OMEMO identity and sessions: restoring a backup on another phone would otherwise clone the device. File
+  protection is `completeUntilFirstUserAuthentication`; passwords are in the Keychain with
+  `AfterFirstUnlockThisDeviceOnly`.
+
+### Connection and TLS
+
+`XMPPAccountSession` owns one Martin `XMPPClient` and keeps it connected.
+
+- **State.** Martin's client state is mapped to `ConnectionStatus` (offline, connecting, connected, waiting to retry,
+  failed) with typed failures. Reconnection uses exponential backoff with jitter and no retry on permanent failures;
+  `NWPathMonitor` retries at once when the network returns and pings the server to detect a dead socket after a
+  network change. Stream resumption is used whenever the server allows it.
+- **Address selection.** Martin connects only to the first SRV record it is given and never falls back, so
+  `EndpointSelector` serves one address per attempt: STARTTLS records first, then Direct TLS records, then
+  `domain:5222` and `domain:5223` for servers without SRV records. A transport failure moves to the next address
+  without backoff, and the address that works is remembered.
+- **TLS.** Martin's default connector uses SecureTransport, which does not implement TLS 1.3, and servers that accept
+  only TLS 1.3 would be unreachable. The account therefore uses Martin's Network.framework connector with a custom
+  network processor (`OpenSSLNetworkProcessor`) that performs TLS itself, for STARTTLS and for Direct TLS, through the
+  `MintzoTLS` engine. It negotiates TLS 1.2 or 1.3, offers ALPN `xmpp-client`, sends SNI and leaves certificate
+  verification to `ServerTrust`, which evaluates the chain with the *server* trust policy and the XMPP domain as host
+  name before any application data is exchanged.
+- **No sign-in without TLS.** `SecureAuthModule` replaces Martin's authentication module and refuses to authenticate
+  unless the connector reports an active TLS session, so stripping the STARTTLS feature from the stream cannot leave a
+  session in the clear. In-band registration applies the same rule.
+- **Lifecycle.** Moving to the background sends Client State Indication `inactive`, keeps the socket for about
+  20 seconds in a UIKit background task and then drops only the TCP connection, which keeps the stream resumable.
+  Background delivery is handled by [push notifications](#push-notifications).
+- **Diagnostics.** A short in-memory connection log (latest 300 entries, empty at every launch, never containing stanzas
+  or credentials) is available under Settings → About → Diagnostics, together with self-checks of the native
+  dependencies.
+
+### Messaging
+
+- **Inbound.** `MintzoMessageModule` receives message stanzas, unwraps Carbons (accepted only from the account itself)
+  and converts them into library-free `InboundMessage` values. `MessageInterpreter` in MintzoCore turns each one into an
+  event: a message to store, a delivery or read acknowledgement, a chat state, a correction, a retraction or a
+  moderation notice. Sender rules are enforced there: a correction or retraction counts only from the original sender,
+  and a moderation notice only from the room itself. Every inbound item goes through one `AsyncStream` consumer so
+  database writes keep the order of the stream.
+- **Outbound.** The UI writes a `pending` row to the outbox. `ChatTransport` sends the queue oldest first, one pass at a
+  time, with an origin id, a receipt request and a chat marker, and sends it again after a reconnection. Receipts,
+  markers and typing notifications go only to contacts the user shares presence with, so they cannot be used to probe
+  the account.
+- **History.** After the stream starts and the server advertises MAM, the transport catches up from the last archive
+  position kept in `mam_sync`. The position moves only with archive pages, never with live messages, so a dropped
+  connection cannot skip a gap. "Load earlier messages" fetches one page before the oldest archived message.
+- **Replies and corrections.** Replies use XEP-0461 with a XEP-0428 fallback quote; the quote range is removed from the
+  body only when it covers a `>`-prefixed quote at the very start, so a forged range cannot hide text. Retractions and
+  corrections are idempotent: the ids of every applied correction are remembered so the archive, carbons and room
+  reflections cannot apply one twice.
+- **Contact names.** The roster name wins, then the contact's published nickname, then the vCard name, then the address.
+  Published names are sanitised (control and bidirectional characters removed, length capped) and never written to the
+  roster.
+
+### OMEMO
+
+Legacy OMEMO is pairwise: a message is encrypted once for each device of each recipient.
+
+- **Storage.** `OMEMOStore` (MintzoCore) keeps the identity key pair, registration id, pre-keys, signed pre-key,
+  sessions and known devices with a trust level (`undecided`, `trusted`, `verified`, `compromised`). `OMEMOSignalStores`
+  adapts it to MartinOMEMO's `Signal*StoreProtocol`s, and AES-GCM comes from `MintzoTLS`.
+- **Trust.** A new device key is trusted when first seen unless the contact already has a verified device; then it
+  needs an explicit decision and is excluded from encryption until it gets one. Devices can be trusted, verified or
+  distrusted, and a contact's device can be verified by scanning its `xmpp:` QR code.
+- **Default on.** In a conversation that has no explicit choice, OMEMO is switched on when the contact publishes a
+  device list and the local keys are published. Otherwise the message goes in clear text with a visible notice.
+- **No silent downgrade.** Once a conversation is encrypted, a message that cannot be encrypted fails with a typed,
+  localized reason. Sending it unencrypted is an explicit choice.
+- **Groups.** A room can be encrypted when it is members-only and non-anonymous. Recipients are the union of the owner,
+  admin and member lists and the present occupants' real addresses; members without published keys are reported and the
+  rest still receive the message. Senders are resolved from the nickname to the real address through a stored
+  directory, and a message from a nickname without a known session is never attributed on a guess.
+- **Unreadable messages.** An encrypted message that cannot be decrypted is stored without text and shown as such. It is
+  never acknowledged with a receipt or a marker.
+
+### Calls
+
+```mermaid
+stateDiagram-v2
+    [*] --> ringing
+    ringing --> connecting: accepted
+    connecting --> connected: media flowing
+    connected --> reconnecting: ICE disconnected
+    reconnecting --> connected: restored
+    ringing --> ended
+    connecting --> ended
+    connected --> ended
+    reconnecting --> ended
+    ended --> [*]
 ```
-project.yml            # XcodeGen → Mintzo.xcodeproj (generated, not committed)
-Mintzo/                # SwiftUI app
-Packages/
-  MintzoCore/          # Domain + SQLite (GRDB). Pure Swift: tested on Linux
-  MintzoTLS/           # OpenSSL TLS 1.2/1.3 client engine. Tested on Linux
-  MintzoXMPP/          # Martin + MartinOMEMO + custom modules
-  MintzoCalls/         # Jingle ↔ WebRTC, CallKit
-.github/workflows/     # On-demand CI (workflow_dispatch); release-testflight.yml needs a paid account
-docs/                  # Architecture, XEPs, push plan, sideloading, releasing and licensing, CI budget
-release/               # Export options and entitlements for the TestFlight workflow
-scripts/               # Local utilities
+
+- **Signaling.** `CallSignaling` is the Jingle session manager registered with Martin. It hides Jingle stanzas behind
+  `CallSignalSession`, which emits typed events and converts between Jingle and the SDP strings WebRTC uses.
+- **Call initiation.** An outgoing call sends a Jingle Message Initiation `propose` to the contact's bare address; the
+  first device that answers with `proceed` receives the session. Contacts without support are called directly. Only
+  roster contacts can ring the phone: a proposal from anyone else is dropped, and an unsolicited session from them is
+  refused, because answering would reveal the user's network location.
+- **Media.** `CallSession` owns the peer connection (Unified Plan, rtcp-mux, DTLS-SRTP), the audio track and the camera
+  capture. STUN and TURN servers come from the account's server through XEP-0215; there is no built-in fallback server.
+- **System integration.** `CallKitHost` (one per process) owns the call provider and its delegate, so the system can be
+  told about a call before any account exists. WebRTC audio is manual: it starts when CallKit activates the audio
+  session.
+- **Call log.** Finished and missed calls are written to `call_log` and classified as completed, missed, declined,
+  cancelled, unanswered, failed or answered elsewhere.
+
+### File sharing
+
+An attachment row belongs to a message. A file message has an empty body; the stanza body is the share link.
+
+- **Upload.** `FileTransfer` finds the upload component through service discovery, requests a slot (XEP-0363), uploads
+  the bytes and sends the message with the OOB element, or with an `aesgcm://` link whose key travels inside the OMEMO
+  payload when the conversation is encrypted. Permanent failures fail the message with a typed reason; temporary ones are
+  retried.
+- **Download.** Small pictures and audio from the user's own domain are fetched automatically, but only when the sender
+  is the user, a roster contact or a member of one of the user's rooms. Anything else shows a tap-to-download card.
+  `GuardedDownloader` cancels a transfer the moment it exceeds the size limit and follows redirects only to the same
+  host over HTTPS. Encrypted files are decrypted on arrival and only the plain data is kept.
+- **Picking and capture.** Photos and videos come from the system picker (no photo-library permission is needed) or the
+  camera. Photos are re-encoded, which removes EXIF and GPS metadata. Voice notes are AAC recordings of up to five
+  minutes.
+
+### Notification extension and shared storage
+
+Pushes that arrive while the app is closed carry no content, so a notification service extension turns each one into
+the real alert. Most of its logic is in MintzoCore and MintzoXMPP, where it can be tested on Linux.
+
+- **MintzoCore:** `PushPlanner` (show the newest message, suppress, or keep the generic alert), `ProcessLock` (a file
+  lock that orders work between the two processes), `StorageMigration`, `MintzoDatabase.Role` (`app` owns the schema,
+  `appExtension` only uses it), `CallProposalTracker` and `CallLedger`.
+- **MintzoXMPP:** `PushCatchUp`, a minimal session without presence that connects, reads the newest archive items,
+  decrypts OMEMO with the same stores as the app, stores the messages and reports what is new.
+- **`Mintzo/Shared`:** sources compiled into both targets: `SharedContainer`, `CredentialVault`, `PreviewText`,
+  `DatabaseChangeSignal` (a Darwin notification telling the app to re-read what the extension wrote, since GRDB cannot
+  see another process's writes) and `ExtensionLog`.
+- **App Group.** The app and the extension read and write the same SQLite file and OMEMO state, which live in the App
+  Group container `group.com.denibol.mintzo`. The first launch of a build that has the group moves the existing data into
+  it. The database is closed before the app is suspended, because iOS terminates an app that holds a lock on a SQLite
+  file in a shared container while suspended (`0xdead10cc`). The extension opens the database with a short busy timeout
+  and never creates or migrates the schema.
+- **Keychain.** The extension reads the account password from the Keychain through the app's access group.
+
+### Concurrency
+
+MintzoCore builds in the Swift 6 language mode. The app and MintzoXMPP use the Swift 5 mode with targeted strict
+concurrency, because Martin is not `Sendable`-clean; the library is kept behind the account session actor, which
+publishes domain events through `AsyncStream`s.
+
+### Security model
+
+- Passwords and key material are stored in the Keychain; the database is excluded from backups and protected until the
+  first unlock after a restart.
+- Authentication never happens without TLS; certificates are checked with the server trust policy.
+- Calls ring only for roster contacts. Automatic downloads are limited to trusted senders and bounded in size.
+- Message text that is rendered as links is limited to `http`, `https` and `www.` words, with a bound on the work done
+  for hostile input.
+- The notification extension never logs message text or addresses.
+- Workflows run with read-only repository permissions, pin their tool downloads by checksum and never keep a repository
+  token in the checkout.
+
+## Push notifications
+
+iOS delivers a notification to a closed app only through Apple Push Notification service (APNs). Mintzo follows
+[XEP-0357]: the user's XMPP server publishes to a *push service* whenever there is something to deliver to a device that
+is not connected, and the push service forwards it to APNs. Message content never goes through the push service; the
+device fetches it from the server itself.
+
+### Flow
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant X as XMPP server
+    participant P as Push service
+    participant A as APNs
+    participant N as Notification extension
+    participant U as Mintzo app
+
+    S->>X: message or call proposal
+    Note over X: the account has no active connection
+    X->>P: XEP-0357 publish (node = device token)
+    P->>A: alert with mutable-content
+    A->>N: push
+    N->>X: connect, read the archive (MAM), decrypt OMEMO
+    N->>A: replace the alert, group it, set the badge
+    Note over N: or suppress it, or report a call to CallKit
+    A->>U: user taps the notification
+    U->>U: open the conversation
 ```
 
-## Developing without a Mac
+### Registration
 
-There is no local Xcode. The workflow is:
+Once the server advertises `urn:xmpp:push:0`, the session sends `<enable/>` on every new stream (not on a resumed
+one):
 
-1. **MintzoCore** and **MintzoTLS** are built and tested on Linux with Docker (free):
-   ```sh
-   ./scripts/test-core.sh
-   ./scripts/test-tls.sh
-   ```
-2. Everything else (SwiftUI, Martin, WebRTC) only builds on macOS, so it is built on GitHub Actions (limited macOS minutes; see [`docs/CI-BUDGET.md`](docs/CI-BUDGET.md)).
-3. The resulting unsigned IPA is installed on the iPhone with iLoader + SideStore ([`docs/SIDELOADING.md`](docs/SIDELOADING.md)).
+- the push address is the JID of the push service, taken from the `MintzoPushServiceJID` key of the app's Info.plist
+  (set in `project.yml`); an empty or missing value turns push off;
+- the `node` is the hex-encoded APNs device token;
+- no publish options are sent.
 
-## Limitations of a free Apple account
+Sending the request on every new stream also covers servers that forget registrations. The registration confirmed for
+each account is remembered locally (service and token, no secret) so that it can be removed when the switch in
+Settings goes off, when the token changes or on sign-out, which send `<disable/>`. A request that gets no answer is not
+treated as a refusal and is retried with the next stream.
 
-Push notifications (APNs), App Groups, notification extensions and PushKit need a paid Apple developer account. A build signed with a free Apple ID (the SideStore flow) therefore gets incoming notifications and calls only while the app is active or just moved to the background; the app detects this and says so in Settings → Notifications. Builds signed with a paid account (TestFlight, [`docs/RELEASING.md`](docs/RELEASING.md)) register for push; see [`docs/PUSH.md`](docs/PUSH.md).
+### Requirements on the services
+
+| Service | Requirement |
+|---|---|
+| XMPP server | Supports XEP-0357 (for example Prosody's `mod_cloud_notify` or ejabberd's `mod_push`), keeps a message archive (XEP-0313) for the account and its rooms, and archives Jingle Message Initiation messages if calls with the app closed are wanted. |
+| Push service | An XMPP component the user's server can reach with server-to-server connections. It accepts XEP-0357 publications whose node is a device token and sends an APNs alert marked `mutable-content` (`apns-push-type: alert`, topic = the app's bundle ID) without any message content. |
+
+Pointing the app at another push service is a matter of changing `MintzoPushServiceJID`. The push service sees which
+server notifies which device and when, and nothing else; the alert it sends has no sender, text or conversation.
+
+### What the device does with a push
+
+The extension is given about 30 seconds in a separate process with a small memory budget. Its run:
+
+1. Opens the shared database, reads the account and its password, and runs `PushCatchUp`: a minimal session without
+   presence (so the server does not mark the account as online) that reads the newest items from the stored archive
+   position, decrypts OMEMO and stores the messages. It gives up after 17 seconds, and a watchdog at 24 seconds delivers
+   the generic alert if anything is stuck.
+2. `PushPlanner` chooses one of three results:
+   - **show**: the newest message becomes the alert, titled with the conversation or contact, with the text as the body
+     (only when message previews are on; otherwise a neutral text), grouped by `threadIdentifier` per conversation and
+     carrying the conversation address so a tap opens that chat. Up to five earlier items from other conversations are
+     posted as local notifications with their own threads.
+   - **suppress**: there is nothing new to show (a typing state, a receipt, a message already seen, a muted
+     conversation), so the alert is dropped.
+   - **generic**: the catch-up could not finish (no network, the app is synchronizing, a decryption failure), so the
+     generic alert stays.
+3. Sets the app icon badge from the shared database: unread incoming messages in conversations that are not muted. The
+   app keeps the same number up to date while it runs.
+
+Dropping an alert requires the `com.apple.developer.usernotifications.filtering` entitlement on the extension, which
+Apple grants on request. The Info.plist key `MintzoCanSuppress` of the extension enables the behavior; without the
+entitlement an extension can rewrite an alert but not drop it, and the generic alert is the worst case.
+
+The app and the extension can be alive at the same time (the app in the foreground when a push arrives). A file lock
+orders the OMEMO decryption between them so a message is decrypted once, the app waits at most 8 seconds for it, and
+alerts that arrive through push while the app is active are not shown.
+
+### Group chats
+
+A room's message reaches a member who is not in the room as a message to the member's bare address, and the server
+counts a group message with a body as worth a push. The extension then reads what the rooms said since the app last
+looked:
+
+- **Which rooms.** Rooms the app joins automatically and that are not muted, the ten most recently active.
+- **How.** A MAM query addressed to the room, without joining it (joining would show the user as present and cost time),
+  starting after the newest archive id stored for that room, with at most 30 items per page, three pages and 5 seconds
+  per room.
+- **What is stored.** A gap-free prefix of the room's history, in order, because the app resumes a room from its newest
+  stored message and would skip a gap for good. The first message that cannot be stored (for example an OMEMO message that
+  cannot be decrypted yet) stops that room. A message is reported only when it is new, incoming, unread and at most ten
+  minutes old.
+- **Trust.** Only items the room itself archived under its own address are used. The account archive never yields group
+  messages, because anyone can claim to be a room.
+- **Alert.** The title is the room's name and the body is `nickname: text` (or the neutral preview text).
+
+Reading a room's archive without joining requires the room to allow it, which members-only rooms do.
+
+### Calls with the app closed
+
+1. The caller sends a Jingle Message Initiation `propose`. The server sees a message for an account without an active
+   connection and publishes a push.
+2. The extension reads the newest archive items and looks for a `propose` from a roster contact that is less than
+   75 seconds old and that nobody has retracted, answered or rejected since. It does this before anything else, so the
+   phone rings while the caller is still waiting.
+3. With the filtering entitlement, the extension calls `CXProvider.reportNewIncomingVoIPPushPayload`. The system starts
+   the app and delivers the payload to PushKit (`CallPushRegistry`), which reports the call to CallKit immediately, as
+   PushKit requires. `CallLedger` prevents ringing twice for one call.
+4. `AppLaunch.wakeForCall` brings the account up in the window-less launch, waits up to 20 seconds for the connection and
+   hands the call to `CallManager`, which opens a responder session through the same checks as a live proposal and sends
+   `proceed` when the user answers. If the proposal was retracted or answered from another device, the archive shows it
+   and the call is ended.
+5. After the call, the usual 20 second grace period applies and the connection is dropped.
+
+The app declares `UIBackgroundModes: [audio, voip]`: `audio` keeps the app alive during a call and `voip` lets the
+system start it for a call the extension reports.
+
+### Limits
+
+- **Archive.** The extension reads the archive, so a server that does not store Jingle Message Initiation messages will
+  not ring the phone. Mintzo adds a storage hint to the proposals and retractions it sends; calls from other clients
+  depend on the server's archive policy.
+- **Rate limiting.** Push services commonly limit pushes per token (about one every 20 seconds), so a call push that
+  closely follows a message push can be dropped; the app catches up when it is opened.
+- **Muting.** Muting a conversation in the app silences local alerts only. The server cannot tell the push service which
+  conversation a push concerns; the extension drops the alert when the entitlement is present.
+- **Keychain.** After a restart and before the first unlock, the password cannot be read, so neither the extension nor the
+  app can connect and the generic alert is shown.
+- **Microphone.** A launch in the background cannot show the permission prompt; the permission is requested the first
+  time the app rings or places a call with the app open.
+- **Extension budget.** iOS ends an extension that exceeds its memory or time. The generic alert is then shown and
+  nothing is lost: the app catches up with MAM when opened.
+- **App Group.** After a build with the App Group has moved the data into it, an older build without the group starts
+  with empty storage and without the OMEMO keys, so its devices would look new to every contact. Do not alternate
+  between builds with and without the group on the same device and account.
+
+## Building
+
+### Requirements
+
+| Task | Needs |
+|---|---|
+| Build the app | macOS with Xcode 26 or later (iOS 26 SDK; the deployment target is iOS 26.0) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) |
+| Run the Linux tests | Docker |
+
+The Xcode project is generated from the specifications and is not checked in:
+
+```sh
+brew install xcodegen
+xcodegen generate --spec project.yml                 # app
+xcodegen generate --spec project-notifications.yml   # app and notification service extension
+open Mintzo.xcodeproj
+```
+
+`project.yml` produces an app with no entitlements, which runs with a free Apple developer team. The notification
+extension, push registration, the App Group and PushKit need capabilities that exist only in the paid Apple Developer
+Program, so they are built from `project-notifications.yml` together with the entitlements in `release/`.
+
+### Tests
+
+The pure-Swift packages are tested in a Linux container; the commands need nothing but Docker:
+
+```sh
+./scripts/test-core.sh   # MintzoCore
+./scripts/test-tls.sh    # MintzoTLS, against openssl s_server
+```
+
+MintzoXMPP, MintzoCalls and the app depend on Apple frameworks (Martin and WebRTC) and are built on macOS.
+
+### Dependencies
+
+| Dependency | Version | Used for |
+|---|---|---|
+| [Martin](https://github.com/tigase/Martin) | 3.2.4 | XMPP protocol library |
+| [MartinOMEMO](https://github.com/tigase/MartinOMEMO) | 2.2.3 | OMEMO (legacy) |
+| [libsignal](https://github.com/tigase/libsignal) | 1.0.0 | Signal protocol, linked statically |
+| [GRDB.swift](https://github.com/groue/GRDB.swift) | 7.12.1 or later | SQLite access |
+| [OpenSSL-Package](https://github.com/krzyzanowskim/OpenSSL-Package) | 3.6.5000 | TLS (embedded framework) |
+| [WebRTC](https://github.com/stasel/WebRTC) | 159.0.0 | Audio and video (embedded framework) |
+
+Versions are pinned so that builds are reproducible.
+
+## Continuous integration
+
+The workflows in `.github/workflows` run only on demand (the compile check on pushes to `check/**` branches), because
+macOS runners are metered. All of them have read-only repository permissions and none of them writes to the repository.
+
+| Workflow | Trigger | Purpose |
+|---|---|---|
+| **Build IPA** | Manual | Builds an unsigned IPA of the app |
+| **Compile check** | Push to `check/**` | Compiles the app with the notification extension, unsigned, and reports errors |
+| **Release to TestFlight** | Manual | Signs, exports and uploads a build to TestFlight |
+| **Test core (Linux)** | Manual | Runs the MintzoCore tests on an Ubuntu runner |
+
+### Build IPA
+
+Manual run with two inputs: the runner label (`xcode-27` for Xcode 27, or `macos-26` for Xcode 26.x) and the build
+configuration (`Release` or `Debug`). The job:
+
+1. Checks out the repository without keeping a token (`persist-credentials: false`), because the build runs third-party
+   package code.
+2. Prints the toolchain versions.
+3. Installs XcodeGen 2.49.1, verifying the downloaded archive against a pinned SHA-256 digest.
+4. Generates the project with `xcodegen generate --spec project.yml`.
+5. Restores the Swift package cache (`.build/SourcePackages`) and resolves packages.
+6. Archives the app for the device SDK with code signing disabled (`CODE_SIGNING_ALLOWED=NO`).
+7. Packages `Payload/Mintzo.app` into `Mintzo-unsigned.ipa` and writes a job summary that lists the embedded
+   frameworks.
+8. On failure, prints the compiler errors.
+9. Uploads the artifacts `Mintzo-unsigned-ipa` and `xcodebuild-log`, kept for three days.
+
+The IPA is unsigned and must be re-signed before installation, for example with a personal Apple ID through a
+re-signing tool. A build signed that way has no push, App Group or PushKit capabilities.
+
+### Compile check
+
+Pushing a `check/**` branch builds `project-notifications.yml` unsigned for the device SDK, so compile errors in the
+app and the extension appear without a signed build. The result is the last lines of the job log (the error summary is
+printed last), the job summary, up to ten error annotations and the `compile-result` artifact (summary and full
+`xcodebuild` log, kept for three days).
+
+### Release to TestFlight
+
+Manual run that builds, signs and uploads the app to TestFlight. Inputs: `runner`, `marketing_version` (empty = the
+value in `project.yml`), `build_number` (empty = the run number, which must grow with every upload), `push` (adds the
+`aps-environment` entitlement, on by default) and `notifications` (builds with the notification extension; needs the
+App Group and the extension's App ID and provisioning profile, off by default).
+
+Repository secrets:
+
+| Secret | Purpose |
+|---|---|
+| `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_API_KEY` | App Store Connect API key used for signing and upload; the key is written to disk only for the upload step |
+| `APPLE_TEAM_ID` | Developer team |
+| `DIST_CERT_P12`, `DIST_CERT_PASSWORD`, `DIST_PROFILE` | Optional distribution certificate and provisioning profile for manual signing |
+| `DIST_PROFILE_NSE` | Provisioning profile of the notification extension (with `notifications`) |
+
+Without the `DIST_*` secrets, signing is managed in the cloud through the API key. Manual signing is the alternative
+when the certificate's common name contains accented characters, because Xcode's cloud signing then produces a
+signature that does not satisfy its own designated requirement and the upload fails with error 90035.
+
+### Test core (Linux)
+
+Runs the MintzoCore suite on an Ubuntu runner in the `swift:6.1` container. The same suite runs locally with
+`./scripts/test-core.sh`.
+
+## Tips
+
+The app is free. Two optional consumable in-app purchases, a small "coffee" and a larger "star"
+(`com.denibol.mintzo.donation.coffee` and `com.denibol.mintzo.donation.star`), can be bought any number of times and
+unlock nothing. A badge with the number of each in Settings and in the profile is kept locally; nothing about tips is
+sent to contacts or servers. Consumables cannot be restored, so each purchase is stored as an iCloud Keychain item, which
+survives reinstalling and follows the user between devices. `DonationLedger` counts each StoreKit transaction once and
+treats a refund as final.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, how to run the tests, the
+code and commit conventions, and how to add support for an XMPP extension.
+
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md), not in public issues.
+
+## Licenses
+
+Mintzo is licensed under the [GNU Affero General Public License, version 3](LICENSE). It builds on the following
+components, whose licenses are also listed in the app under Settings → About.
+
+| Component | License |
+|---|---|
+| Martin | AGPL-3.0 |
+| MartinOMEMO | GPL-3.0 |
+| libsignal (Tigase) | GPL-3.0 |
+| GRDB.swift | MIT |
+| OpenSSL | Apache-2.0 |
+| WebRTC | BSD-3-Clause |
+| XcodeGen (build time only) | MIT |

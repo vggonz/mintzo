@@ -1,6 +1,6 @@
-# Mintzo with the notification service extension (docs/PUSH.md). The extension needs the App Group and its own App ID
-# and profile, so it only exists in the builds made from this spec: project.yml stays free of it and keeps producing
-# the app that the sideloaded and the plain TestFlight builds use.
+# Mintzo with the notification service extension (see "Push notifications" in the README). The extension needs the App
+# Group and its own App ID and profile, so it only exists in the builds made from this spec: project.yml stays free of
+# it and produces the app that needs no special capabilities.
 include:
   - project.yml
 
