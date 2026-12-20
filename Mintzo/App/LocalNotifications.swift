@@ -108,6 +108,9 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
         let jid = response.notification.request.content.userInfo[NotificationKeys.jid] as? String
         nonisolated(unsafe) let finish = completionHandler
         Self.onMain { [self] in
+            // A tap brings the app to the foreground, but the window is not active yet (that is when the database is
+            // picked up again), and opening the chat needs it now.
+            MintzoDatabase.resumeAll()
             if let jid { open(jid) }
             finish()
         }

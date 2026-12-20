@@ -32,4 +32,10 @@ All notable changes to this project are documented in this file. The format foll
 - Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet
   reviewed.
 
+### Fixed
+
+- Tapping a notification after the app had been in the background for a while could show "Database is suspended" and
+  leave an empty screen with a spinner. The database is now resumed when the notification is tapped, and an action that
+  still meets it suspended is retried.
+
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

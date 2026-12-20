@@ -317,7 +317,9 @@ final class AppModel {
 
     func openConversation(jid: String, title: String?, kind: ConversationKind) async -> Conversation? {
         do {
-            return try await store.conversation(accountId: accountId, jid: jid, kind: kind, title: title)
+            return try await DatabaseResume.retrying {
+                try await store.conversation(accountId: accountId, jid: jid, kind: kind, title: title)
+            }
         } catch is CancellationError {
             return nil
         } catch {
@@ -670,7 +672,7 @@ final class AppModel {
 
     private func perform(_ work: () async throws -> Void) async {
         do {
-            try await work()
+            try await DatabaseResume.retrying(work)
         } catch is CancellationError {
             return
         } catch {
