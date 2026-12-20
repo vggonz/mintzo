@@ -104,8 +104,10 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # Keeps a call going (and its audio) while the app is in the background, and lets the system start the app for
-        # a call the notification extension reports (CallKit and PushKit; no VoIP push server is involved).
-        UIBackgroundModes: [audio, voip]
+        # a call the notification extension reports (CallKit and PushKit; no VoIP push server is involved). "fetch" lets
+        # iOS start the app now and then to catch up with what push did not deliver (see BackgroundRefresh).
+        UIBackgroundModes: [audio, voip, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.denibol.mintzo.refresh]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

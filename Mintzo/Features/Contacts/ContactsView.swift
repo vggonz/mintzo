@@ -79,7 +79,6 @@ struct ContactsView: View {
                 }
             }
             .listStyle(.plain)
-            .showsTabBarWhenRoot()
             .navigationTitle("Contacts")
             .searchable(text: $searchText, prompt: Text("Search contacts"))
             .toolbar {
@@ -121,7 +120,6 @@ struct ContactsView: View {
                 Text("\(contact.displayName) will no longer see your presence and you won't see theirs.")
             }
         }
-        .tabBarHiddenByScreens()
     }
 
     // Same avatar size and insets as a conversation row, so both lists have the same rhythm.

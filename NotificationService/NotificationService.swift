@@ -77,22 +77,8 @@ final class NotificationService: UNNotificationServiceExtension {
         let notices = outcome?.notices ?? []
         if !notices.isEmpty { DatabaseChangeSignal.post() }
 
-        let showsPreview = SharedSettings.showsNotificationPreviews
-        var titles: [String: String] = [:]
-        var plans: [NotificationPlan] = []
-        for notice in notices {
-            let jid = notice.conversationJid
-            if (try? await store.isConversationMuted(accountId: accountId, jid: jid)) == true { continue }
-            if titles[jid] == nil {
-                titles[jid] = (try? await store.notificationTitle(accountId: accountId, jid: jid)) ?? jid
-            }
-            plans.append(
-                NotificationPlan(
-                    conversationJid: jid, title: titles[jid] ?? jid, senderNick: notice.senderNick,
-                    body: NotificationBody(
-                        text: notice.body, isUnreadable: notice.isUnreadable, attachmentKind: notice.attachmentKind,
-                        showsPreview: showsPreview)))
-        }
+        var plans = await NoticePlans.make(
+            from: notices, store: store, accountId: accountId, showsPreview: SharedSettings.showsNotificationPreviews)
         // A call the phone is not going to ring for is announced, as the newest thing there is. Muting a chat does not
         // silence its calls: the other side is waiting.
         if let outcome, let call = outcome.call, !outcome.callHandled {
@@ -137,21 +123,9 @@ final class NotificationService: UNNotificationServiceExtension {
         let center = UNUserNotificationCenter.current()
         for plan in plans {
             let content = UNMutableNotificationContent()
-            apply(plan, to: content)
+            NoticePlans.apply(plan, to: content)
             try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
-    }
-
-    fileprivate static func apply(_ plan: NotificationPlan, to content: UNMutableNotificationContent) {
-        content.title = plan.title
-        content.body = PreviewText.notificationText(for: plan.body, senderNick: plan.senderNick)
-        content.threadIdentifier = plan.threadIdentifier
-        content.categoryIdentifier = NotificationKeys.category
-        // Completes the stack's "N more messages from …" line (see the category the app registers).
-        content.summaryArgument = plan.title
-        var info = content.userInfo
-        info[NotificationKeys.jid] = plan.conversationJid
-        content.userInfo = info
     }
 
     private static var appInfo: XMPPAccountSession.AppInfo {
@@ -231,7 +205,7 @@ private final class PendingPush: @unchecked Sendable {
             if let badge { base.badge = NSNumber(value: badge) }
             content = base
         case .show(let latest, _, let badge):
-            NotificationService.apply(latest, to: base)
+            NoticePlans.apply(latest, to: base)
             base.badge = NSNumber(value: badge)
             content = base
         }

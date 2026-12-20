@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
     @State private var confirmsSignOut = false
     @State private var alertsDenied = false
+    @State private var refreshDenied = false
     private let donations = DonationStore.shared
 
     private var appVersion: String {
@@ -162,6 +163,14 @@ struct SettingsView: View {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                             }
                         }
+                        if refreshDenied {
+                            Text("Background App Refresh is off for Mintzo, or Low Power Mode is on. While that lasts, iOS can't wake Mintzo to catch up on messages that push didn't deliver.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Button("Open Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                            }
+                        }
                     }
                     Text("Mintzo notifies you of new messages while it is open. With push notifications on, your server also tells Mintzo's push server that a message arrived (never who sent it or what it says), so iOS can alert you while Mintzo is closed. That alert is generic.")
                         .font(.subheadline)
@@ -203,6 +212,7 @@ struct SettingsView: View {
             .task(id: scenePhase) {
                 let settings = await UNUserNotificationCenter.current().notificationSettings()
                 alertsDenied = settings.authorizationStatus == .denied
+                refreshDenied = UIApplication.shared.backgroundRefreshStatus == .denied
             }
             .confirmationDialog("Sign out of \(model.myJid)?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await launch.signOut() } }

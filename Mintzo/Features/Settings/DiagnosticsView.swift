@@ -101,7 +101,7 @@ struct DiagnosticsView: View {
                 }
             }
 
-            if SharedContainer.isShared {
+            if SharedContainer.isShared || !extensionLog.isEmpty {
                 Section {
                     if extensionLog.isEmpty {
                         Text("Nothing logged yet.").foregroundStyle(.secondary)
@@ -112,7 +112,7 @@ struct DiagnosticsView: View {
                 } header: {
                     Text("Extensions")
                 } footer: {
-                    Text("What the extensions did when a push arrived or something was shared. They never record messages or passwords, and the log is trimmed when it grows.")
+                    Text("What the extensions did when a push arrived or something was shared, and what each background refresh found. They never record messages or passwords, and the log is trimmed when it grows.")
                 }
 
                 Section {

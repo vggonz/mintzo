@@ -63,6 +63,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         AppLaunch.shared.installNotificationDelegate()
+        BackgroundRefresh.register()
         CallPushRegistry.shared.start()
         RemotePush.shared.registerIfWanted()
         return true

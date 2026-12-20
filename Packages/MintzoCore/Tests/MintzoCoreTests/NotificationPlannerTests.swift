@@ -62,6 +62,16 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(PushPlanner.decide(news: [], fetched: true, canSuppress: false, badge: 2), .generic(badge: 2))
     }
 
+    func testBackgroundRefreshShowsTheNewestAlertsInOrder() {
+        let few = [plan("1"), plan("2")]
+        XCTAssertEqual(PushPlanner.backgroundAlerts(news: few), few)
+        XCTAssertEqual(PushPlanner.backgroundAlerts(news: []), [])
+        let many = (1...10).map { plan("\($0)") }
+        XCTAssertEqual(
+            PushPlanner.backgroundAlerts(news: many), (5...10).map { plan("\($0)") })
+        XCTAssertEqual(PushPlanner.backgroundAlerts(news: many).count, PushPlanner.maxEarlier + 1)
+    }
+
     func testFailedFetchLeavesTheServersAlertAndTheBadgeAlone() {
         XCTAssertEqual(PushPlanner.decide(news: [], fetched: false, canSuppress: true, badge: 2), .generic(badge: nil))
         XCTAssertEqual(PushPlanner.decide(news: [plan("1")], fetched: false, canSuppress: false, badge: 2), .generic(badge: nil))

@@ -174,6 +174,7 @@ final class AppLaunch {
         grace.cancel()
         isCallActive = false
         model.stopObserving()
+        BackgroundRefresh.cancel()
         // The server keeps pushing to this phone until told otherwise. A deleted account has nothing left to tell.
         if unregistersPush { await session.removePushRegistration() }
         await session.stop()
@@ -242,6 +243,7 @@ final class AppLaunch {
             session.setAppActive(true)
         case .background:
             isInBackground = true
+            BackgroundRefresh.schedule()
             // A call keeps the connection up (the audio background mode keeps the app running), and so does
             // taking over the calls a push announced.
             guard !isCallActive, !isWakingForCall else { return }
@@ -316,6 +318,64 @@ final class AppLaunch {
         calls.adoptPushedCalls()
         // Opening the sessions takes a moment, and the connection has to be there for them.
         try? await Task.sleep(for: .seconds(2))
+    }
+
+    // MARK: Background refresh
+
+    /// Catches up with the archive while iOS has the app awake in the background, and announces what is new with local
+    /// notifications. Returns whether the run went through (finding nothing new counts).
+    func catchUpInBackground() async -> Bool {
+        // In the foreground the live session already shows everything; with a connection up in the background (a call,
+        // or the grace period) it reads what arrives.
+        guard UIApplication.shared.applicationState != .active, !liveSessionOwnsDatabase else { return true }
+        defer { releaseDatabaseInBackground() }
+        do {
+            try SharedContainer.prepare()
+            MintzoDatabase.resumeAll()
+            let store = try self.store ?? ChatStore(database: try MintzoDatabase.open(at: SharedContainer.databaseURL))
+            self.store = store
+            guard let account = try await store.accounts().first(where: \.isEnabled), let accountId = account.id else {
+                ExtensionLog.add("refresh: no account is signed in")
+                BackgroundRefresh.cancel()
+                return true
+            }
+            guard let password = CredentialVault.password(for: account.jid) else {
+                ExtensionLog.add("refresh: the password is not available (device locked since start?)")
+                return true
+            }
+            let catchUp = PushCatchUp(
+                accountId: accountId, jid: account.jid, password: password, store: store,
+                lockURL: SharedContainer.omemoLockURL, appInfo: Self.appInfo, log: { ExtensionLog.add("refresh: \($0)") })
+            // A call found minutes or hours late would not ring any more, so none is handed over.
+            let outcome = try await catchUp.run(timeout: 20)
+            ExtensionLog.add("refresh: \(outcome.notices.count) new message(s)")
+            // The app's own setting: the notification extension's copy is empty in builds without the App Group.
+            let plans = await NoticePlans.make(
+                from: outcome.notices, store: store, accountId: accountId,
+                showsPreview: Preferences.showsNotificationPreviews)
+            let badge = try? await store.unreadBadgeCount(accountId: accountId)
+            await notifications.announce(PushPlanner.backgroundAlerts(news: plans), badge: badge)
+            return true
+        } catch {
+            let reason = (error as? PushCatchUp.Failure)?.description ?? String(describing: type(of: error))
+            ExtensionLog.add("refresh: failed (\(reason))")
+            return false
+        }
+    }
+
+    /// Lets go of the database when the app is in the background: iOS kills a process it suspends holding a lock on a
+    /// database in the shared container. Not when the app came back to the foreground in the meantime.
+    func releaseDatabaseInBackground() {
+        // A call, a wake for one, or a connection in its grace period keep using the database; `suspendConnection`
+        // lets go of it when they are over.
+        guard UIApplication.shared.applicationState != .active, !liveSessionOwnsDatabase else { return }
+        MintzoDatabase.suspendAll()
+    }
+
+    private var liveSessionOwnsDatabase: Bool {
+        if isCallActive || isWakingForCall { return true }
+        guard case .ready(let model) = phase, let session = model.session else { return false }
+        return session.status.isConnected || session.status.isWorking
     }
 
     // MARK: Helpers

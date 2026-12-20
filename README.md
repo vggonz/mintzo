@@ -41,7 +41,8 @@ implements.
   videos, files, text and links: pick a contact or a group, add an optional note and send. Recent conversations appear
   as direct share suggestions.
 - **Push notifications.** Message text, per-conversation grouping and an unread badge produced on the device by a
-  notification service extension, so message content never reaches a push service.
+  notification service extension, so message content never reaches a push service. A background refresh catches up on
+  what push did not deliver.
 - **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking and optional sharing of
   the local time.
 - **Account management.** In-band registration, password change, account deletion and message archive preferences.
@@ -200,7 +201,8 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   session in the clear. In-band registration applies the same rule.
 - **Lifecycle.** Moving to the background sends Client State Indication `inactive`, keeps the socket for about
   20 seconds in a UIKit background task and then drops only the TCP connection, which keeps the stream resumable.
-  Background delivery is handled by [push notifications](#push-notifications).
+  Background delivery is handled by [push notifications](#push-notifications) and the
+  [background refresh](#background-refresh).
 - **Diagnostics.** A short in-memory connection log (latest 300 entries, empty at every launch, never containing stanzas
   or credentials) is available under Settings → About → Diagnostics, together with self-checks of the native
   dependencies and, for link previews, the site each request went to and how it ended (an HTTP status, a refusal reason
@@ -537,8 +539,36 @@ Reading a room's archive without joining requires the room to allow it, which me
    and the call is ended.
 5. After the call, the usual 20 second grace period applies and the connection is dropped.
 
-The app declares `UIBackgroundModes: [audio, voip]`: `audio` keeps the app alive during a call and `voip` lets the
-system start it for a call the extension reports.
+The app declares `UIBackgroundModes: [audio, voip, fetch]`: `audio` keeps the app alive during a call, `voip` lets the
+system start it for a call the extension reports and `fetch` allows the [background refresh](#background-refresh).
+
+### Background refresh
+
+Push does not guarantee delivery: APNs keeps only the newest push for a device that is offline, push services limit
+pushes per token, and the extension gives up after 17 seconds. As a safety net the app also schedules a background app
+refresh (`BGAppRefreshTask` with the identifier `com.denibol.mintzo.refresh`, declared in
+`BGTaskSchedulerPermittedIdentifiers`):
+
+1. When the app moves to the background with an account open, `BackgroundRefresh` asks iOS for a refresh no earlier
+   than 15 minutes later. Each run schedules the next one before it does anything else, and signing out cancels the
+   request.
+2. A run does nothing if the app is active or already connected. Otherwise it runs the same `PushCatchUp` as the
+   extension, from the same stored archive position, so a message the extension already announced is not new again, and
+   the shared file lock orders the OMEMO decryption between the two. It gives up after 20 seconds, inside the roughly 30
+   that the system grants.
+3. What it finds becomes local notifications through `NoticePlans`, the code the extension uses too, so titles, threads,
+   the previews setting and muting behave the same: the newest six with sound, and the unread badge. Call proposals are
+   ignored, because one found minutes or hours later must not ring.
+4. Each run adds one `refresh:` line to the extension log (Settings, Diagnostics, Extensions) with its outcome and never
+   any message text. The section is also shown in builds without the App Group, which have no push but can still be
+   refreshed.
+5. If the system ends a run early, the work is cancelled and the shared database is released before the task is
+   completed, because iOS terminates a process that is suspended while it holds a lock on that database.
+
+iOS decides when and how often a refresh runs, based on how the app is used and on the state of the device. It does not
+run in Low Power Mode, when Background App Refresh is off for Mintzo (Settings then shows a hint with a shortcut to the
+iOS settings) or after the app was force-quit from the app switcher. It cannot be triggered on demand without a debugger
+attached, so the log is the way to check that it ran.
 
 ### Limits
 
@@ -546,7 +576,8 @@ system start it for a call the extension reports.
   not ring the phone. Mintzo adds a storage hint to the proposals and retractions it sends; calls from other clients
   depend on the server's archive policy.
 - **Rate limiting.** Push services commonly limit pushes per token (about one every 20 seconds), so a call push that
-  closely follows a message push can be dropped; the app catches up when it is opened.
+  closely follows a message push can be dropped; the app catches up when it is opened, or earlier in a
+  [background refresh](#background-refresh).
 - **Muting.** Muting a conversation in the app silences local alerts only. The server cannot tell the push service which
   conversation a push concerns; the extension drops the alert when the entitlement is present.
 - **Keychain.** After a restart and before the first unlock, the password cannot be read, so neither the extension nor the

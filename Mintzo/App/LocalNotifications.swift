@@ -1,3 +1,4 @@
+import MintzoCore
 import UserNotifications
 
 /// Notifications for messages: local ones while the app is running, and the alerts the push server sends otherwise.
@@ -41,6 +42,18 @@ final class LocalNotifications: NSObject, UNUserNotificationCenterDelegate {
         content.categoryIdentifier = NotificationKeys.category
         content.userInfo = [NotificationKeys.jid: jid]
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    /// Alerts for messages a background refresh found in the archive, worded as the notification extension words them,
+    /// and the icon badge. Returns once iOS has them all, so a process about to be suspended does not drop any.
+    func announce(_ plans: [NotificationPlan], badge: Int?) async {
+        for plan in plans {
+            let content = UNMutableNotificationContent()
+            NoticePlans.apply(plan, to: content)
+            content.sound = .default
+            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+        if let badge { try? await center.setBadgeCount(badge) }
     }
 
     /// Removes what is still on the lock screen or in the notification center for a conversation the user has just opened.

@@ -16,6 +16,9 @@ All notable changes to this project are documented in this file. The format foll
 - Push notifications through XEP-0357, with a notification service extension that provides the message text,
   per-conversation grouping and the unread badge.
 - Group notifications read from the room archives without joining the rooms.
+- Background app refresh: iOS can wake the app now and then to catch up on messages that push did not deliver, with local
+  notifications and a `refresh:` line in the extension log. It follows the system Background App Refresh setting, and
+  Settings shows a hint when that is off.
 - Share extension: Mintzo appears in the share sheet of other apps for images, videos, files, text and links, sends to
   a chosen contact or group directly or queues the content for the app, and donates direct share suggestions.
 - Full-screen viewer for pictures and videos with zoom, a drag-down gesture to close it, and sharing or saving to Photos.

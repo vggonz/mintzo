@@ -84,6 +84,12 @@ public enum PushPlanner {
         let earlier = Array(news.dropLast().suffix(maxEarlier))
         return .show(latest: latest, earlier: earlier, badge: badge)
     }
+
+    /// What a background refresh shows. No push is there to be rewritten, so each new message is an alert of its own;
+    /// when there are many only the newest are shown (the icon badge still counts them all).
+    public static func backgroundAlerts(news: [NotificationPlan]) -> [NotificationPlan] {
+        Array(news.suffix(maxEarlier + 1))
+    }
 }
 
 /// A room the notification extension reads the archive of.
