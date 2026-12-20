@@ -117,17 +117,20 @@ final class MintzoVCardModule: XmppModuleBase, XmppModule {
         return ContactCard.isValidBirthday(date) ? date : ""
     }
 
-    /// The picture inside a card, when it holds one.
-    static func photo(in root: Element, format: Format) -> Data? {
+    /// The pictures inside a card, in the order it lists them. Photos that are not embedded are left out.
+    static func photos(in root: Element, format: Format) -> [Data] {
         switch format {
         case .temp:
-            guard let encoded = root.findChild(name: "PHOTO")?.findChild(name: "BINVAL")?.value else { return nil }
-            return Data(base64Encoded: encoded.filter { !$0.isWhitespace })
+            return root.getChildren(name: "PHOTO").compactMap { photo in
+                guard let encoded = photo.findChild(name: "BINVAL")?.value else { return nil }
+                return Data(base64Encoded: encoded.filter { !$0.isWhitespace })
+            }
         case .v4:
-            guard let uri = root.findChild(name: "photo")?.findChild(name: "uri")?.value,
-                uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ",")
-            else { return nil }
-            return Data(base64Encoded: String(uri[uri.index(after: comma)...]).filter { !$0.isWhitespace })
+            return root.getChildren(name: "photo").compactMap { photo in
+                guard let uri = photo.findChild(name: "uri")?.value, uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ",")
+                else { return nil }
+                return Data(base64Encoded: String(uri[uri.index(after: comma)...]).filter { !$0.isWhitespace })
+            }
         }
     }
 

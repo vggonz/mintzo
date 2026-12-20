@@ -72,11 +72,20 @@ struct ContactProfileView: View {
     @ViewBuilder
     private var availabilityLine: some View {
         if let presence {
-            HStack(spacing: 6) {
-                Circle().fill(presence.availability.color).frame(width: 9, height: 9)
-                Text(verbatim: presence.status ?? presence.availability.localizedText)
-                    .font(.subheadline)
-                    .multilineTextAlignment(.center)
+            VStack(spacing: 2) {
+                HStack(spacing: 6) {
+                    Circle().fill(presence.availability.color).frame(width: 9, height: 9)
+                    Text(verbatim: presence.status ?? presence.availability.localizedText)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.center)
+                }
+                if presence.idleSince != nil {
+                    TimelineView(.everyMinute) { context in
+                        if let seen = presence.lastSeenText(now: context.date) {
+                            Text(verbatim: seen).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
         } else if !model.isDemo {
             Text("Offline").font(.subheadline).foregroundStyle(.secondary)

@@ -28,7 +28,8 @@ implements.
   deletion, emoji reactions, drafts, full-text message search, tappable links, optional link previews, quoted
   messages and a conversation with oneself for notes between devices.
 - **Group chat.** Join, create and bookmark rooms; browse the public rooms of a group chat service by its address;
-  direct invitations; member and room administration; moderation of other people's messages where the room allows it.
+  room pictures; direct invitations; member and room administration; moderation of other people's messages where the
+  room allows it.
 - **End-to-end encryption.** OMEMO in one-to-one chats and in groups, switched on by default whenever the other side
   can receive it. Trust on first use with *blind trust before verification*, fingerprint verification by QR code, and
   management of the account's devices.
@@ -43,8 +44,8 @@ implements.
 - **Push notifications.** Message text, per-conversation grouping and an unread badge produced on the device by a
   notification service extension, so message content never reaches a push service. A background refresh catches up on
   what push did not deliver.
-- **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking and optional sharing of
-  the local time.
+- **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking, optional sharing of
+  the local time and, also optional and off by default, of the time since the user last had the app open.
 - **Account management.** In-band registration, password change, account deletion and message archive preferences.
 - **Languages.** English and Spanish are the reference translations. The interface is also translated into Arabic,
   Basque, Chinese (Simplified and Traditional), Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hebrew,
@@ -64,8 +65,8 @@ implements.
 | Discovery | [XEP-0030] Service Discovery, [XEP-0115] Entity Capabilities, [XEP-0163] Personal Eventing Protocol |
 | Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions, [XEP-0393] Message Styling (block quotes) |
 | Message actions | [XEP-0308] Last Message Correction, [XEP-0424] Message Retraction, [XEP-0425] Message Moderation, [XEP-0428] Fallback Indication, [XEP-0444] Message Reactions, [XEP-0461] Message Replies, [XEP-0334] Message Processing Hints |
-| Contacts | RFC 6121 roster and presence, [XEP-0237] Roster Versioning, [XEP-0191] Blocking Command, [XEP-0084] User Avatar, [XEP-0054] and [XEP-0292] vCards, [XEP-0172] User Nickname, [XEP-0202] Entity Time |
-| Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0059] Result Set Management (paging through the rooms of a service), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers |
+| Contacts | RFC 6121 roster and presence, [XEP-0237] Roster Versioning, [XEP-0191] Blocking Command, [XEP-0084] User Avatar, [XEP-0054] and [XEP-0292] vCards, [XEP-0172] User Nickname, [XEP-0202] Entity Time, [XEP-0319] Last User Interaction in Presence |
+| Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0059] Result Set Management (paging through the rooms of a service), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers, [XEP-0486] MUC Avatars (with the room's `vcard-temp` picture) |
 | Encryption | [XEP-0384] OMEMO Encryption (version 0.3, namespace `eu.siacs.conversations.axolotl`) |
 | Files | [XEP-0363] HTTP File Upload, [XEP-0066] Out of Band Data, `aesgcm://` links for encrypted files, `geo:` URIs ([RFC 5870]) for locations |
 | Calls | [XEP-0166] Jingle, [XEP-0167] RTP Sessions, [XEP-0176] ICE-UDP Transport, [XEP-0320] DTLS-SRTP, [XEP-0353] Jingle Message Initiation, [XEP-0215] External Service Discovery |
@@ -118,6 +119,7 @@ exposed), because legacy OMEMO encrypts message bodies only.
 [XEP-0292]: https://xmpp.org/extensions/xep-0292.html
 [XEP-0308]: https://xmpp.org/extensions/xep-0308.html
 [XEP-0313]: https://xmpp.org/extensions/xep-0313.html
+[XEP-0319]: https://xmpp.org/extensions/xep-0319.html
 [XEP-0320]: https://xmpp.org/extensions/xep-0320.html
 [XEP-0333]: https://xmpp.org/extensions/xep-0333.html
 [XEP-0334]: https://xmpp.org/extensions/xep-0334.html
@@ -136,6 +138,7 @@ exposed), because legacy OMEMO encrypts message bodies only.
 [XEP-0440]: https://xmpp.org/extensions/xep-0440.html
 [XEP-0444]: https://xmpp.org/extensions/xep-0444.html
 [XEP-0461]: https://xmpp.org/extensions/xep-0461.html
+[XEP-0486]: https://xmpp.org/extensions/xep-0486.html
 
 ## Architecture
 
@@ -305,6 +308,10 @@ stateDiagram-v2
   refused, because answering would reveal the user's network location.
 - **Media.** `CallSession` owns the peer connection (Unified Plan, rtcp-mux, DTLS-SRTP), the audio track and the camera
   capture. STUN and TURN servers come from the account's server through XEP-0215; there is no built-in fallback server.
+  The video section of an outgoing offer is sent without RTX (`SDPOffer`), so it carries a single SSRC: some peers tell
+  tracks apart by SSRC when they rebuild the SDP from Jingle and refuse a section that seems to hold two. NACK
+  still retransmits through the main stream. The connection log records how the SSRCs of each offer and answer look,
+  as attribute names only.
 - **System integration.** `CallKitHost` (one per process) owns the call provider and its delegate, so the system can be
   told about a call before any account exists. WebRTC audio is manual: it starts when CallKit activates the audio
   session.

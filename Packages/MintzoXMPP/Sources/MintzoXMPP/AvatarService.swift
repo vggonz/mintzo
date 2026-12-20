@@ -44,6 +44,7 @@ final class AvatarService {
     private let ownJid: String
     private let store: MintzoCore.ChatStore
     private let module: PEPUserAvatarModule
+    private let vcards: MintzoVCardModule
     private let files: AttachmentFiles
     private var observer: AnyCancellable?
     private var sweepTask: Task<Void, Never>?
@@ -52,11 +53,15 @@ final class AvatarService {
     private var fetching: [String: String] = [:]
     var log: ((String) -> Void)?
 
-    init(accountId: Int64, ownJid: String, store: MintzoCore.ChatStore, module: PEPUserAvatarModule, files: AttachmentFiles) {
+    init(
+        accountId: Int64, ownJid: String, store: MintzoCore.ChatStore, module: PEPUserAvatarModule,
+        vcards: MintzoVCardModule, files: AttachmentFiles
+    ) {
         self.accountId = accountId
         self.ownJid = ownJid
         self.store = store
         self.module = module
+        self.vcards = vcards
         self.files = files
         observer = Self.observe(module) { [weak self] announcement in
             onMain { self?.received(announcement) }
@@ -199,6 +204,53 @@ final class AvatarService {
     private func discard(_ hash: String?, replacedBy new: String?) async {
         guard let hash, hash != new, (try? await store.isAvatarInUse(hash: hash)) == false else { return }
         files.remove(hash)
+    }
+
+    // MARK: Group chats
+
+    /// Brings the picture of a room in step with what it advertises (XEP-0486). The picture itself is the photo of the
+    /// room's vCard, and it is only believed when its SHA-1 is one the room announced.
+    func roomAdvertised(_ room: String, hashes: [String]) {
+        Task { await applyRoom(room, advertised: hashes) }
+    }
+
+    /// A room we left for good no longer needs its picture.
+    func roomGone(_ room: String) {
+        Task { await remove(room) }
+    }
+
+    private func applyRoom(_ room: String, advertised hashes: [String]) async {
+        guard (try? await store.room(accountId: accountId, jid: room)) != nil else { return }
+        guard !hashes.isEmpty else {
+            await remove(room)
+            return
+        }
+        let current = try? await store.avatar(accountId: accountId, jid: room)
+        if let held = current?.hash, hashes.contains(held), files.exists(held) { return }
+        let wanted = hashes.joined(separator: ",")
+        guard fetching[room] != wanted else { return }
+        fetching[room] = wanted
+        defer { if fetching[room] == wanted { fetching[room] = nil } }
+
+        do {
+            let card = try await vcards.fetch(from: Martin.JID(room))
+            let candidates = MintzoVCardModule.photos(in: card.root, format: card.format)
+                .filter { $0.count <= Self.maxBytes && RoomAvatar.isDisplayable($0) }
+                .map { (hash: Self.sha1($0), picture: $0) }
+            guard let match = RoomAvatar.select(from: candidates, advertised: hashes) else {
+                log?("Ignored the picture of \(room): it doesn't match what the room announced")
+                return
+            }
+            // The room may have been left while its card was on the way.
+            guard (try? await store.room(accountId: accountId, jid: room)) != nil else { return }
+            if !files.exists(match.hash) {
+                try files.prepare()
+                try match.picture.write(to: files.url(for: match.hash), options: .atomic)
+            }
+            await record(match.hash, for: room)
+        } catch {
+            log?("Couldn't fetch the picture of \(room): \(error.localizedDescription)")
+        }
     }
 
     // MARK: Our own picture

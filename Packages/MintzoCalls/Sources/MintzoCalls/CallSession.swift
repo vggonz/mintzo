@@ -189,9 +189,22 @@ public final class CallSession: Identifiable {
         Task { [self] in
             do {
                 let offer = try await connection.makeOffer()
-                try await connection.setLocal(offer)
+                // Without RTX a video section has one SSRC: peers that go by SSRC rather than msid when they rebuild
+                // the SDP from Jingle count two tracks in one section otherwise and refuse the offer.
+                var outgoing = offer
+                let plain = SDPOffer.withoutRetransmission(offer.sdp)
+                if plain != offer.sdp {
+                    let stripped = RTCSessionDescription(type: .offer, sdp: plain)
+                    do {
+                        try await connection.setLocal(stripped)
+                        outgoing = stripped
+                    } catch {
+                        signal.note("couldn't drop retransmission streams from the offer: \(Self.describe(error))")
+                    }
+                }
+                if outgoing === offer { try await connection.setLocal(offer) }
                 guard phase != .ended else { return }
-                signal.sendOffer(offer.sdp)
+                signal.sendOffer(outgoing.sdp)
             } catch {
                 signal.note("couldn't create the offer: \(Self.describe(error))")
                 finish(.failure, signal: .failedApplication)

@@ -32,6 +32,11 @@ public final class RoomService {
     public private(set) var infos: [String: RoomInfo] = [:]
 
     @ObservationIgnored var log: (String) -> Void = { _ in }
+    /// Told what a room advertises as its picture (identifiers; none when it has none) each time the room has answered
+    /// service discovery.
+    @ObservationIgnored var onRoomPicture: (@MainActor (String, [String]) -> Void)?
+    /// Told when a room is left for good, so what is kept for it can go.
+    @ObservationIgnored var onRoomGone: (@MainActor (String) -> Void)?
 
     let accountId: Int64
     let store: MintzoCore.ChatStore
@@ -230,6 +235,7 @@ public final class RoomService {
 
             try await remember(room, nickname: nick, password: secret, features: features, known: known)
             update(room) { $0.phase = .joined }
+            if features.isDiscovered { onRoomPicture?(room, features.avatarHashes) }
             let version = features.archiveVersion.flatMap { MessageArchiveManagementModule.Version(rawValue: $0) }
             transport.roomJoined(room, archive: version)
             return outcome
@@ -307,6 +313,10 @@ public final class RoomService {
             features.isPersistent = advertised.contains("muc_persistent")
             features.isDiscovered = true
             features.supportsModeration = advertised.contains("urn:xmpp:message-moderate:1")
+            let pictureValues = result.form?.element.getChildren(name: "field")
+                .filter { $0.getAttribute("var") == "muc#roominfo_avatarhash" }
+                .flatMap { $0.getChildren(name: "value").compactMap(\.value) } ?? []
+            features.avatarHashes = RoomAvatar.hashes(from: pictureValues)
             return features
         } catch {
             log("Could not read the features of \(room): \(error.localizedDescription)")
@@ -322,7 +332,13 @@ public final class RoomService {
         }
         update(room) { $0.features = features }
         recipientCache[room] = nil
+        onRoomPicture?(room, features.avatarHashes)
         return true
+    }
+
+    /// The room said its configuration changed (status 104), which is how it announces a new picture or name.
+    func configurationChanged(_ room: String) {
+        Task { [weak self] in await self?.refreshFeatures(of: room) }
     }
 
     // MARK: Encryption
@@ -443,6 +459,7 @@ public final class RoomService {
         directory.forget(room: room)
         recipientCache[room] = nil
         infos[room] = nil
+        onRoomGone?(room)
     }
 
     /// Sends our departure and closes Martin's room object. Kept synchronous: Martin also offers an `async` variant

@@ -29,10 +29,14 @@ public enum Availability: String, CaseIterable, Sendable, Codable {
 public struct ContactPresence: Sendable, Equatable {
     public var availability: Availability
     public var status: String?
+    /// When the contact stopped using their client while staying connected (XEP-0319); `nil` while they are active or
+    /// don't say.
+    public var idleSince: Date?
 
-    public init(availability: Availability, status: String?) {
+    public init(availability: Availability, status: String?, idleSince: Date? = nil) {
         self.availability = availability
         self.status = status.flatMap(Self.cleaned)
+        self.idleSince = idleSince
     }
 
     /// Status text is free text from another person: trimmed, one line, bounded.
@@ -41,6 +45,34 @@ public struct ContactPresence: Sendable, Equatable {
             .trimmingCharacters(in: .whitespaces)
         guard !line.isEmpty else { return nil }
         return String(line.prefix(200))
+    }
+}
+
+/// The time a client reports in presence for how long it has been idle (XEP-0319, `urn:xmpp:idle:1`).
+public enum IdleTime {
+    public static let namespace = "urn:xmpp:idle:1"
+
+    /// Longest a connected client is believed to have been idle. Older values are more likely wrong than true.
+    static let longestPlausible: TimeInterval = 30 * 24 * 3600
+    /// How far ahead of our clock a value may be before it is ignored; a little is clock skew.
+    static let clockSkew: TimeInterval = 300
+
+    /// Reads the `since` attribute (a XEP-0082 date and time). Dates that make no sense, such as one far in the future or
+    /// a month old, give `nil`; one slightly ahead of our clock counts as `now`.
+    public static func parse(_ value: String?, now: Date = Date()) -> Date? {
+        guard let value, value.count <= 40 else { return nil }
+        let plain = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = plain.date(from: value) ?? fractional.date(from: value) else { return nil }
+        if date > now.addingTimeInterval(clockSkew) { return nil }
+        if now.timeIntervalSince(date) > longestPlausible { return nil }
+        return min(date, now)
+    }
+
+    /// The `since` value for a moment: UTC, to the second.
+    public static func timestamp(_ date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
     }
 }
 

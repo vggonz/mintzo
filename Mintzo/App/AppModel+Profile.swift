@@ -25,14 +25,19 @@ extension AppModel {
         return session.status == .connected ? session.contactPresence[jid] : nil
     }
 
-    /// Applies what was stored: the status and whether to answer time requests.
+    /// Applies what was stored: the status, whether to answer time requests and whether to share the last-seen time.
     func applyProfileSettings() {
         session?.setOwnStatus(Preferences.ownStatus)
         session?.sharesTime = Preferences.sharesLocalTime
+        session?.setSharesLastSeen(Preferences.sharesLastSeen)
     }
 
     func applyTimeSharing() {
         session?.sharesTime = Preferences.sharesLocalTime
+    }
+
+    func applyLastSeenSharing() {
+        session?.setSharesLastSeen(Preferences.sharesLastSeen)
     }
 
     // MARK: Profiles

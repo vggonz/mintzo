@@ -14,6 +14,40 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(Availability(show: "nonsense"), .available)
     }
 
+    func testIdleTimeReadsXEP0082DatesAndIgnoresNonsense() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let fiveMinutesAgo = now.addingTimeInterval(-300)
+        XCTAssertEqual(IdleTime.parse(IdleTime.timestamp(fiveMinutesAgo), now: now), fiveMinutesAgo)
+        // An offset instead of Z names the same moment: 08:00 at +01:00 is 07:00 UTC, an hour before `now`.
+        XCTAssertEqual(IdleTime.parse("2027-01-15T08:00:00+01:00", now: now), now.addingTimeInterval(-3600))
+        XCTAssertEqual(IdleTime.parse("2027-01-15T07:00:00Z", now: now), now.addingTimeInterval(-3600))
+        // Fractional seconds are valid too.
+        XCTAssertNotNil(IdleTime.parse("2027-01-15T07:55:00.250Z", now: now))
+        XCTAssertNil(IdleTime.parse(nil, now: now))
+        XCTAssertNil(IdleTime.parse("", now: now))
+        XCTAssertNil(IdleTime.parse("yesterday", now: now))
+        XCTAssertNil(IdleTime.parse(String(repeating: "1", count: 500), now: now))
+    }
+
+    func testIdleTimeBoundsWhatIsBelievable() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // A little ahead of our clock is skew: it counts as now.
+        XCTAssertEqual(IdleTime.parse(IdleTime.timestamp(now.addingTimeInterval(60)), now: now), now)
+        XCTAssertNil(IdleTime.parse(IdleTime.timestamp(now.addingTimeInterval(3600)), now: now))
+        XCTAssertNil(IdleTime.parse(IdleTime.timestamp(now.addingTimeInterval(-40 * 24 * 3600)), now: now))
+        XCTAssertNotNil(IdleTime.parse(IdleTime.timestamp(now.addingTimeInterval(-24 * 3600)), now: now))
+    }
+
+    func testIdleTimestampIsUTCToTheSecond() {
+        XCTAssertEqual(IdleTime.timestamp(Date(timeIntervalSince1970: 1_800_000_000.7)), "2027-01-15T08:00:00Z")
+    }
+
+    func testContactPresenceKeepsIdleTime() {
+        let since = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(ContactPresence(availability: .available, status: nil, idleSince: since).idleSince, since)
+        XCTAssertNil(ContactPresence(availability: .available, status: nil).idleSince)
+    }
+
     func testContactStatusTextIsOneBoundedLine() {
         XCTAssertNil(ContactPresence(availability: .away, status: "  \n ").status)
         XCTAssertEqual(ContactPresence(availability: .away, status: " lunch\nback soon ").status, "lunch back soon")

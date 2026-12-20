@@ -188,6 +188,26 @@ final class SDPSummaryTests: XCTestCase {
         XCTAssertEqual(SDPSummary.describe("m=audio 9 X 111\nm=video 0 X 96\na=bundle-only"), "audio[] video[]")
     }
 
+    func testDescribesSourcesWithAttributeNamesOnly() {
+        let sdp = [
+            "m=audio 9 X 111", "a=msid:mintzo audio-secret", "a=ssrc:1111 cname:secretname", "a=ssrc:1111 msid:mintzo audio-secret",
+            "m=video 9 X 96 97", "a=ssrc-group:FID 2222 3333", "a=ssrc:2222 cname:x", "a=ssrc:2222 msid:a b", "a=ssrc:3333 cname:x",
+        ].joined(separator: "\r\n")
+        let text = SDPSummary.describeSources(sdp)
+        XCTAssertEqual(text, "audio[1 ssrc: cname+msid; msid line] video[2 ssrc: cname+msid/cname; groups FID]")
+        XCTAssertFalse(text.contains("secret"))
+        XCTAssertEqual(SDPSummary.describeSources("m=video 9 X 96"), "video[0 ssrc]")
+        XCTAssertEqual(SDPSummary.describeSources("v=0"), "no media sections")
+    }
+
+    func testHostileSourcesStayShortAndPlain() {
+        let lines = (0..<400).map { "a=ssrc:\($0) <b>key\($0)\u{202E}:value" }.joined(separator: "\n")
+        let text = SDPSummary.describeSources("m=video 9 X 96\n\(lines)")
+        XCTAssertLessThanOrEqual(text.count, SDPSummary.maxLength)
+        XCTAssertFalse(text.contains("<"))
+        XCTAssertFalse(text.contains("\u{202E}"))
+    }
+
     func testHostileInputStaysShortAndPlain() {
         let codecs = (0..<500).map { "a=rtpmap:\($0) <b>codec\($0)\u{202E}/90000" }.joined(separator: "\n")
         let payloads = (0..<500).map(String.init).joined(separator: " ")
@@ -195,6 +215,52 @@ final class SDPSummaryTests: XCTestCase {
         XCTAssertLessThanOrEqual(text.count, SDPSummary.maxLength)
         XCTAssertFalse(text.contains("<"))
         XCTAssertFalse(text.contains("\u{202E}"))
+    }
+}
+
+final class SDPOfferTests: XCTestCase {
+    private func sdp(_ lines: [String]) -> String { lines.joined(separator: "\r\n") + "\r\n" }
+
+    private let video = [
+        "m=video 9 UDP/TLS/RTP/SAVPF 96 97 102 103 104", "a=mid:1", "a=msid:mintzo video-1",
+        "a=rtpmap:96 VP8/90000", "a=rtcp-fb:96 nack", "a=rtpmap:97 rtx/90000", "a=fmtp:97 apt=96", "a=rtcp-fb:97 nack",
+        "a=rtpmap:102 H264/90000", "a=fmtp:102 profile-level-id=42e01f", "a=rtpmap:103 rtx/90000", "a=fmtp:103 apt=102",
+        "a=rtpmap:104 ulpfec/90000", "a=rtcp-fb:* nack",
+        "a=ssrc-group:FID 2222 3333", "a=ssrc:2222 cname:x", "a=ssrc:2222 msid:mintzo video-1", "a=ssrc:3333 cname:x",
+    ]
+    private let audio = ["m=audio 9 UDP/TLS/RTP/SAVPF 111", "a=mid:0", "a=rtpmap:111 opus/48000/2", "a=ssrc:1111 cname:x"]
+
+    func testVideoSectionsLoseRetransmissionAndItsSecondSource() {
+        let input = sdp(["v=0", "a=group:BUNDLE 0 1"] + audio + video)
+        let output = SDPOffer.withoutRetransmission(input)
+        XCTAssertEqual(output, sdp([
+            "v=0", "a=group:BUNDLE 0 1"] + audio + [
+            "m=video 9 UDP/TLS/RTP/SAVPF 96 102 104", "a=mid:1", "a=msid:mintzo video-1",
+            "a=rtpmap:96 VP8/90000", "a=rtcp-fb:96 nack",
+            "a=rtpmap:102 H264/90000", "a=fmtp:102 profile-level-id=42e01f",
+            "a=rtpmap:104 ulpfec/90000", "a=rtcp-fb:* nack",
+            "a=ssrc:2222 cname:x", "a=ssrc:2222 msid:mintzo video-1",
+        ]))
+        XCTAssertEqual(SDPSummary.describeSources(output), "audio[1 ssrc: cname] video[1 ssrc: cname+msid; msid line]")
+    }
+
+    func testAudioOnlyAndAlreadyPlainOffersAreUnchanged() {
+        let audioOnly = sdp(["v=0"] + audio)
+        XCTAssertEqual(SDPOffer.withoutRetransmission(audioOnly), audioOnly)
+        let plain = sdp(["v=0", "m=video 9 X 96", "a=rtpmap:96 VP8/90000", "a=ssrc:5 cname:x"])
+        XCTAssertEqual(SDPOffer.withoutRetransmission(plain), plain)
+        XCTAssertEqual(SDPOffer.withoutRetransmission("not sdp"), "not sdp")
+        XCTAssertEqual(SDPOffer.withoutRetransmission(""), "")
+    }
+
+    func testPlainNewlinesAreKept() {
+        let output = SDPOffer.withoutRetransmission("m=video 9 X 96 97\na=rtpmap:96 VP8/90000\na=rtpmap:97 rtx/90000\n")
+        XCTAssertEqual(output, "m=video 9 X 96\na=rtpmap:96 VP8/90000\n")
+    }
+
+    func testASectionOfOnlyRetransmissionIsLeftAlone() {
+        let input = "m=video 9 X 97\na=rtpmap:97 rtx/90000\na=ssrc-group:FID 1 2\na=ssrc:2 cname:x"
+        XCTAssertEqual(SDPOffer.withoutRetransmission(input), input)
     }
 }
 

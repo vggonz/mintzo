@@ -519,6 +519,7 @@ public final class CallSignalSession: @unchecked Sendable {
     public func sendOffer(_ sdp: String) {
         guard let local = convert(sdp, what: "offer") else { return fail() }
         note("sending the offer: \(SDPSummary.describe(sdp))")
+        noteSources(of: sdp, as: local, what: "offer")
         setLocal(local)
         watch(jingle.initiate(contents: local.contents, bundle: local.bundle), step: "the offer")
         flushCandidates()
@@ -535,6 +536,7 @@ public final class CallSignalSession: @unchecked Sendable {
     public func sendAnswer(_ sdp: String) {
         guard let local = convert(sdp, what: "answer") else { return fail() }
         note("sending the answer: \(SDPSummary.describe(sdp))")
+        noteSources(of: sdp, as: local, what: "answer")
         setLocal(local)
         watch(jingle.accept(contents: local.contents, bundle: local.bundle), step: "the answer")
         flushCandidates()
@@ -594,6 +596,7 @@ public final class CallSignalSession: @unchecked Sendable {
         setRemote(sdp)
         let text = sdp.toString(withSid: webrtcSid, localRole: jingle.role, direction: .incoming)
         note("received the offer: \(SDPSummary.describe(text))")
+        note("offer sources: \(SDPSummary.describeSources(text))")
         post(.remoteOffer(text))
     }
 
@@ -602,6 +605,7 @@ public final class CallSignalSession: @unchecked Sendable {
         setRemote(sdp)
         let text = sdp.toString(withSid: webrtcSid, localRole: jingle.role, direction: .incoming)
         note("received the answer: \(SDPSummary.describe(text))")
+        note("answer sources: \(SDPSummary.describeSources(text))")
         post(.remoteAnswer(text))
     }
 
@@ -652,6 +656,13 @@ public final class CallSignalSession: @unchecked Sendable {
         lock.lock()
         localSDP = sdp
         lock.unlock()
+    }
+
+    /// Logs how the media is identified (SSRCs and their attribute names, never values) as WebRTC wrote it and as the
+    /// Jingle we send describes it, which is what the other side rebuilds its SDP from.
+    private func noteSources(of sdp: String, as jingleSDP: SDP, what: String) {
+        let rebuilt = jingleSDP.toString(withSid: webrtcSid, localRole: jingle.role, direction: .outgoing)
+        note("\(what) sources: \(SDPSummary.describeSources(sdp)) | in Jingle: \(SDPSummary.describeSources(rebuilt))")
     }
 
     private func setRemote(_ sdp: SDP) {

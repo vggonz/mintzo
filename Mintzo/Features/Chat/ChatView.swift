@@ -337,20 +337,25 @@ struct ChatView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Text(verbatim: subtitle)
-                    .font(.caption)
-                    .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)
-                    .lineLimit(1)
+                TimelineView(.everyMinute) { context in
+                    Text(verbatim: subtitle(now: context.date))
+                        .font(.caption)
+                        .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)
+                        .lineLimit(1)
+                }
             }
         }
         .buttonStyle(.plain)
     }
 
-    private var subtitle: String {
+    private func subtitle(now: Date) -> String {
         let conversation = viewModel.conversation
         if viewModel.isPeerTyping { return String(localized: "typing…") }
         if conversation.kind == .chat, viewModel.isSelfChat { return String(localized: "Notes to yourself") }
-        if conversation.kind == .chat, let line = viewModel.model.presence(of: conversation.jid)?.summary { return line }
+        if conversation.kind == .chat, let presence = viewModel.model.presence(of: conversation.jid) {
+            if let seen = presence.lastSeenText(now: now) { return seen }
+            if let line = presence.summary { return line }
+        }
         if conversation.omemoEnabled && viewModel.model.supportsEncryption { return String(localized: "Encrypted (OMEMO)") }
         if conversation.kind == .groupchat {
             switch viewModel.roomInfo?.phase {

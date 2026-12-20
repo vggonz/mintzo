@@ -9,13 +9,34 @@ extension XMPPAccountSession {
     /// Shows `status` to contacts from now on and on every reconnection.
     public func setOwnStatus(_ status: OwnStatus) {
         ownStatus = status
+        publishPresence()
+    }
+
+    /// Whether contacts may see since when we have been away from the app (XEP-0319). Off by default; nothing about
+    /// our use of the app is sent while it is off.
+    public func setSharesLastSeen(_ shares: Bool) {
+        guard shares != sharesLastSeen else { return }
+        sharesLastSeen = shares
+        publishPresence()
+    }
+
+    /// Sends our presence (and keeps it for every reconnection): the status, and while the app is away and sharing is on,
+    /// the time it was left. The time is fixed, so it stays true while the app is suspended and sends nothing.
+    func publishPresence() {
         let show: Presence.Show?
-        switch status.availability {
+        switch ownStatus.availability {
         case .available: show = nil
         case .away: show = .away
         case .doNotDisturb: show = .dnd
         }
-        client.module(.presence).setPresence(show: show, status: status.statusText, priority: nil)
+        var extras: [Element]?
+        if sharesLastSeen, !isAppActive, let idleSince {
+            let idle = Element(name: "idle", xmlns: IdleTime.namespace)
+            idle.attribute("since", newValue: IdleTime.timestamp(idleSince))
+            extras = [idle]
+        }
+        client.module(.presence).setPresence(
+            show: show, status: ownStatus.statusText, priority: nil, additionalElements: extras)
     }
 
     // MARK: Entity time

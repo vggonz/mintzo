@@ -57,6 +57,17 @@ extension ContactPresence {
         if let status { return status }
         return availability == .available ? nil : availability.localizedText
     }
+
+    /// "Last seen 5 minutes ago" for a contact who shares since when they have been away from their app; `nil` otherwise.
+    func lastSeenText(now: Date) -> String? {
+        guard let idleSince else { return nil }
+        if now.timeIntervalSince(idleSince) < 60 { return String(localized: "Last seen just now") }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        formatter.dateTimeStyle = .named
+        let relative = formatter.localizedString(for: idleSince, relativeTo: now)
+        return String(localized: "Last seen \(relative)")
+    }
 }
 
 extension ArchivePolicy {

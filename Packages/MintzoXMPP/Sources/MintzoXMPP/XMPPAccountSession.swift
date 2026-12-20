@@ -86,7 +86,11 @@ public final class XMPPAccountSession {
     @ObservationIgnored private var wantsConnection = false
     @ObservationIgnored private var reconnectEnabled = false
     @ObservationIgnored private var isSuspended = false
-    @ObservationIgnored private var isAppActive = true
+    @ObservationIgnored var isAppActive = true
+    /// Whether presence tells contacts since when we have been away from the app (XEP-0319). Set by the app.
+    @ObservationIgnored var sharesLastSeen = false
+    /// When the app last stopped being used; `nil` while it is in use.
+    @ObservationIgnored var idleSince: Date?
     @ObservationIgnored private var attemptStarted = Date()
     @ObservationIgnored private var attemptConnected = false
     // Push registration state (XMPPAccountSession+Push.swift).
@@ -192,7 +196,7 @@ public final class XMPPAccountSession {
         self.omemo = omemo
         self.calls = calls
         self.avatars = AvatarService(
-            accountId: accountId, ownJid: jid, store: store, module: avatarModule, files: avatarFiles)
+            accountId: accountId, ownJid: jid, store: store, module: avatarModule, vcards: vcardModule, files: avatarFiles)
         self.peerNames = PeerNameService(
             accountId: accountId, ownJid: jid, store: store, nicks: nickModule, vcards: vcardModule)
         self.endpoints = selector
@@ -209,6 +213,9 @@ public final class XMPPAccountSession {
             (try? store.contactBlocking(accountId: accountId, jid: peer))?.isTrusted == true
         }
         avatars.log = { [weak self] text in self?.record(text) }
+        rooms.onRoomPicture = { [weak avatars] room, hashes in avatars?.roomAdvertised(room, hashes: hashes) }
+        rooms.onRoomGone = { [weak avatars] room in avatars?.roomGone(room) }
+        transport.onRoomConfigurationChanged = { [weak rooms] room in rooms?.configurationChanged(room) }
         peerNames.log = { [weak self] text in self?.record(text) }
         observeClient()
     }
@@ -271,9 +278,15 @@ public final class XMPPAccountSession {
         }
     }
 
-    /// Reports whether the app is in the foreground (Client State Indication, XEP-0352).
+    /// Reports whether the app is in the foreground (Client State Indication, XEP-0352). With last-seen sharing on, the
+    /// moment it leaves the foreground also goes out in our presence once, as a fixed time.
     public func setAppActive(_ active: Bool) {
+        let wasActive = isAppActive
         isAppActive = active
+        if wasActive != active {
+            idleSince = active ? nil : Date()
+            if sharesLastSeen { publishPresence() }
+        }
         guard status == .connected else { return }
         applyClientState()
         if active { verifyConnection() }
@@ -345,6 +358,8 @@ public final class XMPPAccountSession {
         record(resumed ? "Connected (stream resumed)" : "Connected")
         resolveSignIn(nil)
         applyClientState()
+        // A resumed stream keeps the presence the server holds, which may predate a change in the app's use.
+        if resumed, sharesLastSeen { publishPresence() }
         transport.streamStarted(resumed: resumed)
         rooms.streamStarted(resumed: resumed)
         avatars.streamStarted()
@@ -581,8 +596,10 @@ public final class XMPPAccountSession {
         guard contact != jid else { return }
         if let presence = event.presence {
             onlineJids.insert(contact)
+            let idle = presence.findChild(name: "idle", xmlns: IdleTime.namespace)
             contactPresence[contact] = ContactPresence(
-                availability: Availability(show: presence.show?.rawValue), status: presence.status)
+                availability: Availability(show: presence.show?.rawValue), status: presence.status,
+                idleSince: IdleTime.parse(idle?.attribute("since")))
         } else {
             onlineJids.remove(contact)
             contactPresence[contact] = nil

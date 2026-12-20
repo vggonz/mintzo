@@ -11,6 +11,33 @@ final class AvatarHashTests: XCTestCase {
     }
 }
 
+final class RoomAvatarTests: XCTestCase {
+    private let first = String(repeating: "a", count: 40)
+    private let second = String(repeating: "b", count: 40)
+
+    func testAdvertisedHashesAreNormalisedAndDeduplicated() {
+        let values = [first.uppercased(), " \(second) ", first, "not-a-hash", ""]
+        XCTAssertEqual(RoomAvatar.hashes(from: values), [first, second])
+    }
+
+    func testOnlyRasterPicturesAreDisplayable() {
+        XCTAssertTrue(RoomAvatar.isDisplayable(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])))
+        XCTAssertTrue(RoomAvatar.isDisplayable(Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])))
+        XCTAssertTrue(RoomAvatar.isDisplayable(Data("GIF89a".utf8)))
+        XCTAssertTrue(RoomAvatar.isDisplayable(Data("RIFF\u{1}\u{2}\u{3}\u{4}WEBPVP8 ".utf8)))
+        XCTAssertFalse(RoomAvatar.isDisplayable(Data("<svg xmlns='http://www.w3.org/2000/svg'/>".utf8)))
+        XCTAssertFalse(RoomAvatar.isDisplayable(Data("RIFF\u{1}\u{2}\u{3}\u{4}WAVEfmt ".utf8)))
+        XCTAssertFalse(RoomAvatar.isDisplayable(Data()))
+    }
+
+    func testThePictureTheRoomAdvertisesIsChosenInItsOrder() {
+        let candidates = [(hash: first, picture: "one"), (hash: second, picture: "two")]
+        XCTAssertEqual(RoomAvatar.select(from: candidates, advertised: [second, first])?.picture, "two")
+        XCTAssertNil(RoomAvatar.select(from: candidates, advertised: [String(repeating: "c", count: 40)]))
+        XCTAssertNil(RoomAvatar.select(from: candidates, advertised: []))
+    }
+}
+
 final class AvatarStoreTests: XCTestCase {
     private var store: ChatStore!
     private var accountId: Int64!

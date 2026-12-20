@@ -9,6 +9,9 @@ struct AvatarView: View {
     var isOnline: Bool?
     /// Tints the online dot: green, orange for away and red for do not disturb.
     var availability: Availability?
+    /// Draws initials even when a picture is known. The occupants of a room are addressed as `room/nickname`, which would
+    /// otherwise show the room's picture for each of them.
+    var showsPicture = true
     @Environment(AvatarStore.self) private var avatars: AvatarStore?
 
     var body: some View {
@@ -28,7 +31,7 @@ struct AvatarView: View {
 
     @ViewBuilder
     private var face: some View {
-        if let image = avatars?.image(for: seed) {
+        if showsPicture, let image = avatars?.image(for: seed) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()

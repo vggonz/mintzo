@@ -27,6 +27,42 @@ public enum AvatarHash {
     }
 }
 
+/// The picture of a group chat (XEP-0486). The room advertises the SHA-1 of its picture in its service discovery form
+/// and serves the picture itself as a vCard.
+public enum RoomAvatar {
+    /// The identifiers a room advertises, lowercase and without repeats; values that are not a SHA-1 are dropped.
+    public static func hashes(from values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.compactMap { value in
+            let hash = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return AvatarHash.isValid(hash) && seen.insert(hash).inserted ? hash : nil
+        }
+    }
+
+    /// Whether `data` is an image the system can show as a picture. The content decides, not the type a sender
+    /// declares: that keeps out vector images, which the image decoder can't draw, and anything that is not an image.
+    public static func isDisplayable(_ data: Data) -> Bool {
+        let bytes = [UInt8](data.prefix(12))
+        func starts(with prefix: [UInt8], at offset: Int = 0) -> Bool {
+            bytes.count >= offset + prefix.count && Array(bytes[offset..<offset + prefix.count]) == prefix
+        }
+        return starts(with: [0x89, 0x50, 0x4E, 0x47])
+            || starts(with: [0xFF, 0xD8, 0xFF])
+            || starts(with: Array("GIF8".utf8))
+            || (starts(with: Array("RIFF".utf8)) && starts(with: Array("WEBP".utf8), at: 8))
+    }
+
+    /// The first candidate whose picture the room advertises, in the order the room lists them.
+    public static func select<Picture>(from candidates: [(hash: String, picture: Picture)], advertised: [String]) -> (
+        hash: String, picture: Picture
+    )? {
+        for hash in advertised {
+            if let match = candidates.first(where: { $0.hash == hash }) { return match }
+        }
+        return nil
+    }
+}
+
 extension ChatStore {
     /// Records the picture of `jid` and returns the identifier it replaced, if any.
     @discardableResult

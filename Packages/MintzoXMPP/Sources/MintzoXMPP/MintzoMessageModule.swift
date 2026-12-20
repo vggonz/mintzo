@@ -45,15 +45,19 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     private let ignoresInbound: Bool
     /// Looks at what a room sends back about our own messages, even when everything else is ignored.
     private let echoes: RoomEchoes?
+    /// Called on Martin's queue with a room's address when the room says its configuration changed.
+    private let onRoomConfigurationChanged: (@Sendable (String) -> Void)?
 
     init(
         omemo: OMEMOService?, ignoresLiveRooms: Bool = false, ignoresInbound: Bool = false, echoes: RoomEchoes? = nil,
+        onRoomConfigurationChanged: (@Sendable (String) -> Void)? = nil,
         onInbound: @escaping @Sendable (InboundMessage, MessageOrigin) -> Void
     ) {
         self.omemo = omemo
         self.ignoresLiveRooms = ignoresLiveRooms
         self.ignoresInbound = ignoresInbound
         self.echoes = echoes
+        self.onRoomConfigurationChanged = onRoomConfigurationChanged
         self.onInbound = onInbound
         super.init()
     }
@@ -68,12 +72,24 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
         // Archive results are delivered through MessageArchiveManagementModule.
         if message.element.findChild(where: { Self.archiveNamespaces.contains($0.xmlns ?? "") }) != nil { return }
 
+        if let room = Self.roomWithNewConfiguration(message) { onRoomConfigurationChanged?(room) }
+
         // A `<private/>` marker (XEP-0280 §6) only asks servers not to copy the message; it is still a normal message.
         if let carbon = message.element.findChild(where: { $0.xmlns == Self.carbonsNamespace && ($0.name == "received" || $0.name == "sent") }) {
             processCarbon(carbon, wrapper: message, me: me)
             return
         }
         deliver(message, origin: .live)
+    }
+
+    /// The room that announced a change of its configuration with status 104 (XEP-0045), which is also how a room
+    /// says its picture changed (XEP-0486). Only a message from the room itself counts, not from one of its occupants.
+    static func roomWithNewConfiguration(_ message: Martin.Message) -> String? {
+        guard message.type == .groupchat, let from = message.from, from.resource == nil,
+            let user = message.element.findChild(name: "x", xmlns: mucUserNamespace),
+            user.getChildren(name: "status").contains(where: { $0.getAttribute("code") == "104" })
+        else { return nil }
+        return from.bareJid.description
     }
 
     private func processCarbon(_ carbon: Element, wrapper: Martin.Message, me: BareJID) {

@@ -23,8 +23,7 @@ struct CallsView: View {
                 }
             }
             .listStyle(.plain)
-            .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner(model: model) }
-            .navigationTitle("Calls")
+            .connectionStatusBar(model: model, title: "Calls")
             .toolbar {
                 if model.isDemo {
                     ToolbarItem(placement: .topBarLeading) { DemoBadge() }

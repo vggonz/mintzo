@@ -94,13 +94,15 @@ public struct RoomFeatures: Sendable, Equatable {
     public var isDiscovered = false
     /// The room lets moderators take down other people's messages (XEP-0425).
     public var supportsModeration = false
+    /// The identifiers of the room's picture, as it advertises them (XEP-0486); empty when it has none.
+    public var avatarHashes: [String] = []
 
     public var supportsArchive: Bool { archiveVersion != nil }
 
     public init(
         name: String? = nil, archiveVersion: String? = nil, isMembersOnly: Bool = false, isNonAnonymous: Bool = false,
         isPasswordProtected: Bool = false, isPersistent: Bool = false, isDiscovered: Bool = false,
-        supportsModeration: Bool = false
+        supportsModeration: Bool = false, avatarHashes: [String] = []
     ) {
         self.name = name
         self.archiveVersion = archiveVersion
@@ -110,6 +112,7 @@ public struct RoomFeatures: Sendable, Equatable {
         self.isPersistent = isPersistent
         self.isDiscovered = isDiscovered
         self.supportsModeration = supportsModeration
+        self.avatarHashes = avatarHashes
     }
 }
 

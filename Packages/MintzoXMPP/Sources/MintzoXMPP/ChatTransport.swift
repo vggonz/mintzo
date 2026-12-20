@@ -33,6 +33,7 @@ public struct IncomingNotice: Sendable, Equatable {
 private enum PipelineItem: Sendable {
     case stanza(InboundMessage, MessageOrigin)
     case setAnchor(String)
+    case roomConfigurationChanged(String)
 }
 
 /// The archive queries in flight, with what to expect from each; read from Martin's queue.
@@ -75,6 +76,8 @@ final class ChatTransport {
     @ObservationIgnored var groupEncryptionGaps: (@MainActor (String, [String]) -> Void)?
     /// Call messages found in the account archive, for what became of a call while the app was away.
     @ObservationIgnored var onArchivedCallSignal: (@MainActor (CallSignal, MintzoCore.JID) -> Void)?
+    /// A room we are in said its configuration changed (its address).
+    @ObservationIgnored var onRoomConfigurationChanged: (@MainActor (String) -> Void)?
 
     let messageModule: MintzoMessageModule
 
@@ -127,9 +130,9 @@ final class ChatTransport {
 
         let (stream, continuation) = AsyncStream<PipelineItem>.makeStream()
         self.pipeline = continuation
-        self.messageModule = MintzoMessageModule(omemo: omemo) { message, origin in
-            continuation.yield(.stanza(message, origin))
-        }
+        self.messageModule = MintzoMessageModule(
+            omemo: omemo, onRoomConfigurationChanged: { continuation.yield(.roomConfigurationChanged($0)) },
+            onInbound: { message, origin in continuation.yield(.stanza(message, origin)) })
 
         pipelineTask = Task { [weak self] in
             for await item in stream {
@@ -224,6 +227,9 @@ final class ChatTransport {
             } catch {
                 log("Could not save the archive position: \(error.localizedDescription)")
             }
+        case .roomConfigurationChanged(let room):
+            // Anyone can claim to be a room; only those we joined are believed.
+            if await knownRoomNicknames()[room] != nil { onRoomConfigurationChanged?(room) }
         case .stanza(let message, let origin):
             if let signal = message.callSignal, let from = message.from, message.type != "groupchat", case .archive = origin {
                 onArchivedCallSignal?(signal, from)

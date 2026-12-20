@@ -25,7 +25,11 @@ All notable changes to this project are documented in this file. The format foll
 - Optional link previews, off by default, built on the device with strict limits on what is fetched.
 - Quotes written as `>` lines by other clients are shown as quotes; only the first level of nesting is kept. In
   one-to-one chats the author of a quote is shown by name instead of by address.
-- Room administration and moderation, roster management, profiles and account management.
+- Room pictures: the picture a room publishes is shown in the chat list, the chat header and the room information.
+- Tappable links in the subject of a group, in the room information.
+- "Show last seen" (off by default) in Settings → Privacy: while the app is not in use, the presence sent to contacts
+  says since when, and the chat header and contact profile show how long ago a contact was last active.
+- Settings are organized in categories: Status, Account, Privacy, Chats, Notifications and About.
 - Browsing the public rooms of a group chat service from the join sheet, by its address or from the account's server.
 - Optional tips as consumable in-app purchases.
 - Call diagnostics in the connection log: what each call negotiated and why it ended, without addresses or content.
@@ -37,7 +41,11 @@ All notable changes to this project are documented in this file. The format foll
 - Tapping a notification after the app had been in the background for a while could show "Database is suspended" and
   leave an empty screen with a spinner. The database is now resumed when the notification is tapped, and an action that
   still meets it suspended is retried.
-- The search field of the chat list no longer flickers when the app comes back after being suspended: the connection
-  banner is now the first row of the list instead of an inset above it.
+- The connection status no longer moves the chat list when the app resumes or opens: it is shown in the navigation bar
+  (the title reads "Connecting…", "Reconnecting…" or "Offline", next to a spinner or a retry button) instead of above the
+  list, and "Connecting…" appears only if it lasts more than a moment.
+- Outgoing video calls could end as soon as the contact answered, because some peers refuse an offer whose video section
+  has two SSRCs. The video section of an outgoing offer is now sent without retransmission (RTX) streams, and the call
+  log records the shape of each offer and answer.
 
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

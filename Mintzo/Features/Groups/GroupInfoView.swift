@@ -35,7 +35,7 @@ struct GroupInfoView: View {
             header
             if isLive { statusSection }
             if let subject = conversation.subject, !subject.isEmpty {
-                Section("Subject") { Text(verbatim: subject) }
+                Section("Subject") { LinkedText(text: subject) }
             }
             if isLive {
                 actionsSection

@@ -77,7 +77,7 @@ struct MessageBubbleView: View {
     @ViewBuilder
     private var avatarSlot: some View {
         if showsAvatar {
-            AvatarView(name: message.senderNick ?? message.senderJid, seed: message.senderJid, size: 28)
+            AvatarView(name: message.senderNick ?? message.senderJid, seed: message.senderJid, size: 28, showsPicture: false)
         } else {
             Color.clear.frame(width: 28, height: 28)
         }

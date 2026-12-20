@@ -6,6 +6,8 @@ public enum SDPSummary {
     /// The longest summary returned, whatever the SDP looks like.
     static let maxLength = 240
     private static let maxCodecsPerSection = 10
+    private static let maxSourcesPerSection = 4
+    private static let maxKeysPerSource = 6
 
     /// For example `audio[opus telephone-event] video[VP8 rtx H264] bundle(0 1)`.
     public static func describe(_ sdp: String) -> String {
@@ -40,6 +42,61 @@ public enum SDPSummary {
         }
         if !bundle.isEmpty { parts.append("bundle(\(bundle.prefix(8).map { sanitized($0) }.joined(separator: " ")))") }
         if parts.isEmpty { return "no media sections" }
+        return String(parts.joined(separator: " ").prefix(maxLength))
+    }
+
+    /// How the SDP identifies the media it sends, which is what a peer that tells tracks apart by SSRC goes by: per
+    /// section, how many SSRCs, the attribute names (never the values) each one carries, the groups they form and
+    /// whether the section has an `a=msid` line. For example `audio[1 ssrc: cname+msid] video[2 ssrc: cname+msid/cname; groups FID]`.
+    public static func describeSources(_ sdp: String) -> String {
+        struct Section {
+            var kind: String
+            var sources: [(id: String, keys: [String])] = []
+            var groups: [String] = []
+            var hasMsidLine = false
+        }
+        var sections: [Section] = []
+        for rawLine in sdp.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("m=") {
+                let kind = line.dropFirst(2).split(separator: " ").first.map(String.init) ?? ""
+                sections.append(Section(kind: kind))
+            } else if !sections.isEmpty {
+                let last = sections.count - 1
+                if line.hasPrefix("a=ssrc:") {
+                    let value = line.dropFirst("a=ssrc:".count).split(separator: " ", maxSplits: 1)
+                    guard value.count == 2 else { continue }
+                    let id = String(value[0])
+                    let key = String(value[1].prefix { $0 != ":" })
+                    if let index = sections[last].sources.firstIndex(where: { $0.id == id }) {
+                        if !sections[last].sources[index].keys.contains(key) { sections[last].sources[index].keys.append(key) }
+                    } else {
+                        sections[last].sources.append((id, [key]))
+                    }
+                } else if line.hasPrefix("a=ssrc-group:") {
+                    if let semantics = line.dropFirst("a=ssrc-group:".count).split(separator: " ").first {
+                        sections[last].groups.append(String(semantics))
+                    }
+                } else if line.hasPrefix("a=msid:") {
+                    sections[last].hasMsidLine = true
+                }
+            }
+        }
+        if sections.isEmpty { return "no media sections" }
+        let parts = sections.map { section -> String in
+            var text = "\(sanitized(section.kind))[\(section.sources.count) ssrc"
+            if !section.sources.isEmpty {
+                let keys = section.sources.prefix(maxSourcesPerSection).map { source in
+                    source.keys.prefix(maxKeysPerSource).map { sanitized($0) }.joined(separator: "+")
+                }
+                text += ": " + keys.joined(separator: "/")
+            }
+            if !section.groups.isEmpty {
+                text += "; groups " + section.groups.prefix(4).map { sanitized($0) }.joined(separator: ",")
+            }
+            if section.hasMsidLine { text += "; msid line" }
+            return text + "]"
+        }
         return String(parts.joined(separator: " ").prefix(maxLength))
     }
 
