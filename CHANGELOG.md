@@ -37,5 +37,7 @@ All notable changes to this project are documented in this file. The format foll
 - Tapping a notification after the app had been in the background for a while could show "Database is suspended" and
   leave an empty screen with a spinner. The database is now resumed when the notification is tapped, and an action that
   still meets it suspended is retried.
+- The search field of the chat list no longer flickers when the app comes back after being suspended: the connection
+  banner is now the first row of the list instead of an inset above it.
 
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

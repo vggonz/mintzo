@@ -62,6 +62,7 @@ struct ConnectionBanner: View {
                 if content.canRetry {
                     Button("Retry") { model.session?.retryNow() }
                         .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderless)
                 }
             }
             .padding(.horizontal, 16)
@@ -78,8 +79,12 @@ struct ConnectionBanner: View {
         let canRetry: Bool
     }
 
-    private var content: Content? {
-        let status = model.connectionStatus
+    /// Whether the banner has anything to say for this status.
+    static func isShown(for status: ConnectionStatus) -> Bool { content(for: status) != nil }
+
+    private var content: Content? { Self.content(for: model.connectionStatus) }
+
+    private static func content(for status: ConnectionStatus) -> Content? {
         switch status {
         case .connected, .offline:
             return nil

@@ -50,6 +50,14 @@ struct ChatListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                // A row, not an inset of the list: changing the top inset when the banner comes and goes (it shows
+                // while the app reconnects after being suspended) makes the search field flicker.
+                if ConnectionBanner.isShown(for: model.connectionStatus) {
+                    ConnectionBanner(model: model)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
                 if !invitations.isEmpty {
                     Section("Invitations") {
                         ForEach(invitations) { invitation in
@@ -77,7 +85,6 @@ struct ChatListView: View {
                 }
             }
             .listStyle(.plain)
-            .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner(model: model) }
             .navigationTitle("Chats")
             .searchable(text: $searchText, prompt: Text("Search chats and messages"))
             .task(id: query) {
