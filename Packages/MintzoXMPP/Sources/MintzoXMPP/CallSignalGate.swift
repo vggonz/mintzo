@@ -19,6 +19,7 @@ final class CallSignalGate: XmppModuleBase, XmppModule {
     private let lock = NSLock()
     private var proposalDates: [String: Date] = [:]
     private var reasons: [String: String] = [:]
+    private var reasonTexts: [String: String] = [:]
 
     func process(stanza: Stanza) throws {
         if let message = stanza as? Martin.Message {
@@ -42,6 +43,13 @@ final class CallSignalGate: XmppModuleBase, XmppModule {
         return reasons.removeValue(forKey: sid)
     }
 
+    /// The free-text explanation that came with the reason, if any. Read it before `terminationReason`.
+    func terminationText(sid: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return reasonTexts.removeValue(forKey: sid)
+    }
+
     private func readProposal(_ message: Martin.Message) {
         guard case .propose(let sid, _)? = message.jingleMessageInitiationAction,
               let delay = message.element.firstChild(name: "delay", xmlns: "urn:xmpp:delay"),
@@ -58,9 +66,14 @@ final class CallSignalGate: XmppModuleBase, XmppModule {
               jingle.getAttribute("action") == "session-terminate",
               let sid = jingle.getAttribute("sid"),
               let reason = jingle.firstChild(name: "reason")?.firstChild(where: { $0.name != "text" })?.name else { return }
+        let text = jingle.firstChild(name: "reason")?.firstChild(name: "text")?.value
         lock.lock()
         reasons[sid] = reason
-        if reasons.count > 64 { reasons.removeAll() }
+        reasonTexts[sid] = text.map { String($0.prefix(200)) }
+        if reasons.count > 64 {
+            reasons.removeAll()
+            reasonTexts.removeAll()
+        }
         lock.unlock()
     }
 }

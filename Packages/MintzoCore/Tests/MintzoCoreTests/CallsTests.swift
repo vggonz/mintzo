@@ -154,3 +154,91 @@ final class IceServerURLTests: XCTestCase {
         XCTAssertEqual(IceServerURL.make(type: "stun", host: "2001:db8::1", port: 3478, transport: nil, hasUsername: false), "stun:[2001:db8::1]:3478")
     }
 }
+
+final class SDPSummaryTests: XCTestCase {
+    private let offer = [
+        "v=0", "o=- 1 2 IN IP4 127.0.0.1", "s=-", "t=0 0", "a=group:BUNDLE 0 1",
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111 63 126", "c=IN IP4 0.0.0.0", "a=ice-ufrag:secret", "a=fingerprint:sha-256 AA:BB",
+        "a=rtpmap:111 opus/48000/2", "a=rtpmap:63 red/48000/2", "a=rtpmap:126 telephone-event/8000",
+        "m=video 9 UDP/TLS/RTP/SAVPF 96 97 102 103", "a=rtpmap:96 VP8/90000", "a=rtpmap:97 rtx/90000",
+        "a=rtpmap:102 H264/90000", "a=rtpmap:103 H264/90000",
+    ].joined(separator: "\r\n")
+
+    func testListsSectionsCodecsAndBundleWithoutCredentials() {
+        let text = SDPSummary.describe(offer)
+        XCTAssertEqual(text, "audio[opus red telephone-event] video[VP8 rtx H264] bundle(0 1)")
+        XCTAssertFalse(text.contains("secret"))
+        XCTAssertFalse(text.contains("AA:BB"))
+    }
+
+    func testRejectedSectionsAndMissingMedia() {
+        XCTAssertEqual(SDPSummary.describe("m=video 0 UDP/TLS/RTP/SAVPF 96\na=rtpmap:96 VP8/90000"), "video[VP8] rejected")
+        XCTAssertEqual(SDPSummary.describe("v=0\ns=-"), "no media sections")
+    }
+
+    func testCountsOnlySectionsInUse() {
+        XCTAssertEqual(SDPSummary.activeMediaSections(in: offer), 2)
+        XCTAssertEqual(SDPSummary.activeMediaSections(in: ""), 0)
+        let withRejected = ["m=audio 9 X 111", "a=mid:0", "m=video 0 X 96", "a=mid:1", "m=audio 9 X 8", "m=video 0 X 96", "a=bundle-only"]
+            .joined(separator: "\n")
+        XCTAssertEqual(SDPSummary.activeMediaSections(in: withRejected), 3)
+    }
+
+    func testBundleOnlySectionsAreNotRejected() {
+        XCTAssertEqual(SDPSummary.describe("m=audio 9 X 111\nm=video 0 X 96\na=bundle-only"), "audio[] video[]")
+    }
+
+    func testHostileInputStaysShortAndPlain() {
+        let codecs = (0..<500).map { "a=rtpmap:\($0) <b>codec\($0)\u{202E}/90000" }.joined(separator: "\n")
+        let payloads = (0..<500).map(String.init).joined(separator: " ")
+        let text = SDPSummary.describe("m=video 9 X \(payloads)\n\(codecs)")
+        XCTAssertLessThanOrEqual(text.count, SDPSummary.maxLength)
+        XCTAssertFalse(text.contains("<"))
+        XCTAssertFalse(text.contains("\u{202E}"))
+    }
+}
+
+final class SDPBundleTransportTests: XCTestCase {
+    private func sdp(_ lines: [String]) -> String { lines.joined(separator: "\r\n") + "\r\n" }
+
+    func testSectionsWithoutTransportInheritItFromTheFirst() {
+        let input = sdp([
+            "v=0", "o=- 1 2 IN IP4 127.0.0.1", "a=group:BUNDLE 0 1",
+            "m=audio 9 X 111", "a=mid:0", "a=ice-ufrag:u", "a=ice-pwd:p", "a=fingerprint:sha-256 AA", "a=setup:actpass",
+            "m=video 0 X 96", "a=mid:1", "a=bundle-only",
+        ])
+        let output = SDPBundleTransport.inheritingTransport(input)
+        XCTAssertEqual(output, sdp([
+            "v=0", "o=- 1 2 IN IP4 127.0.0.1", "a=group:BUNDLE 0 1",
+            "m=audio 9 X 111", "a=mid:0", "a=ice-ufrag:u", "a=ice-pwd:p", "a=fingerprint:sha-256 AA", "a=setup:actpass",
+            "m=video 0 X 96", "a=mid:1", "a=bundle-only", "a=ice-ufrag:u", "a=ice-pwd:p", "a=fingerprint:sha-256 AA", "a=setup:actpass",
+        ]))
+    }
+
+    func testSessionLevelAttributesAreInheritedAndOwnOnesKept() {
+        let input = sdp([
+            "v=0", "a=group:BUNDLE 0 1", "a=fingerprint:sha-256 SESSION",
+            "m=audio 9 X 111", "a=ice-ufrag:u1", "a=ice-pwd:p1",
+            "m=video 9 X 96", "a=ice-ufrag:u2", "a=ice-pwd:p2", "a=fingerprint:sha-256 OWN",
+        ])
+        let output = SDPBundleTransport.inheritingTransport(input)
+        XCTAssertTrue(output.contains("a=ice-pwd:p1\r\na=fingerprint:sha-256 SESSION\r\nm=video"))
+        XCTAssertTrue(output.contains("a=ice-ufrag:u2\r\na=ice-pwd:p2\r\na=fingerprint:sha-256 OWN\r\n"))
+        XCTAssertFalse(output.contains("u1\r\na=ice-pwd:p1\r\na=ice-ufrag"))
+    }
+
+    func testUnbundledOrCompleteInputIsUnchanged() {
+        let plain = sdp(["v=0", "m=audio 9 X 111", "a=ice-ufrag:u", "m=video 9 X 96"])
+        XCTAssertEqual(SDPBundleTransport.inheritingTransport(plain), plain)
+        let complete = sdp(["v=0", "a=group:BUNDLE 0 1", "m=audio 9 X 111", "a=ice-ufrag:u", "m=video 9 X 96", "a=ice-ufrag:u"])
+        XCTAssertEqual(SDPBundleTransport.inheritingTransport(complete), complete)
+        XCTAssertEqual(SDPBundleTransport.inheritingTransport(""), "")
+    }
+
+    func testNoTrailingLineBreakKeepsTheFormat() {
+        let input = ["v=0", "a=group:BUNDLE 0 1", "m=audio 9 X 111", "a=ice-pwd:p", "m=video 9 X 96"].joined(separator: "\r\n")
+        XCTAssertEqual(
+            SDPBundleTransport.inheritingTransport(input),
+            ["v=0", "a=group:BUNDLE 0 1", "m=audio 9 X 111", "a=ice-pwd:p", "m=video 9 X 96", "a=ice-pwd:p"].joined(separator: "\r\n"))
+    }
+}

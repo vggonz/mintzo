@@ -14,11 +14,12 @@ enum CallMedia {
         RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
     }
 
-    /// The settings Jingle clients interoperate with: no bundle assumption, muxed RTCP, UDP candidates only.
-    static func configuration(iceServers: [CallIceServer]) -> RTCConfiguration {
+    /// The settings Jingle clients interoperate with: muxed RTCP, UDP candidates only. A call we start bundles all
+    /// media on one transport; one we answer follows whatever the caller's offer does.
+    static func configuration(iceServers: [CallIceServer], bundlePolicy: RTCBundlePolicy) -> RTCConfiguration {
         let configuration = RTCConfiguration()
         configuration.sdpSemantics = .unifiedPlan
-        configuration.bundlePolicy = .maxCompat
+        configuration.bundlePolicy = bundlePolicy
         configuration.rtcpMuxPolicy = .require
         configuration.tcpCandidatePolicy = .disabled
         configuration.iceCandidatePoolSize = 5

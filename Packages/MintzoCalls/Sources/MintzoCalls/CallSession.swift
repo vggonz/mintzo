@@ -155,6 +155,7 @@ public final class CallSession: Identifiable {
         switch event {
         case .proceed:
             proceeded = true
+            signal.note("the contact accepted")
             offerIfReady()
         case .ringing:
             isRemoteRinging = true
@@ -192,6 +193,7 @@ public final class CallSession: Identifiable {
                 guard phase != .ended else { return }
                 signal.sendOffer(offer.sdp)
             } catch {
+                signal.note("couldn't create the offer: \(Self.describe(error))")
                 finish(.failure, signal: .failedApplication)
             }
         }
@@ -209,6 +211,7 @@ public final class CallSession: Identifiable {
                 guard phase != .ended else { return }
                 signal.sendAnswer(answer.sdp)
             } catch {
+                signal.note("couldn't create the answer: \(Self.describe(error))")
                 finish(.failure, signal: .failedApplication)
             }
         }
@@ -222,6 +225,7 @@ public final class CallSession: Identifiable {
                 try await connection.setRemote(RTCSessionDescription(type: .answer, sdp: sdp))
                 remoteDescriptionIsSet()
             } catch {
+                signal.note("the answer was rejected by the media engine: \(Self.describe(error))")
                 finish(.failure, signal: .failedApplication)
             }
         }
@@ -247,19 +251,32 @@ public final class CallSession: Identifiable {
 
     /// Creates the connection and the local tracks. `false` if the call can't be carried out on this device.
     private func prepare(sendVideo: Bool) async -> Bool {
-        guard await CallPermissions.requestMicrophone() else { return false }
+        guard await CallPermissions.requestMicrophone() else {
+            signal.note("the microphone isn't allowed")
+            return false
+        }
         var video = sendVideo
         if video { video = await CallPermissions.requestCamera() }
         // A video call that can't send video is still a call: the other side is seen, we are not.
-        if sendVideo && !video && direction == .outgoing { return false }
+        if sendVideo && !video && direction == .outgoing {
+            signal.note("the camera isn't allowed")
+            return false
+        }
         let servers = await signaling.iceServers()
         guard phase != .ended else { return false }
 
         let observer = PeerObserver { [weak self] in self?.handle(peer: $0) }
         let factory = CallMedia.factory
+        // An offer bundles all media on one transport, as every Jingle client expects; an answer takes what the
+        // offer does, so it tolerates a caller that doesn't bundle.
+        let configuration = CallMedia.configuration(
+            iceServers: servers, bundlePolicy: direction == .outgoing ? .maxBundle : .maxCompat)
         guard let connection = factory.peerConnection(
-            with: CallMedia.configuration(iceServers: servers), constraints: CallMedia.constraints(), delegate: observer)
-        else { return false }
+            with: configuration, constraints: CallMedia.constraints(), delegate: observer)
+        else {
+            signal.note("couldn't create the media connection")
+            return false
+        }
         self.observer = observer
         self.connection = connection
 
@@ -302,6 +319,7 @@ public final class CallSession: Identifiable {
         guard phase != .ended else { return }
         switch event {
         case .iceState(let state):
+            signal.note("connection state: \(Self.name(of: state))")
             iceStateChanged(state)
         case .candidate(let sdp, let mid, _):
             signal.sendCandidate(sdp: sdp, mid: mid)
@@ -329,6 +347,25 @@ public final class CallSession: Identifiable {
         default:
             break
         }
+    }
+
+    private static func name(of state: RTCIceConnectionState) -> String {
+        switch state {
+        case .new: "new"
+        case .checking: "checking"
+        case .connected: "connected"
+        case .completed: "completed"
+        case .failed: "failed"
+        case .disconnected: "disconnected"
+        case .closed: "closed"
+        case .count: "count"
+        @unknown default: "unknown"
+        }
+    }
+
+    /// The text of an error from the media engine, which says what it didn't like.
+    private static func describe(_ error: Error) -> String {
+        String(error.localizedDescription.prefix(300))
     }
 
     /// Video calls are held at arm's length: use the speaker unless headphones or a car are connected.
@@ -380,6 +417,7 @@ public final class CallSession: Identifiable {
         case .ringing:
             finish(.timeout, signal: direction == .outgoing ? .cancel : .timeout)
         case .connecting, .reconnecting:
+            signal.note("the media connection didn't come up in time")
             finish(.failure, signal: .connectivityError)
         case .connected, .ended:
             break
@@ -391,6 +429,7 @@ public final class CallSession: Identifiable {
     /// Ends the call once. `signal` is the reason to send to the other side; `nil` when it is the one that ended it.
     func finish(_ ending: CallEnding, signal reason: CallSignalReason?) {
         guard phase != .ended else { return }
+        if ending == .failure { signal.note("the call failed (\(phase))") }
         phase = .ended
         self.ending = ending
         disarm()

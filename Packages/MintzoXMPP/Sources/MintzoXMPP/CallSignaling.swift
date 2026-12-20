@@ -254,13 +254,23 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
         lock.lock()
         let gate = self.gate
         lock.unlock()
-        switch gate?.terminationReason(sid: sid) {
+        let text = gate?.terminationText(sid: sid)
+        let reason = gate?.terminationReason(sid: sid)
+        if let reason, !["success", "gone", "alternative-session", "cancel"].contains(reason) {
+            log?("Call: the other side ended the session (\(Self.plain(reason))\(text.map { ": " + Self.plain($0) } ?? ""))")
+        }
+        switch reason {
         case nil, "success", "gone", "alternative-session": return .hangup
         case "decline", "busy": return .declined
         case "cancel": return .retracted
         case "expired", "timeout": return .timeout
         default: return .failed
         }
+    }
+
+    /// Text the other side wrote, reduced to something safe and short for the log.
+    static func plain(_ text: String) -> String {
+        String(String(text.prefix(120)).unicodeScalars.map { $0.value < 32 || $0.value == 127 ? " " : Character($0) })
     }
 
     private func mediaKinds(_ names: [String]) -> [CallMediaKind] {
@@ -321,7 +331,10 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
     }
 
     public func sessionAccepted(for context: Context, with jid: Martin.JID, sid: String, contents: [Jingle.Content], bundle: [String]?) throws {
-        guard let session = session(sid: sid, peer: jid.bareJid) else { throw XMPPError.item_not_found }
+        guard let session = session(sid: sid, peer: jid.bareJid) else {
+            log?("Call: an acceptance arrived for a call that isn't in progress")
+            throw XMPPError.item_not_found
+        }
         session.jingle.accepted(contents: contents, bundle: bundle)
     }
 
@@ -399,6 +412,11 @@ public final class CallSignalSession: @unchecked Sendable {
         self.context = context
         self.jingle = MintzoJingleSession(context: context, jid: jid, sid: sid, role: role, initiationType: type)
         jingle.owner = self
+    }
+
+    /// Adds a line to the connection log. Keep it free of addresses, message content and SDP.
+    public func note(_ text: String) {
+        owner?.log?("Call: " + text)
     }
 
     // MARK: Events
@@ -499,9 +517,10 @@ public final class CallSignalSession: @unchecked Sendable {
 
     /// Outgoing: sends the offer to the device that accepted.
     public func sendOffer(_ sdp: String) {
-        guard let local = parse(sdp) else { return fail() }
+        guard let local = convert(sdp, what: "offer") else { return fail() }
+        note("sending the offer: \(SDPSummary.describe(sdp))")
         setLocal(local)
-        watch(jingle.initiate(contents: local.contents, bundle: local.bundle))
+        watch(jingle.initiate(contents: local.contents, bundle: local.bundle), step: "the offer")
         flushCandidates()
     }
 
@@ -514,9 +533,10 @@ public final class CallSignalSession: @unchecked Sendable {
     }
 
     public func sendAnswer(_ sdp: String) {
-        guard let local = parse(sdp) else { return fail() }
+        guard let local = convert(sdp, what: "answer") else { return fail() }
+        note("sending the answer: \(SDPSummary.describe(sdp))")
         setLocal(local)
-        watch(jingle.accept(contents: local.contents, bundle: local.bundle))
+        watch(jingle.accept(contents: local.contents, bundle: local.bundle), step: "the answer")
         flushCandidates()
     }
 
@@ -572,13 +592,17 @@ public final class CallSignalSession: @unchecked Sendable {
     func jingleInitiated(contents: [Jingle.Content], bundle: [String]?) {
         let sdp = SDP(contents: contents, bundle: bundle)
         setRemote(sdp)
-        post(.remoteOffer(sdp.toString(withSid: webrtcSid, localRole: jingle.role, direction: .incoming)))
+        let text = sdp.toString(withSid: webrtcSid, localRole: jingle.role, direction: .incoming)
+        note("received the offer: \(SDPSummary.describe(text))")
+        post(.remoteOffer(text))
     }
 
     func jingleAccepted(contents: [Jingle.Content], bundle: [String]?) {
         let sdp = SDP(contents: contents, bundle: bundle)
         setRemote(sdp)
-        post(.remoteAnswer(sdp.toString(withSid: webrtcSid, localRole: jingle.role, direction: .incoming)))
+        let text = sdp.toString(withSid: webrtcSid, localRole: jingle.role, direction: .incoming)
+        note("received the answer: \(SDPSummary.describe(text))")
+        post(.remoteAnswer(text))
     }
 
     func receivedTransport(_ contents: [Jingle.Content]) {
@@ -606,6 +630,22 @@ public final class CallSignalSession: @unchecked Sendable {
 
     private func parse(_ sdp: String) -> SDP? {
         SDP.parse(sdpString: sdp, creatorProvider: jingle.contentCreator(of:), localRole: jingle.role)?.0
+    }
+
+    /// Converts WebRTC's SDP to Jingle. Martin drops a media section it can't express (one without ICE credentials,
+    /// for instance), which would leave the two sides disagreeing about the sections, so that counts as a failure.
+    /// Rejected sections are left out on purpose: Jingle has no way to say "no".
+    private func convert(_ sdp: String, what: String) -> SDP? {
+        guard let converted = parse(SDPBundleTransport.inheritingTransport(sdp)) else {
+            note("couldn't convert the \(what) to Jingle")
+            return nil
+        }
+        let expected = SDPSummary.activeMediaSections(in: sdp)
+        guard converted.contents.count >= expected else {
+            note("the \(what) lost media sections in conversion to Jingle (\(converted.contents.count) of \(expected))")
+            return nil
+        }
+        return converted
     }
 
     private func setLocal(_ sdp: SDP) {
@@ -648,10 +688,12 @@ public final class CallSignalSession: @unchecked Sendable {
             transport: Jingle.Transport.ICEUDPTransport(pwd: transport.pwd, ufrag: transport.ufrag, candidates: [candidate]))
     }
 
-    private func watch(_ future: Future<Void, XMPPError>) {
+    private func watch(_ future: Future<Void, XMPPError>, step: String) {
         future.sink(
             receiveCompletion: { [weak self] completion in
-                if case .failure = completion { self?.fail() }
+                guard case .failure(let error) = completion, let self else { return }
+                note("the other side refused \(step) (\(error))")
+                fail()
             },
             receiveValue: { _ in }
         ).store(in: &cancellables)
