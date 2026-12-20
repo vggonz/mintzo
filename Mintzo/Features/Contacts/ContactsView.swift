@@ -25,6 +25,7 @@ struct ContactsView: View {
                     Section("Requests") {
                         ForEach(model.subscriptionRequests, id: \.self) { jid in
                             RequestRow(model: model, jid: jid)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         }
                     }
                 }
@@ -34,6 +35,7 @@ struct ContactsView: View {
                         NavigationLink(value: contact.jid) {
                             contactRow(contact, isSelf: isSelf)
                         }
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .contextMenu {
                             Button { contactToInspect = contact } label: {
                                 Label("Contact info", systemImage: "person.crop.circle")
@@ -77,6 +79,7 @@ struct ContactsView: View {
                 }
             }
             .listStyle(.plain)
+            .showsTabBarWhenRoot()
             .navigationTitle("Contacts")
             .searchable(text: $searchText, prompt: Text("Search contacts"))
             .toolbar {
@@ -118,32 +121,42 @@ struct ContactsView: View {
                 Text("\(contact.displayName) will no longer see your presence and you won't see theirs.")
             }
         }
+        .tabBarHiddenByScreens()
     }
 
+    // Same avatar size and insets as a conversation row, so both lists have the same rhythm.
     private func contactRow(_ contact: Contact, isSelf: Bool) -> some View {
         let presence = isSelf ? nil : model.presence(of: contact.jid)
+        let blocked = model.isBlocked(contact.jid)
+        let status = presence?.summary
         return HStack(spacing: 12) {
             AvatarView(
-                name: contact.displayName, seed: contact.jid, size: 44,
+                name: contact.displayName, seed: contact.jid, size: 48,
                 isOnline: !isSelf && model.onlineJids.contains(contact.jid), availability: presence?.availability)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: contact.displayName).font(.headline)
-                Text(verbatim: contact.jid).font(.subheadline).foregroundStyle(.secondary)
-                if isSelf {
-                    Text("You").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(verbatim: contact.displayName).font(.headline).lineLimit(1)
+                    if isSelf {
+                        Text("You").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                if let line = presence?.summary {
-                    Text(verbatim: line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if contact.ask {
-                    Text("Waiting for approval").font(.caption).foregroundStyle(.orange)
-                }
-                if model.isBlocked(contact.jid) {
-                    Text("Blocked").font(.caption).foregroundStyle(.red)
+                Text(verbatim: contact.jid).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                if status != nil || contact.ask || blocked {
+                    HStack(spacing: 6) {
+                        if let status {
+                            Text(verbatim: status).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        if contact.ask {
+                            Text("Waiting for approval").foregroundStyle(.orange).lineLimit(1)
+                        }
+                        if blocked {
+                            Text("Blocked").foregroundStyle(.red).lineLimit(1)
+                        }
+                    }
+                    .font(.caption)
                 }
             }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -153,8 +166,8 @@ private struct RequestRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(name: jid, seed: jid, size: 44)
-            VStack(alignment: .leading, spacing: 2) {
+            AvatarView(name: jid, seed: jid, size: 48)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: jid).font(.headline).lineLimit(1)
                 Text("Wants to see your presence").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -175,7 +188,6 @@ private struct RequestRow: View {
             .buttonStyle(.borderedProminent)
             .accessibilityLabel(Text("Accept"))
         }
-        .padding(.vertical, 2)
     }
 }
 

@@ -77,6 +77,7 @@ struct ChatListView: View {
                 }
             }
             .listStyle(.plain)
+            .showsTabBarWhenRoot()
             .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner(model: model) }
             .navigationTitle("Chats")
             .searchable(text: $searchText, prompt: Text("Search chats and messages"))
@@ -148,6 +149,7 @@ struct ChatListView: View {
                 open(jid)
             }
         }
+        .tabBarHiddenByScreens()
     }
 
     private var newMenu: some View {
