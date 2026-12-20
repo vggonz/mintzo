@@ -177,6 +177,10 @@ public enum RoomError: LocalizedError, Equatable {
     case notJoined
     case joinFailed(RoomJoinFailure)
     case notAllowed
+    /// A service to browse does not exist, or did not answer.
+    case serviceNotFound
+    /// A service does not list its rooms.
+    case listingNotAvailable
     case failed(String)
 
     public var errorDescription: String? {
@@ -188,6 +192,8 @@ public enum RoomError: LocalizedError, Equatable {
         case .notJoined: return "You are not in this group."
         case .joinFailed(let failure): return "Could not join the group (\(failure))."
         case .notAllowed: return "You are not allowed to do this in this group."
+        case .serviceNotFound: return "The group service does not exist or did not answer."
+        case .listingNotAvailable: return "The group service does not list its groups."
         case .failed(let message): return message
         }
     }

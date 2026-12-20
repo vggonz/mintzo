@@ -26,6 +26,7 @@ All notable changes to this project are documented in this file. The format foll
 - Quotes written as `>` lines by other clients are shown as quotes; only the first level of nesting is kept. In
   one-to-one chats the author of a quote is shown by name instead of by address.
 - Room administration and moderation, roster management, profiles and account management.
+- Browsing the public rooms of a group chat service from the join sheet, by its address or from the account's server.
 - Optional tips as consumable in-app purchases.
 - Call diagnostics in the connection log: what each call negotiated and why it ended, without addresses or content.
 - Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet

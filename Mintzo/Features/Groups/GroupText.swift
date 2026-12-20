@@ -30,6 +30,8 @@ func groupErrorText(_ error: Error) -> String {
     case .notJoined: return String(localized: "You're not in this group right now.")
     case .joinFailed(let failure): return failure.localizedText
     case .notAllowed: return String(localized: "You're not allowed to do this in this group.")
+    case .serviceNotFound: return String(localized: "That group service doesn't exist or didn't answer.")
+    case .listingNotAvailable: return String(localized: "That group service doesn't list its groups.")
     case .failed(let message): return message
     }
 }

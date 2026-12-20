@@ -27,8 +27,8 @@ implements.
 - **Chat.** One-to-one conversations with delivery receipts, read markers, typing notifications, replies, edits,
   deletion, emoji reactions, drafts, full-text message search, tappable links, optional link previews, quoted
   messages and a conversation with oneself for notes between devices.
-- **Group chat.** Join, create and bookmark rooms; direct invitations; member and room administration; moderation of
-  other people's messages where the room allows it.
+- **Group chat.** Join, create and bookmark rooms; browse the public rooms of a group chat service by its address;
+  direct invitations; member and room administration; moderation of other people's messages where the room allows it.
 - **End-to-end encryption.** OMEMO in one-to-one chats and in groups, switched on by default whenever the other side
   can receive it. Trust on first use with *blind trust before verification*, fingerprint verification by QR code, and
   management of the account's devices.
@@ -65,7 +65,7 @@ implements.
 | Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions, [XEP-0393] Message Styling (block quotes) |
 | Message actions | [XEP-0308] Last Message Correction, [XEP-0424] Message Retraction, [XEP-0425] Message Moderation, [XEP-0428] Fallback Indication, [XEP-0444] Message Reactions, [XEP-0461] Message Replies, [XEP-0334] Message Processing Hints |
 | Contacts | RFC 6121 roster and presence, [XEP-0237] Roster Versioning, [XEP-0191] Blocking Command, [XEP-0084] User Avatar, [XEP-0054] and [XEP-0292] vCards, [XEP-0172] User Nickname, [XEP-0202] Entity Time |
-| Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers |
+| Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0059] Result Set Management (paging through the rooms of a service), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers |
 | Encryption | [XEP-0384] OMEMO Encryption (version 0.3, namespace `eu.siacs.conversations.axolotl`) |
 | Files | [XEP-0363] HTTP File Upload, [XEP-0066] Out of Band Data, `aesgcm://` links for encrypted files, `geo:` URIs ([RFC 5870]) for locations |
 | Calls | [XEP-0166] Jingle, [XEP-0167] RTP Sessions, [XEP-0176] ICE-UDP Transport, [XEP-0320] DTLS-SRTP, [XEP-0353] Jingle Message Initiation, [XEP-0215] External Service Discovery |
@@ -78,7 +78,8 @@ implements.
 - Jingle File Transfer ([XEP-0234]) with SOCKS5 ([XEP-0260]) and In-Band Bytestreams ([XEP-0261]) transports.
 - SCRAM channel binding (SCRAM-*-PLUS, [XEP-0440] and RFC 9266).
 - Several accounts at once.
-- Roster groups as tags, address book integration and channel search.
+- Roster groups as tags, address book integration and a search across servers for public rooms (browsing the rooms of
+  one group chat service is implemented).
 - Push filtering for conversations with mentions only.
 
 Reactions in OMEMO-encrypted chats are sent unencrypted by the protocol (only the emoji and the message id are
@@ -88,6 +89,7 @@ exposed), because legacy OMEMO encrypts message bodies only.
 [XEP-0030]: https://xmpp.org/extensions/xep-0030.html
 [XEP-0045]: https://xmpp.org/extensions/xep-0045.html
 [XEP-0054]: https://xmpp.org/extensions/xep-0054.html
+[XEP-0059]: https://xmpp.org/extensions/xep-0059.html
 [XEP-0066]: https://xmpp.org/extensions/xep-0066.html
 [XEP-0077]: https://xmpp.org/extensions/xep-0077.html
 [XEP-0084]: https://xmpp.org/extensions/xep-0084.html
@@ -249,6 +251,14 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
 - **Contact names.** The roster name wins, then the contact's published nickname, then the vCard name, then the address.
   Published names are sanitised (control and bidirectional characters removed, length capped) and never written to the
   roster.
+- **Browsing rooms.** The join sheet can list the public rooms of one group chat service, either typed by the user or
+  the one the account's own server advertises. `RoomService.publicRooms` pages through the service's Service Discovery
+  items with Result Set Management ([XEP-0059]), 100 per page up to 5000 rooms; a typed server address that has no rooms
+  of its own but one or several group chat services is resolved to them. What a room says about itself (topic,
+  description, occupants, whether it is members-only or password-protected) is fetched only for the rows on screen, four
+  at a time, and shown as the row appears. `RoomBrowse` (MintzoCore) holds the address normalisation, filtering,
+  ordering and paging rules. Only the account's own server and the address the user typed are contacted; there is no
+  third-party directory.
 
 ### OMEMO
 

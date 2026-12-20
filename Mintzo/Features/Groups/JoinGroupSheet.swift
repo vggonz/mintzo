@@ -1,7 +1,8 @@
+import MintzoCore
 import MintzoXMPP
 import SwiftUI
 
-/// Joins a group by address (an `xmpp:` link works too).
+/// Joins a group by address (an `xmpp:` link works too), or by picking one from the list of a group service.
 struct JoinGroupSheet: View {
     let model: AppModel
     var initialAddress = ""
@@ -31,6 +32,15 @@ struct JoinGroupSheet: View {
                         .autocorrectionDisabled()
                         .keyboardType(.emailAddress)
                         .disabled(lockedAddress)
+                    if !lockedAddress {
+                        NavigationLink {
+                            BrowseGroupsView(
+                                model: model, initialService: RoomBrowse.serviceAddress(from: address) ?? ""
+                            ) { address = $0 }
+                        } label: {
+                            Label("Browse groups", systemImage: "magnifyingglass")
+                        }
+                    }
                 } header: {
                     Text("Group address")
                 }
