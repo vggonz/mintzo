@@ -44,9 +44,11 @@ session; it does not call the XMPP library directly.
 ## Conventions
 
 - **Language.** Source code, comments, documentation, commit messages and issues are written in English. Only
-  user-facing strings are localized, in English and Spanish.
-- **Strings.** Add new UI text to `Mintzo/Resources/Localizable.xcstrings` with both translations. Text shown by the
-  system (permission prompts and similar) goes in `Mintzo/Resources/InfoPlist.xcstrings`.
+  user-facing strings are localized.
+- **Strings.** Add new UI text to `Mintzo/Resources/Localizable.xcstrings` (keyed by the English text) with its Spanish
+  translation; a string without a translation in some language is shown in English there. Text shown by the system
+  (permission prompts and similar) goes in `Mintzo/Resources/InfoPlist.xcstrings`. Fixes to the other translations
+  are welcome as pull requests. Every language listed under `CFBundleLocalizations` in `project.yml` has an entry.
 - **Style.** Follow the surrounding code. Comment only what is not evident from the code, usually the reason for a
   decision rather than what the code does. `.editorconfig` defines indentation and line endings.
 - **Concurrency.** MintzoCore builds in the Swift 6 language mode. The app and MintzoXMPP use Swift 5 with targeted

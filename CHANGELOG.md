@@ -24,6 +24,8 @@ All notable changes to this project are documented in this file. The format foll
   one-to-one chats the author of a quote is shown by name instead of by address.
 - Room administration and moderation, roster management, profiles and account management.
 - Optional tips as consumable in-app purchases.
-- English and Spanish localization.
+- Call diagnostics in the connection log: what each call negotiated and why it ended, without addresses or content.
+- Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet
+  reviewed.
 
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

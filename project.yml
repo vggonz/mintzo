@@ -58,7 +58,42 @@ targets:
         CFBundleDisplayName: Mintzo
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleLocalizations: [en, es]
+        CFBundleLocalizations:
+          - en
+          - es
+          - ar
+          - cs
+          - da
+          - de
+          - el
+          - et
+          - eu
+          - fa
+          - fi
+          - fr
+          - he
+          - hi
+          - id
+          - it
+          - ja
+          - ko
+          - nb
+          - ne
+          - nl
+          - pa
+          - pl
+          - pt-BR
+          - pt-PT
+          - ro
+          - ru
+          - sv
+          - ta
+          - te
+          - tr
+          - uk
+          - vi
+          - zh-Hans
+          - zh-Hant
         # Standard encryption only; availability excludes France, which would need its own declaration, its compliance
         # code and this key set to true.
         ITSAppUsesNonExemptEncryption: false

@@ -45,7 +45,11 @@ implements.
 - **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking and optional sharing of
   the local time.
 - **Account management.** In-band registration, password change, account deletion and message archive preferences.
-- **Languages.** English and Spanish.
+- **Languages.** English and Spanish are the reference translations. The interface is also translated into Arabic,
+  Basque, Chinese (Simplified and Traditional), Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hebrew,
+  Hindi, Indonesian, Italian, Japanese, Korean, Nepali, Norwegian (Bokmål), Persian, Polish, Portuguese (Brazil and
+  Portugal), Punjabi, Romanian, Russian, Swedish, Tamil, Telugu, Turkish, Ukrainian and Vietnamese. Those translations
+  were machine-generated and have not been reviewed by native speakers; corrections are welcome.
 - **Optional tips.** Two consumable in-app purchases; nothing is locked behind them.
 
 ## Supported standards
@@ -647,8 +651,8 @@ is printed last), the job summary, up to ten error annotations and the `compile-
 Manual run that builds, signs and uploads the app to TestFlight. Inputs: `runner`, `marketing_version` (empty = the
 value in `project.yml`), `build_number` (empty = the run number, which must grow with every upload), `push` (adds the
 `aps-environment` entitlement, on by default) and `extensions` (builds with the notification service extension and the
-share extension; needs the App Group and the App ID and provisioning profile of each extension, off by default; it
-requires manual signing).
+share extension; needs the App Group and the App ID and provisioning profile of each extension, on by default; it
+requires manual signing, so untick it to build without the extensions, for example with cloud signing).
 
 Repository secrets:
 

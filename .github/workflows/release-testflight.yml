@@ -24,9 +24,9 @@ on:
         type: boolean
         default: true
       extensions:
-        description: Build with the app extensions (notification service, share sheet). They need the App Group and an App ID and provisioning profile each; the app's data then moves to the shared container for good
+        description: Build with the app extensions (notification service, share sheet). They need the App Group and an App ID and provisioning profile each; the app's data then moves to the shared container for good. Untick it for a build without extensions
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: release-testflight
