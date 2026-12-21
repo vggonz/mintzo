@@ -225,6 +225,9 @@ public struct Attachment: Codable, Sendable, Equatable, Identifiable, FetchableR
     public var durationMs: Int?
     /// Key+IV (AES-256-GCM) for OMEMO `aesgcm://` attachments. Never written to logs.
     public var encryptionSecret: Data?
+    /// When the user freed the file from this device. A freed attachment is not fetched again by itself; it is
+    /// fetched when the user asks for it, which clears this.
+    public var freedAt: Date?
 
     public init(
         id: Int64? = nil,
@@ -237,7 +240,8 @@ public struct Attachment: Codable, Sendable, Equatable, Identifiable, FetchableR
         width: Int? = nil,
         height: Int? = nil,
         durationMs: Int? = nil,
-        encryptionSecret: Data? = nil
+        encryptionSecret: Data? = nil,
+        freedAt: Date? = nil
     ) {
         self.id = id
         self.messageId = messageId
@@ -250,6 +254,7 @@ public struct Attachment: Codable, Sendable, Equatable, Identifiable, FetchableR
         self.height = height
         self.durationMs = durationMs
         self.encryptionSecret = encryptionSecret
+        self.freedAt = freedAt
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

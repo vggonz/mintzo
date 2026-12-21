@@ -100,6 +100,10 @@ struct AttachmentPreviewView: View {
                 Text(Self.text(for: error))
                     .font(.caption2)
                     .multilineTextAlignment(.leading)
+            } else if attachment.freedAt != nil, !isFetching {
+                Text("Removed from this device")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }

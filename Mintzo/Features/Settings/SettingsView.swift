@@ -75,6 +75,11 @@ struct SettingsView: View {
                     NavigationLink { SettingsNotificationsView(model: model) } label: {
                         category("Notifications", systemImage: "bell.badge.fill", tint: .red)
                     }
+                    if !model.isDemo {
+                        NavigationLink { SettingsStorageView(model: model) } label: {
+                            category("Storage", systemImage: "internaldrive.fill", tint: .orange)
+                        }
+                    }
                 }
 
                 Section {

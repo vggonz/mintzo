@@ -41,6 +41,11 @@ All notable changes to this project are documented in this file. The format foll
   sent anywhere, and the address book is not used to name contacts or to show pictures.
 - Browsing the public rooms of a group chat service from the join sheet, by its address or from the account's server.
 - Optional tips as consumable in-app purchases.
+- Storage in Settings: the space used by the files of the chats (by type and by chat), the message database, profile
+  pictures and link previews, with options to free the files of the chats by type, age and chat. Messages stay; a freed
+  file is marked "Removed from this device", is not downloaded again by itself and downloads when it is tapped, while the
+  server still has it. Files the user sent are kept unless asked, and files whose upload or delivery is pending are
+  never freed. Link previews can be cleared too.
 - Call diagnostics in the connection log: what each call negotiated and why it ended, without addresses or content.
 - Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet
   reviewed.

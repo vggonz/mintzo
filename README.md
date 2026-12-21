@@ -41,6 +41,10 @@ implements.
 - **Files and media.** Photo library, camera, documents, voice notes and location, uploaded with HTTP File Upload and
   encrypted in OMEMO conversations. Pictures and videos open in a full-screen viewer with zoom, a drag-down gesture to
   close it, and sharing or saving to Photos.
+- **Storage.** Settings shows how much space the files of the chats, the message database, profile pictures and link
+  previews take, and frees the files of the chats by type, age and chat while keeping every message. A file that was
+  freed is marked as removed from the device and is downloaded again when it is tapped, as long as the server still
+  has it.
 - **Share sheet.** Mintzo is offered in the share sheet of other apps (Photos, Files, Safari and so on) for images,
   videos, files, text and links: pick a contact or a group, add an optional note and send. Recent conversations appear
   as direct share suggestions.
@@ -367,6 +371,17 @@ An attachment row belongs to a message. A file message has an empty body; the st
 - **Picking and capture.** Photos and videos come from the system picker (no photo-library permission is needed) or the
   camera. Photos are re-encoded, which removes EXIF and GPS metadata. Voice notes are AAC recordings of up to five
   minutes.
+- **Freeing space.** Settings → Storage lists what the downloaded files take by type and by chat, and
+  `StoragePlanner` (MintzoCore, pure) picks the files to free from the chosen types, the age of the message
+  (any, one, three or six months, or one year) and the chat. Files the user sent are kept unless "Include what I sent"
+  is on. Never freed: an attachment without a URL (an upload that has not finished) or one that belongs to a message
+  that is still pending or has failed, because the local file is then the only copy or is needed to send again.
+  `ChatStore.freeLocalFiles` re-checks those rules inside the transaction that clears `localPath` and sets
+  `attachment.freedAt`, and only then does the app delete the files that no other attachment still names; a crash in
+  between leaves orphans, which the sweep at startup removes. The message and attachment rows stay, so a freed
+  attachment shows "Removed from this device", is not fetched automatically again, and downloads on a tap (a later
+  download clears `freedAt`). What the server has already deleted cannot come back. Link previews can be cleared from
+  the same screen; profile pictures and the database are shown for information only.
 
 ### Notification extension and shared storage
 

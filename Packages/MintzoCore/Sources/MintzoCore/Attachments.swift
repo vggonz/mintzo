@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a file is, for choosing an icon, a preview and a short description.
-public enum AttachmentKind: String, Sendable, Equatable {
+public enum AttachmentKind: String, Sendable, Equatable, CaseIterable {
     case image
     case video
     case audio

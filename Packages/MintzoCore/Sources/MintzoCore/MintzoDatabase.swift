@@ -386,6 +386,12 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v18_attachment_freed") { db in
+            try db.alter(table: "attachment") { t in
+                t.add(column: "freedAt", .datetime)
+            }
+        }
+
         return migrator
     }
 }

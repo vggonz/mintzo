@@ -115,10 +115,13 @@ extension ChatStore {
         }
     }
 
-    /// Records that the file is on this device, named relative to the attachments directory.
+    /// Records that the file is on this device, named relative to the attachments directory. A file that is back on
+    /// the device is no longer a freed one.
     public func setAttachmentLocalPath(id: Int64, localPath: String?) async throws {
         try await database.writer.write { db in
-            try db.execute(sql: "UPDATE attachment SET localPath = ? WHERE id = ?", arguments: [localPath, id])
+            try db.execute(
+                sql: "UPDATE attachment SET localPath = ?, freedAt = CASE WHEN ? IS NULL THEN freedAt ELSE NULL END WHERE id = ?",
+                arguments: [localPath, localPath, id])
         }
     }
 

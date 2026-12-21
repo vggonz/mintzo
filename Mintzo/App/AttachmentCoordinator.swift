@@ -48,6 +48,12 @@ final class AttachmentCoordinator {
         attachment.id.flatMap { phases[$0] }
     }
 
+    /// Drops what is remembered about finished downloads of these attachments, after their files were freed:
+    /// otherwise a download that finished earlier would still read as waiting for its file.
+    func forgetDownloads(of ids: [Int64]) {
+        for id in ids where phases[id] != .downloading { phases[id] = nil }
+    }
+
     /// The download is running, or finished and waiting for the stored attachment to say where the file is.
     func isFetching(_ attachment: Attachment) -> Bool {
         switch phase(of: attachment) {
@@ -58,7 +64,9 @@ final class AttachmentCoordinator {
     }
 
     func shouldFetchAutomatically(_ attachment: Attachment) -> Bool {
-        guard canDownload, attachment.isUploaded, localURL(for: attachment) == nil, phase(of: attachment) == nil,
+        // A file the user freed stays off the device until they ask for it.
+        guard canDownload, attachment.isUploaded, attachment.freedAt == nil, localURL(for: attachment) == nil,
+            phase(of: attachment) == nil,
             attachment.kind == .image || attachment.kind == .audio,
             (attachment.byteSize ?? 0) <= Self.automaticLimit,
             let host = URL(string: attachment.url)?.host?.lowercased()
