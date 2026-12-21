@@ -49,7 +49,7 @@ final class AvatarStore {
         return nil
     }
 
-    /// Where the picture of a person is stored, or `nil` when they have none.
+    /// Where the picture of a person or a room is stored, or `nil` when it has none.
     func fileURL(for address: String) -> URL? {
         guard let files, let hash = loadedHashes[address] else { return nil }
         return files.url(for: hash)

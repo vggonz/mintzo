@@ -480,7 +480,9 @@ final class AppModel {
     /// The conversations the user writes to, people and groups, are offered as targets in the share sheet.
     private func donateSuggestion(for conversation: Conversation) {
         if conversation.kind == .groupchat {
-            ConversationDonor.donate(jid: conversation.jid, title: conversation.displayTitle, avatarFile: nil, isGroup: true)
+            ConversationDonor.donate(
+                jid: conversation.jid, title: conversation.displayTitle, avatarFile: avatars.fileURL(for: conversation.jid),
+                isGroup: true)
             return
         }
         let title = isSelf(conversation.jid) ? String(localized: "Notes to yourself") : displayName(for: conversation.jid)

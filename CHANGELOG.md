@@ -47,5 +47,11 @@ All notable changes to this project are documented in this file. The format foll
 - Outgoing video calls could end as soon as the contact answered, because some peers refuse an offer whose video section
   has two SSRCs. The video section of an outgoing offer is now sent without retransmission (RTX) streams, and the call
   log records the shape of each offer and answer.
+- The share sheet never suggested contacts or groups: the system refuses the donations of a message intent unless the
+  app and the share extension declare it in their `NSUserActivityTypes`. Both do now, and the extension log
+  (Settings → Diagnostics) records when a donation fails. Suggestions appear once a message has been sent to a
+  conversation, and groups are offered with their picture.
+- The title of a group no longer falls back for a moment to the name given in its bookmark (often the channel's name)
+  when the app opens or resumes: the name a room announces is kept, and a bookmark only names a room that has none.
 
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

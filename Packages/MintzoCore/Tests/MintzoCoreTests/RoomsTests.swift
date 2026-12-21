@@ -111,6 +111,41 @@ final class RoomsStoreTests: XCTestCase {
         XCTAssertEqual(quiet?.nickname, "me", "a bookmark without a nickname uses the default one")
     }
 
+    func testBookmarkNameDoesNotReplaceTheNameTheRoomAnnounces() async throws {
+        let jid = "team@rooms.example.org"
+        try await store.saveRoom(RoomRecord(accountId: accountId, jid: jid, nickname: "me", name: "Team Chat"))
+
+        for name in ["team", nil, "   "] {
+            _ = try await store.syncBookmarks(
+                accountId: accountId, bookmarks: [RoomBookmark(jid: jid, name: name, autojoin: true)],
+                isFullList: true, defaultNickname: "me", now: t0)
+            let room = try await store.room(accountId: accountId, jid: jid)
+            XCTAssertEqual(room?.name, "Team Chat", "bookmark name \(String(describing: name))")
+            let conversation = try await store.conversation(accountId: accountId, jid: jid, kind: .groupchat)
+            XCTAssertEqual(conversation.title, "Team Chat", "bookmark name \(String(describing: name))")
+        }
+    }
+
+    func testBookmarkNameIsUsedWhenTheRoomHasNone() async throws {
+        let jid = "team@rooms.example.org"
+        _ = try await store.syncBookmarks(
+            accountId: accountId, bookmarks: [RoomBookmark(jid: jid, name: "Team", autojoin: false)],
+            isFullList: true, defaultNickname: "me", now: t0)
+        let created = try await store.room(accountId: accountId, jid: jid)
+        XCTAssertEqual(created?.name, "Team")
+        let createdTitle = try await store.conversation(accountId: accountId, jid: jid, kind: .groupchat).title
+        XCTAssertEqual(createdTitle, "Team")
+
+        // A room saved without a name only has the address for a title; the bookmark can name it.
+        let other = "other@rooms.example.org"
+        try await store.saveRoom(RoomRecord(accountId: accountId, jid: other, nickname: "me"))
+        _ = try await store.syncBookmarks(
+            accountId: accountId, bookmarks: [RoomBookmark(jid: other, name: "Other", autojoin: false)],
+            isFullList: false, defaultNickname: "me", now: t0)
+        let otherTitle = try await store.conversation(accountId: accountId, jid: other, kind: .groupchat).title
+        XCTAssertEqual(otherTitle, "Other")
+    }
+
     func testBookmarkNotificationsAreIncremental() async throws {
         try await store.saveRoom(RoomRecord(
             accountId: accountId, jid: "keep@rooms.example.org", nickname: "me", isBookmarked: true))

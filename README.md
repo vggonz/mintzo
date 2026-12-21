@@ -395,9 +395,10 @@ extension, so it exists only in builds made from `project-extensions.yml`.
   change, so a row is never sent twice at once. The lock that orders OMEMO against the app's decryption is held only
   while a message is encrypted.
 - **Suggestions.** After each send from the app or from the extension, `ConversationDonor` donates an
-  `INSendMessageIntent` (conversation identifier = the contact's or room's address, display name and, for people, avatar),
-  which iOS shows as a direct suggestion in the share sheet. Donations stay on the device and are deleted with the
-  conversation, when a group is left or closed, and when the account is removed.
+  `INSendMessageIntent` (conversation identifier = the contact's or room's address, display name and avatar), which iOS
+  shows as a direct suggestion in the share sheet. Both binaries list the intent under `NSUserActivityTypes`; without
+  it the system refuses every donation, and a failed donation is recorded in the extension log. Donations stay on the
+  device and are deleted with the conversation, when a group is left or closed, and when the account is removed.
 
 ### Concurrency
 

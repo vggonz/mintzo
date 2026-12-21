@@ -35,8 +35,10 @@ public struct RoomRecord: Codable, Sendable, Equatable, Identifiable, FetchableR
     /// What the user sees when the room has no name: the local part of its address.
     public var displayName: String {
         if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { return name }
-        return JID(jid)?.local ?? jid
+        return fallbackName
     }
+
+    fileprivate var fallbackName: String { JID(jid)?.local ?? jid }
 }
 
 /// An invitation to a room that the user has not answered yet.
@@ -194,13 +196,19 @@ extension ChatStore {
                     accountId: accountId, jid: jid.bareString,
                     nickname: bookmark.nickname ?? defaultNickname, createdAt: now)
                 let wasJoinable = existing[jid.bareString]?.autojoin == true
-                room.name = bookmark.name
+                // The bookmark's name is a label its author chose, often the channel's name or an old one. It only fills
+                // in a room that has no name yet: the name the room announces when joining must not be replaced by it on
+                // every reconnect, nor wiped when the bookmark has none.
+                if let name = bookmark.name, !name.trimmingCharacters(in: .whitespaces).isEmpty,
+                    room.name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true {
+                    room.name = name
+                }
                 room.autojoin = bookmark.autojoin
                 room.isBookmarked = true
                 if let nickname = bookmark.nickname, !nickname.isEmpty { room.nickname = nickname }
                 room.password = bookmark.password
                 try room.save(db)
-                try Self.ensureRoomConversation(db, room: room)
+                try Self.ensureRoomConversation(db, room: room, keepingTitle: true)
                 if room.autojoin, !wasJoinable { result.toJoin.append(room) }
             }
 
@@ -252,10 +260,16 @@ extension ChatStore {
 
     // MARK: Internals
 
-    private static func ensureRoomConversation(_ db: Database, room: RoomRecord) throws {
+    /// Makes sure the room has a conversation. The room's name becomes its title, unless `keepingTitle` (the name came
+    /// from a source that must not override a title the conversation already has): then only a missing title, or one
+    /// that is just the room's address, is replaced.
+    private static func ensureRoomConversation(_ db: Database, room: RoomRecord, keepingTitle: Bool = false) throws {
         var conversation = try upsertConversation(
-            db, accountId: room.accountId, jid: room.jid, kind: .groupchat, title: room.name)
-        if room.name == nil, conversation.title == nil {
+            db, accountId: room.accountId, jid: room.jid, kind: .groupchat, title: keepingTitle ? nil : room.name)
+        let isPlaceholder = conversation.title.map {
+            $0.isEmpty || (keepingTitle && ($0 == room.fallbackName || $0 == room.jid))
+        } ?? true
+        if isPlaceholder, conversation.title != room.displayName {
             conversation.title = room.displayName
             try conversation.update(db)
         }

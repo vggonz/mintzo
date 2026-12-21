@@ -108,6 +108,8 @@ targets:
         # iOS start the app now and then to catch up with what push did not deliver (see BackgroundRefresh).
         UIBackgroundModes: [audio, voip, fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.denibol.mintzo.refresh]
+        # Without this key the system refuses the conversation donations that feed the share sheet suggestions.
+        NSUserActivityTypes: [INSendMessageIntent]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

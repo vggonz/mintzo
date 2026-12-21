@@ -145,6 +145,8 @@ targets:
           - vi
           - zh-Hans
           - zh-Hant
+        # The extension donates too, once something was sent; the system refuses donations of intents not declared here.
+        NSUserActivityTypes: [INSendMessageIntent]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
