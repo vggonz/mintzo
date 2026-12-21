@@ -197,7 +197,7 @@ struct BrowseGroupsView: View {
             statusSection
             roomsSections
         }
-        .navigationTitle("Browse groups")
+        .navigationTitle("Browse channels and groups")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { browser.cancel() }
     }
@@ -327,8 +327,11 @@ struct BrowseGroupsView: View {
     }
 
     @ViewBuilder private func badges(of room: PublicRoom) -> some View {
-        if let details = room.details, details.isMembersOnly || details.isPasswordProtected {
+        if let details = room.details,
+            details.kind == .channel || details.isMembersOnly || details.isPasswordProtected
+        {
             HStack(spacing: 6) {
+                if details.kind == .channel { badge(Text("Channel"), systemImage: "number") }
                 if details.isMembersOnly { badge(Text("Members only"), systemImage: "person.badge.shield.checkmark") }
                 if details.isPasswordProtected { badge(Text("Password"), systemImage: "key.fill") }
             }

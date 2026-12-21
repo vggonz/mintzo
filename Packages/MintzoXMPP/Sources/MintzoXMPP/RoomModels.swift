@@ -90,6 +90,8 @@ public struct RoomFeatures: Sendable, Equatable {
     public var isNonAnonymous = false
     public var isPasswordProtected = false
     public var isPersistent = false
+    /// The room is listed in its service's directory.
+    public var isListed = false
     /// The room answered service discovery, so the flags above are what it really says and not just a guess.
     public var isDiscovered = false
     /// The room lets moderators take down other people's messages (XEP-0425).
@@ -99,9 +101,12 @@ public struct RoomFeatures: Sendable, Equatable {
 
     public var supportsArchive: Bool { archiveVersion != nil }
 
+    /// Whether the room is a private group or an open channel, from what it announces.
+    public var kind: RoomKind { RoomKind.classify(isMembersOnly: isMembersOnly, isListed: isListed) }
+
     public init(
         name: String? = nil, archiveVersion: String? = nil, isMembersOnly: Bool = false, isNonAnonymous: Bool = false,
-        isPasswordProtected: Bool = false, isPersistent: Bool = false, isDiscovered: Bool = false,
+        isPasswordProtected: Bool = false, isPersistent: Bool = false, isListed: Bool = false, isDiscovered: Bool = false,
         supportsModeration: Bool = false, avatarHashes: [String] = []
     ) {
         self.name = name
@@ -110,6 +115,7 @@ public struct RoomFeatures: Sendable, Equatable {
         self.isNonAnonymous = isNonAnonymous
         self.isPasswordProtected = isPasswordProtected
         self.isPersistent = isPersistent
+        self.isListed = isListed
         self.isDiscovered = isDiscovered
         self.supportsModeration = supportsModeration
         self.avatarHashes = avatarHashes

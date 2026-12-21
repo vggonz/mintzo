@@ -31,7 +31,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     // Chat states are advertised by ChatStateNotificationsModule.
     let features = [
         "urn:xmpp:receipts", "urn:xmpp:chat-markers:0", "urn:xmpp:reactions:0", "urn:xmpp:message-correct:0",
-        "urn:xmpp:message-retract:1", "urn:xmpp:reply:0",
+        "urn:xmpp:message-retract:1", "urn:xmpp:reply:0", "urn:xmpp:styling:0",
     ]
 
     /// Called on Martin's queue for each message; it must only hand the work over.

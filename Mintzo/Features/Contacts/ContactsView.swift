@@ -196,6 +196,7 @@ private struct AddContactSheet: View {
     @State private var name = ""
     @State private var errorText: String?
     @State private var isAdding = false
+    @State private var showsDeviceContacts = false
 
     var body: some View {
         NavigationStack {
@@ -207,6 +208,9 @@ private struct AddContactSheet: View {
                         .keyboardType(.emailAddress)
                         .textContentType(.emailAddress)
                     TextField("Name (optional)", text: $name)
+                    Button { showsDeviceContacts = true } label: {
+                        Label("Choose from Contacts", systemImage: "person.crop.circle.badge.plus")
+                    }
                 } header: {
                     Text("Address")
                 } footer: {
@@ -226,6 +230,13 @@ private struct AddContactSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") { Task { await add() } }
                         .disabled(isAdding || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .sheet(isPresented: $showsDeviceContacts) {
+                DeviceContactsPicker(excluding: Set(model.contacts.map(\.jid))) { suggestion in
+                    address = suggestion.jid
+                    errorText = nil
+                    if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { name = suggestion.name }
                 }
             }
         }

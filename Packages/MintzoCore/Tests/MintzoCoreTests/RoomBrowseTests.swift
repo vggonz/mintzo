@@ -65,6 +65,11 @@ final class RoomBrowseTests: XCTestCase {
         XCTAssertNil(PublicRoomDetails.parse(features: [], fields: ["muc#roominfo_occupants": ["-3"]]).occupants)
     }
 
+    func testListedOpenRoomsAreChannelsAndMembersOnlyRoomsAreGroups() {
+        XCTAssertEqual(PublicRoomDetails.parse(features: ["muc_public"], fields: [:]).kind, .channel)
+        XCTAssertEqual(PublicRoomDetails.parse(features: ["muc_public", "muc_membersonly"], fields: [:]).kind, .group)
+    }
+
     func testSearchNeedsEveryWordIgnoringCaseAndAccents() {
         let room = PublicRoom(
             jid: "cafe@conference.example.org", listedName: "Café de Madrid",

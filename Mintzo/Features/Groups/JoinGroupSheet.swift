@@ -38,7 +38,7 @@ struct JoinGroupSheet: View {
                                 model: model, initialService: RoomBrowse.serviceAddress(from: address) ?? ""
                             ) { address = $0 }
                         } label: {
-                            Label("Browse groups", systemImage: "magnifyingglass")
+                            Label("Browse channels and groups", systemImage: "magnifyingglass")
                         }
                     }
                 } header: {
@@ -58,7 +58,7 @@ struct JoinGroupSheet: View {
                     }
                 }
             }
-            .navigationTitle("Join a group")
+            .navigationTitle("Join a group or channel")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -15,9 +15,9 @@ enum PreviewText {
     }
 
     /// A message body as it reads in the chat list and in notifications: a shared position says "Location", and the
-    /// quote a reply carries is left out.
+    /// quote a reply carries and the marks that style the text are left out.
     static func previewText(forBody body: String) -> String {
-        GeoURI.parse(body: body) == nil ? MessageText.withoutQuotes(body) : String(localized: "📍 Location")
+        GeoURI.parse(body: body) == nil ? MessageText.summary(body) : String(localized: "📍 Location")
     }
 
     /// What a notification shows for `body`; in a room, who wrote it comes first.

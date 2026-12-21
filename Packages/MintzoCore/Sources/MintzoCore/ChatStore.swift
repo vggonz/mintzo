@@ -122,8 +122,15 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
     public var lastIsRetracted: Bool
     /// What the last message carries, when it is a file.
     public var lastAttachmentKind: AttachmentKind?
+    /// What kind of room a group conversation is, when the room has said; always `nil` for a one-to-one chat.
+    public var roomKind: RoomKind?
 
     public var id: Int64 { conversation.id ?? 0 }
+
+    /// Whether `filter` shows this conversation.
+    public func isShown(by filter: ConversationFilter) -> Bool {
+        filter.includes(conversation.kind, roomKind: roomKind)
+    }
 
     public init(row: Row) throws {
         conversation = try Conversation(row: row)
@@ -132,6 +139,7 @@ public struct ConversationListItem: Sendable, Equatable, Identifiable, Fetchable
         lastStatus = row["lastStatus"]
         lastDecryptionFailed = row["lastDecryptionFailed"] ?? false
         lastIsRetracted = row["lastIsRetracted"] ?? false
+        roomKind = row["roomKind"]
         if row["lastAttachmentId"] as Int64? != nil {
             lastAttachmentKind = AttachmentKind(mimeType: row["lastAttachmentMime"], fileName: row["lastAttachmentName"])
         }
@@ -568,11 +576,13 @@ public struct ChatStore: Sendable {
                        message.isRetracted AS lastIsRetracted,
                        attachment.id AS lastAttachmentId,
                        attachment.mimeType AS lastAttachmentMime,
-                       attachment.fileName AS lastAttachmentName
+                       attachment.fileName AS lastAttachmentName,
+                       room.kind AS roomKind
                 FROM conversation
                 LEFT JOIN message ON message.id = conversation.lastMessageId
                 LEFT JOIN attachment ON attachment.id = (
                     SELECT MIN(id) FROM attachment WHERE attachment.messageId = message.id)
+                LEFT JOIN room ON room.accountId = conversation.accountId AND room.jid = conversation.jid
                 WHERE conversation.accountId = ?
                 ORDER BY conversation.isPinned DESC, conversation.lastActivityAt DESC
                 """, arguments: [accountId])
@@ -694,7 +704,7 @@ public struct ChatStore: Sendable {
                 contexts[id] = ReplyContext(
                     targetMessageId: target.id, isFromMe: target.direction == .outgoing,
                     author: target.senderNick ?? target.senderJid,
-                    text: target.isRetracted || target.decryptionFailed ? "" : MessageText.withoutQuotes(target.body),
+                    text: target.isRetracted || target.decryptionFailed ? "" : MessageText.summary(target.body),
                     isRetracted: target.isRetracted, hasAttachment: files.contains(target.id ?? 0))
             } else {
                 let quote = message.replyQuote.map(ReplyFallback.parse(quote:))

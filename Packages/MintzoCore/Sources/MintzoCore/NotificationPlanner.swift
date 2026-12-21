@@ -32,8 +32,8 @@ public enum NotificationBody: Sendable, Equatable {
             // Nothing readable to show (a message made only of an unsupported element).
             if let attachmentKind { self = .attachment(attachmentKind) } else { self = .hidden }
         } else {
-            // The quote a reply carries says nothing new in a one-line alert.
-            self = .text(String(MessageText.withoutQuotes(text).prefix(Self.maxTextLength)))
+            // The quote a reply carries says nothing new in a one-line alert, and styling marks would only be noise.
+            self = .text(String(MessageText.summary(text).prefix(Self.maxTextLength)))
         }
     }
 }

@@ -30,6 +30,15 @@ All notable changes to this project are documented in this file. The format foll
 - "Show last seen" (off by default) in Settings → Privacy: while the app is not in use, the presence sent to contacts
   says since when, and the chat header and contact profile show how long ago a contact was last active.
 - Settings are organized in categories: Status, Account, Privacy, Chats, Notifications and About.
+- Text styling (XEP-0393): `*strong*`, `_emphasis_`, `~strike~`, `monospace` spans and code blocks written between
+  lines of three backticks. The directives stay visible; conversation list rows and notifications show the plain text.
+  The feature is advertised as `urn:xmpp:styling:0`.
+- Channels are told apart from groups. A channel is an open, listed room; a group is a members-only room. The chat list
+  gets a filter (all, chats, groups, channels) and a channel icon, "New channel" creates an open, listed, semi-anonymous
+  room, and the directory browser labels channels and groups.
+- Address book integration, read-only and on the device: "Choose from Contacts" in the new-chat and add-contact sheets
+  suggests the people who have a Jabber or XMPP address, with a permission prompt at that moment. Nothing is stored or
+  sent anywhere, and the address book is not used to name contacts or to show pictures.
 - Browsing the public rooms of a group chat service from the join sheet, by its address or from the account's server.
 - Optional tips as consumable in-app purchases.
 - Call diagnostics in the connection log: what each call negotiated and why it ended, without addresses or content.

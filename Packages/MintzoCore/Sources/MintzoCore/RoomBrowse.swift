@@ -22,6 +22,9 @@ public struct PublicRoomDetails: Sendable, Equatable {
         self.isPasswordProtected = isPasswordProtected
     }
 
+    /// Every room in the directory is listed, so an open one is a channel.
+    public var kind: RoomKind { RoomKind.classify(isMembersOnly: isMembersOnly, isListed: true) }
+
     /// Reads a room's answer: its features and the fields of its information form, by field name.
     public static func parse(features: [String], fields: [String: [String]]) -> PublicRoomDetails {
         func text(_ name: String) -> String? {

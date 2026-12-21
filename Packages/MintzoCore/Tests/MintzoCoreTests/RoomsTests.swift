@@ -146,6 +146,46 @@ final class RoomsStoreTests: XCTestCase {
         XCTAssertEqual(otherTitle, "Other")
     }
 
+    func testTheKindOfARoomIsRememberedAndShownInTheList() async throws {
+        let open = "news@rooms.example.org"
+        let team = "team@rooms.example.org"
+        let unknown = "new@rooms.example.org"
+        try await store.saveRoom(RoomRecord(accountId: accountId, jid: open, nickname: "me", kind: .channel))
+        try await store.saveRoom(RoomRecord(accountId: accountId, jid: team, nickname: "me"))
+        try await store.saveRoom(RoomRecord(accountId: accountId, jid: unknown, nickname: "me"))
+        try await store.setRoomKind(accountId: accountId, jid: team, .group)
+        _ = try await store.conversation(accountId: accountId, jid: "bob@example.org", kind: .chat)
+
+        let items = try await store.conversationListStream(accountId: accountId).first { _ in true } ?? []
+        func kind(_ jid: String) -> RoomKind? { items.first { $0.conversation.jid == jid }?.roomKind }
+        XCTAssertEqual(kind(open), .channel)
+        XCTAssertEqual(kind(team), .group)
+        XCTAssertNil(kind(unknown))
+        XCTAssertNil(kind("bob@example.org"))
+
+        func shown(_ filter: ConversationFilter) -> Set<String> {
+            Set(items.filter { $0.isShown(by: filter) }.map(\.conversation.jid))
+        }
+        XCTAssertEqual(shown(.all).count, 4)
+        XCTAssertEqual(shown(.chats), ["bob@example.org"])
+        XCTAssertEqual(shown(.groups), [team, unknown])
+        XCTAssertEqual(shown(.channels), [open])
+
+        // Saving the room again (a bookmark change, a rename) keeps what it said it is.
+        var record = try await store.room(accountId: accountId, jid: open)!
+        record.name = "News"
+        try await store.saveRoom(record)
+        let kept = try await store.room(accountId: accountId, jid: open)
+        XCTAssertEqual(kept?.kind, .channel)
+    }
+
+    func testARoomIsAChannelOnlyWhenAnyoneCanEnterAndItIsListed() {
+        XCTAssertEqual(RoomKind.classify(isMembersOnly: false, isListed: true), .channel)
+        XCTAssertEqual(RoomKind.classify(isMembersOnly: true, isListed: true), .group)
+        XCTAssertEqual(RoomKind.classify(isMembersOnly: true, isListed: false), .group)
+        XCTAssertEqual(RoomKind.classify(isMembersOnly: false, isListed: false), .group)
+    }
+
     func testBookmarkNotificationsAreIncremental() async throws {
         try await store.saveRoom(RoomRecord(
             accountId: accountId, jid: "keep@rooms.example.org", nickname: "me", isBookmarked: true))

@@ -9,6 +9,7 @@ struct NewChatSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var addsContact = true
+    @State private var showsDeviceContacts = false
     @State private var errorText: String?
 
     var body: some View {
@@ -22,6 +23,11 @@ struct NewChatSheet: View {
                         .textContentType(.emailAddress)
                         .submitLabel(.go)
                         .onSubmit(startWithAddress)
+                    if !model.isDemo {
+                        Button { showsDeviceContacts = true } label: {
+                            Label("Choose from Contacts", systemImage: "person.crop.circle.badge.plus")
+                        }
+                    }
                 } header: {
                     Text("Address")
                 } footer: {
@@ -66,6 +72,12 @@ struct NewChatSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Start", action: startWithAddress)
                         .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .sheet(isPresented: $showsDeviceContacts) {
+                DeviceContactsPicker { suggestion in
+                    address = suggestion.jid
+                    errorText = nil
                 }
             }
         }

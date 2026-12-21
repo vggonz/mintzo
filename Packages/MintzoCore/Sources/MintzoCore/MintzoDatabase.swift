@@ -380,6 +380,12 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v17_room_kind") { db in
+            try db.alter(table: "room") { t in
+                t.add(column: "kind", .text)
+            }
+        }
+
         return migrator
     }
 }

@@ -267,6 +267,7 @@ public final class RoomService {
         record.password = password
         record.autojoin = true
         if let name = features.name, !name.isEmpty { record.name = name }
+        if features.isDiscovered { record.kind = features.kind }
         try await store.saveRoom(record)
         if changed || !record.isBookmarked { publishBookmark(record) }
     }
@@ -311,6 +312,7 @@ public final class RoomService {
             features.isNonAnonymous = advertised.contains("muc_nonanonymous")
             features.isPasswordProtected = advertised.contains("muc_passwordprotected")
             features.isPersistent = advertised.contains("muc_persistent")
+            features.isListed = advertised.contains("muc_public")
             features.isDiscovered = true
             features.supportsModeration = advertised.contains("urn:xmpp:message-moderate:1")
             let pictureValues = result.form?.element.getChildren(name: "field")
@@ -333,6 +335,7 @@ public final class RoomService {
         update(room) { $0.features = features }
         recipientCache[room] = nil
         onRoomPicture?(room, features.avatarHashes)
+        try? await store.setRoomKind(accountId: accountId, jid: room, features.kind)
         return true
     }
 
@@ -487,14 +490,16 @@ public final class RoomService {
         throw RoomError.noRoomService
     }
 
-    /// Creates a private group that only invited people can join, and invites `members`. Returns the room's address.
-    public func createRoom(name: String, members: [String]) async throws -> String {
+    /// Creates a room and invites `members`. A group (the default) is private: only invited people can join and
+    /// everybody sees each other's address. A channel is open and listed, and only moderators see addresses.
+    /// Returns the room's address.
+    public func createRoom(name: String, kind: RoomKind = .group, members: [String]) async throws -> String {
         guard isConnected else { throw RoomError.offline }
         let service = try await findService()
         let room = "\(Self.randomLocalPart())@\(service.jid)"
         _ = try await join(room: room, nickname: defaultNickname, password: nil, creating: true)
         do {
-            try await configure(room, name: name)
+            try await configure(room, name: name, kind: kind)
         } catch {
             if let martinRoom = client.module(.muc).roomManager.room(for: client, with: BareJID(room)) {
                 try? await client.module(.muc).destroy(room: martinRoom)
@@ -504,6 +509,7 @@ public final class RoomService {
         }
         if var record = try await store.room(accountId: accountId, jid: room) {
             record.name = name
+            record.kind = kind
             try await store.saveRoom(record)
             publishBookmark(record)
         }
@@ -512,7 +518,8 @@ public final class RoomService {
         update(room) {
             $0.features.name = name
             if !discovered {
-                $0.features.isMembersOnly = true
+                $0.features.isMembersOnly = kind == .group
+                $0.features.isListed = kind == .channel
                 $0.features.isPersistent = true
                 $0.features.isDiscovered = false
             }
@@ -527,17 +534,19 @@ public final class RoomService {
         return room
     }
 
-    /// Settings of a private, lasting group whose members everyone can see: what OMEMO in groups will need.
-    private func configure(_ room: String, name: String) async throws {
+    /// Settings of a lasting room. A group is private with members everyone can see, which is what OMEMO in groups
+    /// needs; a channel is open and listed, with addresses shown to moderators only.
+    private func configure(_ room: String, name: String, kind: RoomKind) async throws {
         let muc = client.module(.muc)
         let jid = Martin.JID(room)
         let config = try await Self.fetchConfiguration(muc, room: jid)
         func has(_ field: String) -> Bool { config.hasField(for: "muc#roomconfig_" + field) }
+        let isGroup = kind == .group
         if has("roomname") { config.name = name }
         if has("persistentroom") { config.persistentRoom = true }
-        if has("membersonly") { config.membersOnly = true }
-        if has("publicroom") { config.publicRoom = false }
-        if has("whois") { config.whois = .anyone }
+        if has("membersonly") { config.membersOnly = isGroup }
+        if has("publicroom") { config.publicRoom = !isGroup }
+        if has("whois") { config.whois = isGroup ? .anyone : .moderators }
         if has("allowinvites") { config.allowInvites = true }
         if has("enablelogging") { config.enableLogging = true }
         try await Self.submit(muc, room: jid, configuration: config)

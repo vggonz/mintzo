@@ -15,12 +15,14 @@ public struct RoomRecord: Codable, Sendable, Equatable, Identifiable, FetchableR
     /// The room is stored in the server-side bookmarks (XEP-0402), so the user's other clients know it.
     public var isBookmarked: Bool
     public var createdAt: Date
+    /// What the room said it is, once it was asked; `nil` until then.
+    public var kind: RoomKind?
 
     public var id: String { "\(accountId)/\(jid)" }
 
     public init(
         accountId: Int64, jid: String, nickname: String, password: String? = nil, name: String? = nil,
-        autojoin: Bool = true, isBookmarked: Bool = false, createdAt: Date = Date()
+        autojoin: Bool = true, isBookmarked: Bool = false, createdAt: Date = Date(), kind: RoomKind? = nil
     ) {
         self.accountId = accountId
         self.jid = jid
@@ -30,6 +32,7 @@ public struct RoomRecord: Codable, Sendable, Equatable, Identifiable, FetchableR
         self.autojoin = autojoin
         self.isBookmarked = isBookmarked
         self.createdAt = createdAt
+        self.kind = kind
     }
 
     /// What the user sees when the room has no name: the local part of its address.
@@ -132,6 +135,15 @@ extension ChatStore {
         try await database.writer.write { db in
             try room.save(db)
             try Self.ensureRoomConversation(db, room: room)
+        }
+    }
+
+    /// Remembers what kind of room it is, as the room announced it.
+    public func setRoomKind(accountId: Int64, jid: String, _ kind: RoomKind) async throws {
+        try await database.writer.write { db in
+            try db.execute(
+                sql: "UPDATE room SET kind = ? WHERE accountId = ? AND jid = ? AND kind IS NOT ?",
+                arguments: [kind, accountId, jid, kind])
         }
     }
 

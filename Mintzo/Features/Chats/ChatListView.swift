@@ -11,9 +11,10 @@ struct ChatListView: View {
     @State private var sheet: ListSheet?
     @State private var busyInvitation: String?
     @State private var muteTargetId: Int64?
+    @State private var filter = ConversationFilter.all
 
     private enum ListSheet: Identifiable {
-        case newChat, newGroup, joinGroup
+        case newChat, newGroup, newChannel, joinGroup
         var id: Self { self }
     }
 
@@ -28,12 +29,18 @@ struct ChatListView: View {
         model.conversations.filter { $0.conversation.lastMessageId != nil || $0.conversation.kind == .groupchat }
     }
 
+    /// Telling chats, groups and channels apart only helps once there is a room to tell them from.
+    private var hasRooms: Bool { visible.contains { $0.conversation.kind == .groupchat } }
+
+    private var activeFilter: ConversationFilter { hasRooms ? filter : .all }
+
     private var invitations: [RoomInvitation] { model.rooms == nil ? [] : model.invitations }
 
     private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// The conversations of the chosen part of the list; a search looks through all of them.
     private var filtered: [ConversationListItem] {
-        guard !query.isEmpty else { return visible }
+        guard !query.isEmpty else { return visible.filter { $0.isShown(by: activeFilter) } }
         return visible.filter {
             $0.conversation.displayTitle.localizedCaseInsensitiveContains(query)
                 || ($0.lastBody?.localizedCaseInsensitiveContains(query) ?? false)
@@ -96,6 +103,9 @@ struct ChatListView: View {
                 if model.isDemo {
                     ToolbarItem(placement: .topBarLeading) { DemoBadge() }
                 }
+                if hasRooms {
+                    ToolbarItem(placement: .topBarLeading) { filterMenu }
+                }
                 ToolbarItem(placement: .topBarTrailing) { newMenu }
             }
             .navigationDestination(for: Int64.self) { id in
@@ -118,6 +128,10 @@ struct ChatListView: View {
                     ContentUnavailableView(
                         "No conversations yet", systemImage: "bubble.left.and.bubble.right",
                         description: Text("Tap the pencil to start a chat."))
+                } else if query.isEmpty && filtered.isEmpty && invitations.isEmpty {
+                    ContentUnavailableView(
+                        "Nothing in this filter", systemImage: "line.3.horizontal.decrease.circle",
+                        description: Text("Choose another filter to see the rest."))
                 } else if !query.isEmpty && searchedQuery == query && filtered.isEmpty && hits.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
@@ -128,6 +142,8 @@ struct ChatListView: View {
                     NewChatSheet(model: model) { jid in open(jid) }
                 case .newGroup:
                     NewGroupSheet(model: model) { jid in open(jid, kind: .groupchat) }
+                case .newChannel:
+                    NewGroupSheet(model: model, kind: .channel) { jid in open(jid, kind: .groupchat) }
                 case .joinGroup:
                     JoinGroupSheet(model: model) { jid in open(jid, kind: .groupchat) }
                 }
@@ -149,12 +165,27 @@ struct ChatListView: View {
         }
     }
 
+    private var filterMenu: some View {
+        Menu {
+            Picker("Filter conversations", selection: $filter) {
+                ForEach(ConversationFilter.allCases) { part in
+                    Text(part.title).tag(part)
+                }
+            }
+        } label: {
+            Image(systemName: activeFilter == .all
+                ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityLabel(Text("Filter conversations"))
+    }
+
     private var newMenu: some View {
         Menu {
             Button { sheet = .newChat } label: { Label("New chat", systemImage: "person") }
             if !model.isDemo {
                 Button { sheet = .newGroup } label: { Label("New group", systemImage: "person.3") }
-                Button { sheet = .joinGroup } label: { Label("Join a group", systemImage: "arrow.right.circle") }
+                Button { sheet = .newChannel } label: { Label("New channel", systemImage: "number") }
+                Button { sheet = .joinGroup } label: { Label("Join a group or channel", systemImage: "arrow.right.circle") }
             }
         } label: {
             Image(systemName: "square.and.pencil")
@@ -233,5 +264,16 @@ struct ChatListView: View {
     private func open(_ jid: String, kind: ConversationKind = .chat) {
         path = NavigationPath()
         path.append(ChatRoute(jid: jid, kind: kind))
+    }
+}
+
+extension ConversationFilter {
+    var title: LocalizedStringKey {
+        switch self {
+        case .all: "All"
+        case .chats: "Chats"
+        case .groups: "Groups"
+        case .channels: "Channels"
+        }
     }
 }

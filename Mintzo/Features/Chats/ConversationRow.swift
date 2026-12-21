@@ -23,6 +23,12 @@ struct ConversationRow: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                    if item.roomKind == .channel {
+                        Image(systemName: "number")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text("Channel"))
+                    }
                     Spacer(minLength: 4)
                     Text(verbatim: TimeLabel.listLabel(for: conversation.lastActivityAt))
                         .font(.caption)

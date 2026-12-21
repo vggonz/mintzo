@@ -26,10 +26,13 @@ implements.
 
 - **Chat.** One-to-one conversations with delivery receipts, read markers, typing notifications, replies, edits,
   deletion, emoji reactions, drafts, full-text message search, tappable links, optional link previews, quoted
-  messages and a conversation with oneself for notes between devices.
+  messages, text styling (`*strong*`, `_emphasis_`, `~strike~`, `monospace` and code blocks) and a conversation with
+  oneself for notes between devices.
 - **Group chat.** Join, create and bookmark rooms; browse the public rooms of a group chat service by its address;
   room pictures; direct invitations; member and room administration; moderation of other people's messages where the
-  room allows it.
+  room allows it. Private groups (members only, can be encrypted) and public channels (open and listed) are told apart
+  by a label and an icon, created from separate actions, and the chat list can be filtered to chats, groups or
+  channels.
 - **End-to-end encryption.** OMEMO in one-to-one chats and in groups, switched on by default whenever the other side
   can receive it. Trust on first use with *blind trust before verification*, fingerprint verification by QR code, and
   management of the account's devices.
@@ -45,7 +48,8 @@ implements.
   notification service extension, so message content never reaches a push service. A background refresh catches up on
   what push did not deliver.
 - **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking, optional sharing of
-  the local time and, also optional and off by default, of the time since the user last had the app open.
+  the local time and, also optional and off by default, of the time since the user last had the app open. People from
+  the device's address book who have a Jabber or XMPP address are offered when starting a chat or adding a contact.
 - **Account management.** In-band registration, password change, account deletion and message archive preferences.
 - **Languages.** English and Spanish are the reference translations. The interface is also translated into Arabic,
   Basque, Chinese (Simplified and Traditional), Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hebrew,
@@ -63,7 +67,7 @@ implements.
 | Core | RFC 6120, RFC 6121, SASL SCRAM-SHA-1 and SCRAM-SHA-256, [XEP-0368] Direct TLS and STARTTLS (TLS 1.2 and 1.3) |
 | Session | [XEP-0198] Stream Management, [XEP-0352] Client State Indication, [XEP-0199] Ping, [XEP-0092] Software Version, [XEP-0359] Unique and Stable Stanza IDs |
 | Discovery | [XEP-0030] Service Discovery, [XEP-0115] Entity Capabilities, [XEP-0163] Personal Eventing Protocol |
-| Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions, [XEP-0393] Message Styling (block quotes) |
+| Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions, [XEP-0393] Message Styling (spans, code blocks and block quotes) |
 | Message actions | [XEP-0308] Last Message Correction, [XEP-0424] Message Retraction, [XEP-0425] Message Moderation, [XEP-0428] Fallback Indication, [XEP-0444] Message Reactions, [XEP-0461] Message Replies, [XEP-0334] Message Processing Hints |
 | Contacts | RFC 6121 roster and presence, [XEP-0237] Roster Versioning, [XEP-0191] Blocking Command, [XEP-0084] User Avatar, [XEP-0054] and [XEP-0292] vCards, [XEP-0172] User Nickname, [XEP-0202] Entity Time, [XEP-0319] Last User Interaction in Presence |
 | Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0059] Result Set Management (paging through the rooms of a service), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers, [XEP-0486] MUC Avatars (with the room's `vcard-temp` picture) |
@@ -79,8 +83,8 @@ implements.
 - Jingle File Transfer ([XEP-0234]) with SOCKS5 ([XEP-0260]) and In-Band Bytestreams ([XEP-0261]) transports.
 - SCRAM channel binding (SCRAM-*-PLUS, [XEP-0440] and RFC 9266).
 - Several accounts at once.
-- Roster groups as tags, address book integration and a search across servers for public rooms (browsing the rooms of
-  one group chat service is implemented).
+- Roster groups as tags and a search across servers for public rooms (browsing the rooms of one group chat service is
+  implemented).
 - Push filtering for conversations with mentions only.
 
 Reactions in OMEMO-encrypted chats are sent unencrypted by the protocol (only the emoji and the message id are
@@ -238,6 +242,15 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   are dropped, unless nothing else is left, so that a message is never blank. A first line of the form "name wrote:" is
   taken as the author of the quote. Quotes are removed from conversation list rows and notifications, which show the
   new text. The work is bounded for hostile bodies.
+- **Styling.** `MessageStyling` (MintzoCore) finds the spans of [XEP-0393] (`*strong*`, `_emphasis_`, `~strike~` and
+  `` `monospace` ``): an opening directive sits at the start of a line or after whitespace and is not followed by
+  whitespace, a closing one is not preceded by whitespace, a span never crosses a line, spans nest, and the content of
+  a monospace span is left alone. `MessageText.blocks(in:)` also finds code blocks (lines between two lines of three
+  backticks). The directives stay visible, styled with the text, so the message reads as it was written, and styling
+  is not applied inside quotes. Conversation list rows, notifications and reply quotes show `MessageText.summary`,
+  which has neither quotes nor directives. The `<unstyled/>` hint is not supported, and `/me` actions keep their own
+  italic style. Search and copy use the original body. Bodies over 20,000 bytes are shown unstyled so that the work
+  stays bounded; the lookups are precomputed, so a hostile body of directives is read a fixed number of times.
 - **Link previews.** Off by default; Settings turns them on. A preview of the first `https` link of a message is built
   by the device itself: `LinkPreviewFetcher` makes one request with an ephemeral session (no cookies, no cache, no
   credentials, a generic user agent), limited to 10 seconds, 512 KB of HTML, a 2 MB image and three redirects, each of
@@ -262,6 +275,22 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   at a time, and shown as the row appears. `RoomBrowse` (MintzoCore) holds the address normalisation, filtering,
   ordering and paging rules. Only the account's own server and the address the user typed are contacted; there is no
   third-party directory.
+- **Groups and channels.** A room is a channel when it is open and listed in its service's directory, and a group
+  otherwise (a members-only room, or an open one nobody can find). `RoomKind.classify` (MintzoCore) decides it from
+  what the room announces; the result is stored with the room (`room.kind`, migration `v17_room_kind`) and is
+  refreshed whenever the room's information is read. A room whose kind is not known yet counts as a group. New groups
+  are created members-only, non-anonymous and unlisted, and can be encrypted; new channels are created open, listed
+  and semi-anonymous, so that only moderators see people's addresses, and are never encrypted. The chat list can be
+  filtered to chats, groups or channels (`ConversationFilter`); the filter menu appears only when there is a room, and
+  a search always covers every conversation. The directory browser labels a result as a channel or a group in the
+  same way.
+- **Address book.** `DeviceContactsModel` reads the device's contacts once, off the main thread, after the user taps
+  "Choose from Contacts" in the new-chat and add-contact sheets; the system asks for permission at that moment, and
+  on iOS 18 and later it offers to share only some contacts. `DeviceContactAddresses` and `DeviceContactSuggestion`
+  (MintzoCore) pick out the addresses to suggest: an instant-messaging entry filed under Jabber, XMPP or Google Talk,
+  and an `xmpp:` URL, normalised and de-duplicated, leaving out people already in the roster. The access is read-only and
+  local: nothing is written to the address book, and names, photos and addresses are neither stored nor sent anywhere.
+  The address book is not used to name contacts or to fill in pictures.
 
 ### OMEMO
 

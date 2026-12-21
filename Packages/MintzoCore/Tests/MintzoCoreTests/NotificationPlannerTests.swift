@@ -26,6 +26,11 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(body("> only a quote"), .text("only a quote"))
     }
 
+    func testTheMarksThatStyleTheTextAreLeftOutOfTheAlert() {
+        XCTAssertEqual(body("see *this* and _that_"), .text("see this and that"))
+        XCTAssertEqual(body("2 * 3 * 4"), .text("2 * 3 * 4"))
+    }
+
     func testHiddenPreviewsRevealNothingAboutTheMessage() {
         XCTAssertEqual(body("secret", previews: false), .hidden)
         XCTAssertEqual(body("", unreadable: true, previews: false), .hidden)

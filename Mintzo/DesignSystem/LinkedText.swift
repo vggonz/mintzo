@@ -1,8 +1,10 @@
 import MintzoCore
 import SwiftUI
 
-/// Message text whose web addresses open in the browser when tapped. `tint` is the colour of the links: white on
-/// the sender's own bubble, where the accent colour would blend in.
+/// Message text whose web addresses open in the browser when tapped and whose marked spans (`*strong*`, `_emphasis_`,
+/// `~strike~`, `` `monospace` ``) are styled. The marks stay visible, as the styling standard asks of a client that
+/// does not hide them. `tint` is the colour of the links: white on the sender's own bubble, where the accent colour
+/// would blend in.
 struct LinkedText: View {
     let text: String
     var tint: Color = .accentColor
@@ -15,13 +17,27 @@ struct LinkedText: View {
 
     private var attributed: AttributedString {
         var result = AttributedString(text)
+        for run in MessageStyling.runs(in: text) {
+            guard let range = attributedRange(run.range, in: result) else { continue }
+            var intent: InlinePresentationIntent = []
+            if run.style.contains(.strong) { intent.insert(.stronglyEmphasized) }
+            if run.style.contains(.emphasis) { intent.insert(.emphasized) }
+            if run.style.contains(.monospace) { intent.insert(.code) }
+            if !intent.isEmpty { result[range].inlinePresentationIntent = intent }
+            if run.style.contains(.strike) { result[range].strikethroughStyle = .single }
+        }
         for link in MessageText.links(in: text) {
-            guard let lower = AttributedString.Index(link.range.lowerBound, within: result),
-                let upper = AttributedString.Index(link.range.upperBound, within: result)
-            else { continue }
-            result[lower..<upper].link = link.url
-            result[lower..<upper].underlineStyle = .single
+            guard let range = attributedRange(link.range, in: result) else { continue }
+            result[range].link = link.url
+            result[range].underlineStyle = .single
         }
         return result
+    }
+
+    private func attributedRange(_ range: Range<String.Index>, in string: AttributedString) -> Range<AttributedString.Index>? {
+        guard let lower = AttributedString.Index(range.lowerBound, within: string),
+            let upper = AttributedString.Index(range.upperBound, within: string)
+        else { return nil }
+        return lower..<upper
     }
 }
