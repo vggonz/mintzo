@@ -72,6 +72,7 @@ struct MessageBubbleView: View {
             }
         }
         .padding(.top, item.position == .first || item.position == .single ? 6 : 0)
+        .replySwipe(onReply)
     }
 
     @ViewBuilder

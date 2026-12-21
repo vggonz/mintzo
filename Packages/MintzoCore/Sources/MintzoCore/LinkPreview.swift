@@ -31,7 +31,7 @@ public enum LinkPreviewPolicy {
     /// The address a message gets a preview for: its first link, when that is safe to contact. Quoted text does not
     /// count, since the link was not part of what the sender wrote.
     public static func eligibleURL(in body: String) -> URL? {
-        guard let link = MessageText.links(in: MessageText.withoutQuotes(body)).first else { return nil }
+        guard let link = MessageText.links(in: MessageText.withoutQuotes(body)).first(where: \.isWeb) else { return nil }
         return isSafeToFetch(link.url) ? link.url : nil
     }
 

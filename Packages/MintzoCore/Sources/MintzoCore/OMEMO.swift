@@ -153,23 +153,63 @@ public enum OMEMOFingerprint {
         public var fingerprint: String
     }
 
+    /// The name every fingerprint parameter of an `xmpp:` link starts with: `omemo-sid-<device id>=<hex>`.
+    static let parameterPrefix = "omemo-sid-"
+
+    /// One `omemo-sid-<id>=<hex>` parameter of an `xmpp:` link (both 64 and 66 character keys), or nil when it is not
+    /// a well-formed fingerprint.
+    static func scannedKey(parameter: String, value: String) -> ScannedKey? {
+        let name = parameter.lowercased()
+        guard name.hasPrefix(parameterPrefix), let deviceId = Int32(name.dropFirst(parameterPrefix.count)) else { return nil }
+        var fingerprint = value.lowercased()
+        if fingerprint.count == 66, fingerprint.hasPrefix("05") { fingerprint.removeFirst(2) }
+        guard fingerprint.count == 64, fingerprint.allSatisfy(\.isHexDigit) else { return nil }
+        return ScannedKey(deviceId: deviceId, fingerprint: fingerprint)
+    }
+
     /// Reads `xmpp:jid?omemo-sid-<id>=<hex>[;omemo-sid-<id>=<hex>…]` (both 64 and 66 character keys).
     public static func parse(uri: String) -> (jid: String, keys: [ScannedKey])? {
-        guard uri.lowercased().hasPrefix("xmpp:") else { return nil }
-        let rest = uri.dropFirst("xmpp:".count)
-        let parts = rest.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, let jid = String(parts[0]).removingPercentEncoding, !jid.isEmpty else { return nil }
-        var keys: [ScannedKey] = []
-        for item in parts[1].split(whereSeparator: { $0 == ";" || $0 == "&" }) {
-            let pair = item.split(separator: "=", maxSplits: 1)
-            guard pair.count == 2, pair[0].lowercased().hasPrefix("omemo-sid-"),
-                  let deviceId = Int32(pair[0].dropFirst("omemo-sid-".count))
-            else { continue }
-            var fingerprint = String(pair[1]).lowercased()
-            if fingerprint.count == 66, fingerprint.hasPrefix("05") { fingerprint.removeFirst(2) }
-            guard fingerprint.count == 64, fingerprint.allSatisfy(\.isHexDigit) else { continue }
-            keys.append(ScannedKey(deviceId: deviceId, fingerprint: fingerprint))
+        guard let link = XMPPLink.parse(uri), case .omemo(let keys) = link.action else { return nil }
+        return (link.jid, keys)
+    }
+}
+
+/// What a set of fingerprints from a link or a QR code says about the devices we know for a contact.
+public enum FingerprintCheck {
+    public struct Result: Sendable, Equatable {
+        /// Devices whose key is the one given.
+        public var matching: [Int32] = []
+        /// Devices we know whose key is different from the one given: a possible impersonation.
+        public var mismatching: [Int32] = []
+        /// Devices we have not heard of yet.
+        public var unknown: [Int32] = []
+
+        public enum Outcome: Sendable, Equatable {
+            case matches
+            case mismatch
+            case unknownDevices
         }
-        return keys.isEmpty ? nil : (jid, keys)
+
+        /// A mismatch outweighs everything else.
+        public var outcome: Outcome {
+            if !mismatching.isEmpty { return .mismatch }
+            return matching.isEmpty ? .unknownDevices : .matches
+        }
+    }
+
+    public static func compare(scanned keys: [OMEMOFingerprint.ScannedKey], with known: [OMEMOIdentity]) -> Result {
+        var result = Result()
+        for key in keys {
+            guard let device = known.first(where: { $0.deviceId == key.deviceId }) else {
+                result.unknown.append(key.deviceId)
+                continue
+            }
+            if device.fingerprint == key.fingerprint {
+                result.matching.append(key.deviceId)
+            } else {
+                result.mismatching.append(key.deviceId)
+            }
+        }
+        return result
     }
 }

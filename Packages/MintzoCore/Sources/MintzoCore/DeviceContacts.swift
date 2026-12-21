@@ -85,16 +85,7 @@ public enum DeviceContactAddresses {
 
     /// The address in an `xmpp:` link such as `xmpp:romeo@example.net?message`, or nil for any other link.
     static func address(fromLink link: String) -> String? {
-        var text = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.lowercased().hasPrefix("xmpp:") else { return nil }
-        text.removeFirst("xmpp:".count)
-        if let end = text.firstIndex(where: { $0 == "?" || $0 == "#" }) { text = String(text[..<end]) }
-        if text.hasPrefix("//") {
-            // `xmpp://account@host/romeo@example.net`: the part before the first slash names the account that acts.
-            guard let slash = text.dropFirst(2).firstIndex(of: "/") else { return nil }
-            text = String(text[text.index(after: slash)...])
-        }
-        return address(from: text.removingPercentEncoding ?? text)
+        XMPPLink.parse(link).flatMap { address(from: $0.jid) }
     }
 
     /// A bare address from what was typed, or nil when it is not one.

@@ -12,10 +12,21 @@ struct ChatListView: View {
     @State private var busyInvitation: String?
     @State private var muteTargetId: Int64?
     @State private var filter = ConversationFilter.all
+    /// What a link filled in for the join sheet; empty when the sheet is opened from the menu.
+    @State private var joinPreset = JoinPreset()
+    @State private var addRequest: AddContactRequest?
+    @State private var fingerprintPrompt: FingerprintRequest?
+    @State private var fingerprintCheck: FingerprintRequest?
+    @State private var linkNotice: LinkRouter.Notice?
 
     private enum ListSheet: Identifiable {
         case newChat, newGroup, newChannel, joinGroup
         var id: Self { self }
+    }
+
+    private struct JoinPreset {
+        var address = ""
+        var password = ""
     }
 
     /// Opens a conversation scrolled to one of its messages.
@@ -145,8 +156,42 @@ struct ChatListView: View {
                 case .newChannel:
                     NewGroupSheet(model: model, kind: .channel) { jid in open(jid, kind: .groupchat) }
                 case .joinGroup:
-                    JoinGroupSheet(model: model) { jid in open(jid, kind: .groupchat) }
+                    JoinGroupSheet(
+                        model: model, initialAddress: joinPreset.address, initialPassword: joinPreset.password
+                    ) { jid in open(jid, kind: .groupchat) }
                 }
+            }
+            .sheet(item: $fingerprintCheck) { request in
+                FingerprintCheckSheet(model: model, request: request)
+            }
+            .alert(
+                "Add contact", isPresented: Binding(
+                    get: { addRequest != nil }, set: { if !$0 { addRequest = nil } }),
+                presenting: addRequest
+            ) { request in
+                Button("Add") { add(request) }
+                Button("Cancel", role: .cancel) {}
+            } message: { request in
+                Text("Add \(request.jid) to your contacts?")
+            }
+            .alert(
+                "Encryption keys", isPresented: Binding(
+                    get: { fingerprintPrompt != nil }, set: { if !$0 { fingerprintPrompt = nil } }),
+                presenting: fingerprintPrompt
+            ) { request in
+                Button("Check") { fingerprintCheck = request }
+                Button("Cancel", role: .cancel) {}
+            } message: { request in
+                Text("Check fingerprints of \(request.jid)")
+            }
+            .alert(
+                "Can't open link", isPresented: Binding(
+                    get: { linkNotice != nil }, set: { if !$0 { linkNotice = nil } }),
+                presenting: linkNotice
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { notice in
+                Text(notice.text)
             }
             .confirmationDialog(
                 "Mute notifications", isPresented: Binding(
@@ -161,6 +206,11 @@ struct ChatListView: View {
                 guard let jid = model.pendingChatJid else { return }
                 model.pendingChatJid = nil
                 open(jid)
+            }
+            .task(id: model.pendingLink?.id) {
+                guard let incoming = model.pendingLink else { return }
+                model.pendingLink = nil
+                handle(incoming)
             }
         }
     }
@@ -185,7 +235,10 @@ struct ChatListView: View {
             if !model.isDemo {
                 Button { sheet = .newGroup } label: { Label("New group", systemImage: "person.3") }
                 Button { sheet = .newChannel } label: { Label("New channel", systemImage: "number") }
-                Button { sheet = .joinGroup } label: { Label("Join a group or channel", systemImage: "arrow.right.circle") }
+                Button {
+                    joinPreset = JoinPreset()
+                    sheet = .joinGroup
+                } label: { Label("Join a group or channel", systemImage: "arrow.right.circle") }
             }
         } label: {
             Image(systemName: "square.and.pencil")
@@ -201,6 +254,15 @@ struct ChatListView: View {
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            // The first button is the one a full swipe runs: reading what is unread comes before pinning.
+            if item.conversation.unreadCount > 0 {
+                Button {
+                    markRead(item)
+                } label: {
+                    Label("Mark as read", systemImage: "envelope.open.fill")
+                }
+                .tint(.blue)
+            }
             if item.conversation.isPinned {
                 Button {
                     Task { await model.setPinned(false, conversationId: item.id) }
@@ -236,6 +298,10 @@ struct ChatListView: View {
         }
     }
 
+    private func markRead(_ item: ConversationListItem) {
+        Task { await model.markReadFromList(conversationId: item.id, jid: item.conversation.jid) }
+    }
+
     private func accept(_ invitation: RoomInvitation) {
         guard let rooms = model.rooms else { return }
         busyInvitation = invitation.id
@@ -264,6 +330,46 @@ struct ChatListView: View {
     private func open(_ jid: String, kind: ConversationKind = .chat) {
         path = NavigationPath()
         path.append(ChatRoute(jid: jid, kind: kind))
+    }
+
+    /// Acts on an `xmpp:` link. Opening a chat sends nothing, so it needs no question; the rest asks first.
+    private func handle(_ incoming: IncomingLink) {
+        let outcome = LinkRouter.outcome(for: incoming, model: model)
+        let hadScreens = sheet != nil || fingerprintCheck != nil || !path.isEmpty
+        sheet = nil
+        fingerprintCheck = nil
+        if case .openChat = outcome { return perform(outcome) }
+        // The question goes over the list, once whatever was open on top of it has gone.
+        path = NavigationPath()
+        guard hadScreens else { return perform(outcome) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            perform(outcome)
+        }
+    }
+
+    private func perform(_ outcome: LinkRouter.Outcome) {
+        switch outcome {
+        case .openChat(let jid, let kind):
+            open(jid, kind: kind)
+        case .join(let address, let password):
+            joinPreset = JoinPreset(address: address, password: password)
+            sheet = .joinGroup
+        case .confirmAdd(let jid, let name):
+            addRequest = AddContactRequest(jid: jid, name: name)
+        case .confirmFingerprints(let jid, let keys):
+            fingerprintPrompt = FingerprintRequest(jid: jid, keys: keys)
+        case .notice(let notice):
+            linkNotice = notice
+        }
+    }
+
+    private func add(_ request: AddContactRequest) {
+        Task {
+            if await model.addContact(jid: request.jid, name: request.name) {
+                open(request.jid)
+            }
+        }
     }
 }
 

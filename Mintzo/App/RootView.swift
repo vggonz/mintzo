@@ -33,6 +33,9 @@ struct RootView: View {
         .onChange(of: model.pendingChatJid) { _, jid in
             if jid != nil { selection = .chats }
         }
+        .onChange(of: model.pendingLink) { _, link in
+            if link != nil { selection = .chats }
+        }
         .fullScreenCover(item: Binding(get: { model.calls?.current }, set: { _ in })) { session in
             if let calls = model.calls {
                 CallView(model: model, manager: calls, session: session)

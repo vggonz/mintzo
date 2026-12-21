@@ -12,6 +12,10 @@ final class LinkPreviewTests: XCTestCase {
             LinkPreviewPolicy.eligibleURL(in: "look https://example.org/a and https://example.net/b")?.absoluteString,
             "https://example.org/a")
         XCTAssertEqual(LinkPreviewPolicy.eligibleURL(in: "www.example.org/x")?.absoluteString, "https://www.example.org/x")
+        XCTAssertEqual(
+            LinkPreviewPolicy.eligibleURL(in: "xmpp:ana@example.org?join then https://example.net/b")?.absoluteString,
+            "https://example.net/b")
+        XCTAssertNil(LinkPreviewPolicy.eligibleURL(in: "xmpp:ana@example.org?join"))
     }
 
     func testOnlySafeLinksAreFetched() {

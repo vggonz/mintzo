@@ -13,6 +13,12 @@ struct LinkedText: View {
         Text(attributed)
             .tint(tint)
             .multilineTextAlignment(.leading)
+            .environment(\.openURL, OpenURLAction { url in
+                // `xmpp:` links are Mintzo's own to act on, with the same questions as one opened from another app.
+                guard url.scheme?.lowercased() == "xmpp" else { return .systemAction }
+                MainActor.assumeIsolated { AppLaunch.shared.open(url: url) }
+                return .handled
+            })
     }
 
     private var attributed: AttributedString {

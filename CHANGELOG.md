@@ -39,6 +39,13 @@ All notable changes to this project are documented in this file. The format foll
 - Address book integration, read-only and on the device: "Choose from Contacts" in the new-chat and add-contact sheets
   suggests the people who have a Jabber or XMPP address, with a permission prompt at that moment. Nothing is stored or
   sent anywhere, and the address book is not used to name contacts or to show pictures.
+- `xmpp:` links ([XEP-0147](https://xmpp.org/extensions/xep-0147.html)): Mintzo registers the `xmpp` URL scheme and
+  handles links from other apps and from messages. A link opens a chat, offers to join a group (with the password it
+  carries), to add a contact, or to check a contact's OMEMO fingerprints. Everything but opening a chat asks first, and
+  the fingerprints of a link never mark a device as verified without the user confirming it.
+- Swipe a message toward its leading edge to reply to it.
+- Swipe a conversation of the chat list to the right to mark it as read (and clear its notifications); Pin stays as
+  the second action.
 - Browsing the public rooms of a group chat service from the join sheet, by its address or from the account's server.
 - Optional tips as consumable in-app purchases.
 - Storage in Settings: the space used by the files of the chats (by type and by chat), the message database, profile

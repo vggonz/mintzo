@@ -47,6 +47,27 @@ final class AppLaunch {
     @ObservationIgnored private let wakeHold = BackgroundGrace(duration: .seconds(30))
     /// Hears the notification extension (a separate process) when it stores messages while the app is running.
     @ObservationIgnored private var extensionSignal: DatabaseChangeSignal.Observer?
+    /// A link that arrived before there was an account to open it with. It waits for the sign-in only while the app
+    /// stays open; it is never stored.
+    @ObservationIgnored private var queuedLink: IncomingLink?
+
+    // MARK: Links
+
+    /// Handles an `xmpp:` URL, whether it came from another app, from the system or from a message.
+    func open(url: URL) {
+        let incoming = IncomingLink(link: XMPPLink.parse(url.absoluteString))
+        if case .ready(let model) = phase {
+            model.pendingLink = incoming
+        } else {
+            queuedLink = incoming
+        }
+    }
+
+    private func deliverQueuedLink(to model: AppModel) {
+        guard let link = queuedLink else { return }
+        queuedLink = nil
+        model.pendingLink = link
+    }
 
     // MARK: Start-up
 
@@ -96,6 +117,7 @@ final class AppLaunch {
                     model.start()
                     session.start()
                     phase = .ready(model)
+                    deliverQueuedLink(to: model)
                     return
                 }
             }
@@ -142,6 +164,7 @@ final class AppLaunch {
             }
             model.start()
             phase = .ready(model)
+            deliverQueuedLink(to: model)
             return nil
         } catch {
             return .storage(error.localizedDescription)
@@ -185,6 +208,7 @@ final class AppLaunch {
         if let avatarFiles { try? FileManager.default.removeItem(at: avatarFiles.directory) }
         avatarFiles = try? Self.openAvatarFiles()
         suggestedAddress = address
+        queuedLink = nil
         Preferences.ownStatus = OwnStatus()
         isSigningOut = false
         phase = .needsLogin
@@ -206,6 +230,7 @@ final class AppLaunch {
             let demo = try await AppModel.makeDemo()
             demo.start()
             phase = .ready(demo)
+            deliverQueuedLink(to: demo)
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -214,6 +239,7 @@ final class AppLaunch {
     func leaveDemo() {
         guard case .ready(let model) = phase, model.isDemo else { return }
         model.stopObserving()
+        queuedLink = nil
         phase = .needsLogin
     }
 

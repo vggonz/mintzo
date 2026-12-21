@@ -8,6 +8,9 @@ import SwiftUI
 struct EncryptionDetailsView: View {
     let model: AppModel
     let jid: String
+    /// Fingerprints that came with an `xmpp:` link. They are compared with what the server publishes and only mark a
+    /// device as verified when the user says so.
+    var linkedKeys: [OMEMOFingerprint.ScannedKey] = []
 
     @State private var devices: [OMEMOIdentity] = []
     @State private var ownIdentity: OMEMOIdentity?
@@ -26,6 +29,7 @@ struct EncryptionDetailsView: View {
                 Text("Sign in with your account to see the encryption keys.")
                     .foregroundStyle(.secondary)
             } else {
+                linkedKeysSection
                 if isOwnAccount, let ownIdentity {
                     ownKeySection(ownIdentity)
                 }
@@ -78,6 +82,47 @@ struct EncryptionDetailsView: View {
     private var removalTitle: LocalizedStringKey {
         if let device = pendingRemoval, removal(of: device) == .forget { return "Forget this device?" }
         return "Remove this device?"
+    }
+
+    @ViewBuilder
+    private var linkedKeysSection: some View {
+        if !linkedKeys.isEmpty {
+            let check = FingerprintCheck.compare(scanned: linkedKeys, with: devices)
+            Section {
+                if isLoading && devices.isEmpty {
+                    ProgressView()
+                } else {
+                    switch check.outcome {
+                    case .matches:
+                        Label("The fingerprints in the link match this contact.", systemImage: "checkmark.seal")
+                        if !isVerified(check.matching) {
+                            Button("Mark as verified") { verify(check.matching) }
+                        }
+                    case .mismatch:
+                        Label(
+                            "The fingerprint doesn't match. Someone may be impersonating this contact.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(.red)
+                    case .unknownDevices:
+                        Label("That device isn't known yet. Try again in a moment.", systemImage: "questionmark.circle")
+                    }
+                }
+            } header: {
+                Text("Fingerprints from the link")
+            } footer: {
+                Text("Mark a device as verified only if the link came from the contact or from a source you trust.")
+            }
+        }
+    }
+
+    private func isVerified(_ deviceIds: [Int32]) -> Bool {
+        deviceIds.allSatisfy { id in devices.first { $0.deviceId == id }?.status.trust == .verified }
+    }
+
+    private func verify(_ deviceIds: [Int32]) {
+        for id in deviceIds { model.session?.setOMEMOTrust(.verified, jid: jid, deviceId: id) }
+        reloadStored()
     }
 
     private func ownKeySection(_ own: OMEMOIdentity) -> some View {
@@ -204,22 +249,15 @@ struct EncryptionDetailsView: View {
             scanOutcome = "That code doesn't belong to this contact."
             return
         }
-        var verified = false
-        var mismatch = false
-        for key in scanned.keys {
-            guard let device = devices.first(where: { $0.deviceId == key.deviceId }) else { continue }
-            if device.fingerprint == key.fingerprint {
-                model.session?.setOMEMOTrust(.verified, jid: jid, deviceId: key.deviceId)
-                verified = true
-            } else {
-                mismatch = true
-            }
-        }
-        if mismatch {
+        // Scanning the code in person is the verification: devices that match are marked at once.
+        let check = FingerprintCheck.compare(scanned: scanned.keys, with: devices)
+        for id in check.matching { model.session?.setOMEMOTrust(.verified, jid: jid, deviceId: id) }
+        switch check.outcome {
+        case .mismatch:
             scanOutcome = "The fingerprint doesn't match. Someone may be impersonating this contact."
-        } else if verified {
+        case .matches:
             scanOutcome = "Verified. This device is now marked as verified."
-        } else {
+        case .unknownDevices:
             scanOutcome = "That device isn't known yet. Try again in a moment."
         }
         reloadStored()

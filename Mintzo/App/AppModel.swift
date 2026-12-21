@@ -23,6 +23,8 @@ final class AppModel {
     var errorMessage: String?
     /// Set when a notification is tapped; the chat list consumes it and opens the conversation.
     var pendingChatJid: String?
+    /// Set when an `xmpp:` link is opened; the chat list consumes it and asks what to do (see `LinkRouter`).
+    var pendingLink: IncomingLink?
     /// The conversation currently on screen, so its messages don't raise notifications.
     private(set) var activeChatJid: String?
     private(set) var isAppActive = true
@@ -278,6 +280,13 @@ final class AppModel {
                 try await store.markRead(conversationId: conversationId)
             }
         }
+    }
+
+    /// The list's "Mark as read": besides the read state it takes the chat's notifications off the lock screen, as
+    /// opening the chat would.
+    func markReadFromList(conversationId: Int64, jid: String) async {
+        await markRead(conversationId: conversationId)
+        notifications?.clear(jid: jid)
     }
 
     func setPinned(_ pinned: Bool, conversationId: Int64) async {

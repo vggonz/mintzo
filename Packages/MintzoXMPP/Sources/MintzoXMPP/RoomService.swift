@@ -611,9 +611,11 @@ public final class RoomService {
 
     /// A room address as the server will know it: bare and lower case. Accepts `xmpp:` links.
     public static func normalize(_ address: String) throws -> String {
-        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.lowercased().hasPrefix("xmpp:") { text = String(text.dropFirst(5)) }
-        if let query = text.firstIndex(of: "?") { text = String(text[..<query]) }
+        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.lowercased().hasPrefix("xmpp:") {
+            guard let link = XMPPLink.parse(text), link.hasLocalPart else { throw RoomError.invalidAddress }
+            return link.jid
+        }
         guard let jid = MintzoCore.JID(text), jid.local != nil else { throw RoomError.invalidAddress }
         return jid.bareString.lowercased()
     }

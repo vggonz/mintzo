@@ -246,7 +246,10 @@ struct ChatView: View {
             row.canRetract ? .own : viewModel.model.canModerate(row, in: conversation) ? .moderation : nil
         let onEdit: (() -> Void)? = canEdit ? { viewModel.beginEdit(row) } : nil
         let onDelete: (() -> Void)? = deleteKind.map { kind in { deletion = PendingDeletion(row: row, kind: kind) } }
-        let onReply: (() -> Void)? = viewModel.canReply(to: row) ? { viewModel.beginReply(row) } : nil
+        let onReply: (() -> Void)? = viewModel.canReply(to: row) ? {
+            viewModel.beginReply(row)
+            composerFocused = true
+        } : nil
         MessageBubbleView(
             item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
             linkPreviews: showsLinkPreviews ? viewModel.model.linkPreviews : nil,

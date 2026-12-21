@@ -27,7 +27,12 @@ implements.
 - **Chat.** One-to-one conversations with delivery receipts, read markers, typing notifications, replies, edits,
   deletion, emoji reactions, drafts, full-text message search, tappable links, optional link previews, quoted
   messages, text styling (`*strong*`, `_emphasis_`, `~strike~`, `monospace` and code blocks) and a conversation with
-  oneself for notes between devices.
+  oneself for notes between devices. Swiping a message toward its leading edge answers it, and swiping a conversation
+  of the chat list marks it as read.
+- **`xmpp:` links.** Mintzo handles `xmpp:` links from other apps, web pages and messages: it opens a chat, offers to
+  join a group, to add a contact or to check a contact's OMEMO fingerprints. Only opening a chat happens without a
+  confirmation, and a fingerprint from a link is compared with the keys known for the contact but never marks a device
+  as verified by itself.
 - **Group chat.** Join, create and bookmark rooms; browse the public rooms of a group chat service by its address;
   room pictures; direct invitations; member and room administration; moderation of other people's messages where the
   room allows it. Private groups (members only, can be encrypted) and public channels (open and listed) are told apart
@@ -72,6 +77,7 @@ implements.
 | Session | [XEP-0198] Stream Management, [XEP-0352] Client State Indication, [XEP-0199] Ping, [XEP-0092] Software Version, [XEP-0359] Unique and Stable Stanza IDs |
 | Discovery | [XEP-0030] Service Discovery, [XEP-0115] Entity Capabilities, [XEP-0163] Personal Eventing Protocol |
 | Messaging | [XEP-0280] Message Carbons, [XEP-0313] Message Archive Management (including archiving preferences), [XEP-0085] Chat States, [XEP-0184] Delivery Receipts, [XEP-0333] Chat Markers, [XEP-0245] `/me` actions, [XEP-0393] Message Styling (spans, code blocks and block quotes) |
+| Links | [XEP-0147] XMPP URI Query Components and RFC 5122 (`xmpp:` links: `message`, `join`, `roster` and `subscribe`, and the `omemo-sid-` fingerprint parameters) |
 | Message actions | [XEP-0308] Last Message Correction, [XEP-0424] Message Retraction, [XEP-0425] Message Moderation, [XEP-0428] Fallback Indication, [XEP-0444] Message Reactions, [XEP-0461] Message Replies, [XEP-0334] Message Processing Hints |
 | Contacts | RFC 6121 roster and presence, [XEP-0237] Roster Versioning, [XEP-0191] Blocking Command, [XEP-0084] User Avatar, [XEP-0054] and [XEP-0292] vCards, [XEP-0172] User Nickname, [XEP-0202] Entity Time, [XEP-0319] Last User Interaction in Presence |
 | Groups | [XEP-0045] Multi-User Chat (membership, configuration, moderation), [XEP-0059] Result Set Management (paging through the rooms of a service), [XEP-0402] PEP Native Bookmarks (with the compatibility modes), [XEP-0249] Direct MUC Invitations, [XEP-0421] Occupant Identifiers, [XEP-0486] MUC Avatars (with the room's `vcard-temp` picture) |
@@ -105,6 +111,7 @@ exposed), because legacy OMEMO encrypts message bodies only.
 [XEP-0085]: https://xmpp.org/extensions/xep-0085.html
 [XEP-0092]: https://xmpp.org/extensions/xep-0092.html
 [XEP-0115]: https://xmpp.org/extensions/xep-0115.html
+[XEP-0147]: https://xmpp.org/extensions/xep-0147.html
 [XEP-0163]: https://xmpp.org/extensions/xep-0163.html
 [XEP-0166]: https://xmpp.org/extensions/xep-0166.html
 [XEP-0167]: https://xmpp.org/extensions/xep-0167.html
@@ -255,6 +262,20 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   which has neither quotes nor directives. The `<unstyled/>` hint is not supported, and `/me` actions keep their own
   italic style. Search and copy use the original body. Bodies over 20,000 bytes are shown unstyled so that the work
   stays bounded; the lookups are precomputed, so a hostile body of directives is read a fixed number of times.
+- **`xmpp:` links.** `XMPPLink` (MintzoCore) is the single parser of `xmpp:` URIs ([XEP-0147], RFC 5122): query
+  parameters are separated by `;` or `&`, values are percent-decoded, only the first `=` splits a name from its value,
+  and the first recognised action wins (`join`, then `roster` or `subscribe`, then `omemo`, then `message`). A link is
+  untrusted input, so the input is capped (2 KB, 16 parameters, 8 fingerprints) and parsing never acts on anything.
+  The app declares the `xmpp` URL scheme; `LinkRouter` decides what a link does, and `LinkedText` sends the `xmpp:`
+  links of messages through the same path. Universal links need Associated Domains, so they are not used, and another
+  app that registers the scheme may be offered by iOS instead. Invitations to register (`register;preauth`) and the
+  prefilled `body` are not supported. `FingerprintCheck` (MintzoCore) compares fingerprints from a link, or from a
+  scanned QR code, with a contact's known devices.
+- **Gestures.** `ReplySwipe` moves a message toward its leading edge (so, in right-to-left languages, toward the other
+  side) and answers it past a threshold, with a haptic tick; only horizontal drags are taken, so scrolling and the
+  menus keep working. Replying is the opposite of the swipe iOS uses to go back, so the two never compete. In the chat
+  list, the leading swipe of a conversation with unread messages offers "Mark as read" first (the full swipe), which
+  also clears its delivered notifications, and Pin second.
 - **Link previews.** Off by default; Settings turns them on. A preview of the first `https` link of a message is built
   by the device itself: `LinkPreviewFetcher` makes one request with an ephemeral session (no cookies, no cache, no
   credentials, a generic user agent), limited to 10 seconds, 512 KB of HTML, a 2 MB image and three redirects, each of

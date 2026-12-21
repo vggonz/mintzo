@@ -36,5 +36,6 @@ private struct AppContentView: View {
             await launch.bootstrap()
         }
         .onChange(of: scenePhase) { _, newPhase in launch.scenePhaseChanged(newPhase) }
+        .onOpenURL { launch.open(url: $0) }
     }
 }

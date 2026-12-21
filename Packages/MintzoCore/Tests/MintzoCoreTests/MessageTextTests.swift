@@ -24,9 +24,17 @@ final class MessageTextTests: XCTestCase {
     }
 
     func testAnAddressWithoutAWebSchemeIsNotALink() {
-        XCTAssertTrue(addresses("javascript:alert(1) file:///etc/passwd tel:123 mailto:a@b.org xmpp:a@b.org").isEmpty)
+        XCTAssertTrue(addresses("javascript:alert(1) file:///etc/passwd tel:123 mailto:a@b.org xmppfoo:a@b.org").isEmpty)
         XCTAssertTrue(addresses("example.org and https:// and http://nodot and wwwfoo.bar").isEmpty)
         XCTAssertTrue(addresses("").isEmpty)
+    }
+
+    func testXmppLinksAreLinkedOnlyWhenTheyAreWellFormed() {
+        XCTAssertEqual(
+            addresses("join xmpp:room@conference.example.org?join; or (xmpp:ana@example.org)."),
+            ["xmpp:room@conference.example.org?join", "xmpp:ana@example.org"])
+        XCTAssertEqual(MessageText.links(in: "XMPP:ana@example.org").map(\.isWeb), [false])
+        XCTAssertTrue(addresses("xmpp: and xmpp:@example.org and xmpp:a b@c.org and xmpp://example.org").isEmpty)
     }
 
     func testAddressWithoutSchemeGetsHttps() {

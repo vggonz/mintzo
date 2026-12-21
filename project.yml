@@ -100,6 +100,11 @@ targets:
         # The push service (XEP-0357) every account registers with; see "Push notifications" in the README. Empty or
         # missing turns push off.
         MintzoPushServiceJID: push.chat.denibol.com
+        # Registers the xmpp: scheme (XEP-0147) so that links to a chat, a group or a contact open Mintzo.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.denibol.mintzo.xmpp
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [xmpp]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

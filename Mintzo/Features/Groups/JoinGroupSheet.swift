@@ -7,6 +7,7 @@ struct JoinGroupSheet: View {
     let model: AppModel
     var initialAddress = ""
     var initialNickname: String?
+    var initialPassword = ""
     /// The address cannot be edited when the sheet changes how the user takes part in a group they already know.
     var lockedAddress = false
     let onJoined: (String) -> Void
@@ -74,6 +75,7 @@ struct JoinGroupSheet: View {
             }
             .onAppear {
                 if address.isEmpty { address = initialAddress }
+                if password.isEmpty { password = initialPassword }
                 if nickname.isEmpty { nickname = initialNickname ?? model.rooms?.suggestedNickname ?? "" }
             }
         }

@@ -81,8 +81,12 @@ public enum RoomBrowse {
     /// (whose service is the part after the `@`). `nil` when it is not a usable address.
     public static func serviceAddress(from input: String) -> String? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.lowercased().hasPrefix("xmpp:") { text = String(text.dropFirst(5)) }
-        if text.hasPrefix("//") { text = String(text.dropFirst(2)) }
+        if let link = XMPPLink.parse(text) {
+            text = link.jid
+        } else {
+            if text.lowercased().hasPrefix("xmpp:") { text = String(text.dropFirst(5)) }
+            if text.hasPrefix("//") { text = String(text.dropFirst(2)) }
+        }
         if let query = text.firstIndex(of: "?") { text = String(text[..<query]) }
         if let slash = text.firstIndex(of: "/") { text = String(text[..<slash]) }
         if let at = text.lastIndex(of: "@") { text = String(text[text.index(after: at)...]) }

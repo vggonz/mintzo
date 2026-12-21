@@ -177,19 +177,26 @@ public enum MessageText {
         return Array(lines[first...last])
     }
 
-    /// A web address found in a message: where it is and where it leads.
+    /// A web address or an `xmpp:` link found in a message: where it is and where it leads.
     public struct Link: Sendable, Equatable {
         public let range: Range<String.Index>
         public let url: URL
+
+        /// Whether it leads to a web page, as opposed to an `xmpp:` link.
+        public var isWeb: Bool {
+            let scheme = url.scheme?.lowercased()
+            return scheme == "http" || scheme == "https"
+        }
     }
 
     private static let leadingPunctuation: Set<Character> = ["(", "[", "{", "<", "\"", "'", "“", "«", "*", "_", "~", "`"]
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}", ">", "\"", "'", "”", "»", "*", "_", "~", "`"]
 
-    /// The web addresses in a text: words starting with `http://`, `https://` or `www.`. The punctuation that wraps
-    /// an address in prose (a full stop, a closing parenthesis that does not match an opening one) or styles it
-    /// (`*https://example.org*`) is left out.
-    /// Only web schemes are linked, so a message cannot make a tap open anything else.
+    /// The web addresses and `xmpp:` links in a text: words starting with `http://`, `https://`, `www.` or `xmpp:`.
+    /// The punctuation that wraps an address in prose (a full stop, a closing parenthesis that does not match an
+    /// opening one) or styles it (`*https://example.org*`) is left out.
+    /// No other scheme is linked, so a message cannot make a tap open anything else. A tap on an `xmpp:` link only
+    /// ever opens a confirmation in the app.
     public static func links(in text: String) -> [Link] {
         var found: [Link] = []
         var index = text.startIndex
@@ -227,6 +234,10 @@ public enum MessageText {
         }
         let candidate = String(text[start..<end])
         let lowered = candidate.lowercased()
+        if lowered.hasPrefix("xmpp:") {
+            guard let parsed = XMPPLink.parse(candidate), parsed.hasLocalPart, let url = URL(string: candidate) else { return nil }
+            return Link(range: start..<end, url: url)
+        }
         let address: String
         if lowered.hasPrefix("https://") || lowered.hasPrefix("http://") {
             address = candidate
