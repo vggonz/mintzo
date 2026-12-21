@@ -53,5 +53,7 @@ All notable changes to this project are documented in this file. The format foll
   conversation, and groups are offered with their picture.
 - The title of a group no longer falls back for a moment to the name given in its bookmark (often the channel's name)
   when the app opens or resumes: the name a room announces is kept, and a bookmark only names a room that has none.
+- With link previews on, the text of a message was aligned to the right over the preview card; it now lines up with the
+  card on the left.
 
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

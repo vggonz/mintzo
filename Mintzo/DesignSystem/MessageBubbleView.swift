@@ -119,10 +119,14 @@ struct MessageBubbleView: View {
                     .italic()
                     .multilineTextAlignment(.leading)
             } else if !message.body.isEmpty {
-                MessageBody(text: message.body, isOutgoing: isOutgoing, authorName: quoteAuthorName)
-                    .task(id: previewURL) { await startLinkPreview() }
-                if let previewURL, let linkPreviews {
-                    LinkPreviewCard(url: previewURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
+                // The bubble aligns its content to the trailing edge so that the time sits there; the text and the
+                // card under it, which is wider, line up on the leading edge instead.
+                VStack(alignment: .leading, spacing: 4) {
+                    MessageBody(text: message.body, isOutgoing: isOutgoing, authorName: quoteAuthorName)
+                        .task(id: previewURL) { await startLinkPreview() }
+                    if let previewURL, let linkPreviews {
+                        LinkPreviewCard(url: previewURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
+                    }
                 }
             }
             footer
