@@ -57,8 +57,20 @@ All notable changes to this project are documented in this file. The format foll
 - Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet
   reviewed.
 
+### Changed
+
+- A chat opens positioned on its oldest unread message, without a scroll animation, instead of at the end.
+- Tapping a quote goes to the original message. This covers replies and the quotes that other clients write as `>`
+  lines, which are looked up by their text among the previous messages; nothing happens when the original is not found.
+- The initials of avatars are legible on every color: the greens and cyans of the palette are darker.
+
 ### Fixed
 
+- Scrolling a chat was less responsive than before and some areas did not react to the vertical drag, because every
+  message carried its own gesture that competed with the scroll view. The reply swipe is now a UIKit recognizer that
+  gives up as soon as a drag is not horizontal, and it works over the whole line of a message, not only the bubble.
+- The list of rooms of a group service was hard to read in dark mode: rows keep the system label colors instead of the
+  accent tint, and the badges have a visible background.
 - Tapping a notification after the app had been in the background for a while could show "Database is suspended" and
   leave an empty screen with a spinner. The database is now resumed when the notification is tapped, and an action that
   still meets it suspended is retried.

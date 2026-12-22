@@ -24,6 +24,8 @@ struct MessageBubbleView: View {
     var onReply: (() -> Void)?
     /// Called with the id of the message a reply answers when its quote is tapped.
     var onShowReplied: ((Int64) -> Void)?
+    /// Called with the quoted text when a quote written into the message text (lines starting with ">") is tapped.
+    var onShowQuote: ((String) -> Void)?
     let onReact: (String) -> Void
 
     @State private var linkPreview = LinkPreviewModel()
@@ -123,7 +125,8 @@ struct MessageBubbleView: View {
                 // The bubble aligns its content to the trailing edge so that the time sits there; the text and the
                 // card under it, which is wider, line up on the leading edge instead.
                 VStack(alignment: .leading, spacing: 4) {
-                    MessageBody(text: message.body, isOutgoing: isOutgoing, authorName: quoteAuthorName)
+                    MessageBody(
+                        text: message.body, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTapQuote: onShowQuote)
                         .task(id: previewURL) { await startLinkPreview() }
                     if let previewURL, let linkPreviews {
                         LinkPreviewCard(url: previewURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)

@@ -179,6 +179,40 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(depthOfUnknown, 0)
     }
 
+    func testFindQuotedMessageLooksOnlyAtEarlierMessagesOfTheSameConversation() async throws {
+        _ = try await store.ingest(incoming("q0", body: "Bring the umbrella", at: 0))
+        let quoted = try await store.ingest(incoming("q1", body: "Bring the umbrella", at: 10)).message
+        _ = try await store.ingest(incoming("q2", body: "Other topic", at: 20))
+        let answer = try await store.ingest(incoming("q3", body: "> Bring the umbrella\nWhy?", at: 30, direction: .outgoing)).message
+        let later = try await store.ingest(incoming("q4", body: "Bring the umbrella", at: 40)).message
+        _ = try await store.ingest(incoming(
+            "q5", body: "Bring the umbrella", at: 5, conversation: "carol@example.org", sender: "carol@example.org"))
+
+        let found = try await store.findQuotedMessage(messageId: answer.id!, quote: "Bring the umbrella")
+        XCTAssertEqual(found, quoted.id)
+        let missing = try await store.findQuotedMessage(messageId: answer.id!, quote: "Never said")
+        XCTAssertNil(missing)
+        let nothingBefore = try await store.findQuotedMessage(messageId: 1, quote: "Bring the umbrella")
+        XCTAssertNil(nothingBefore)
+        XCTAssertNotEqual(found, later.id)
+    }
+
+    func testFindQuotedMessageIgnoresTakenBackMessagesAndHonoursTheLookback() async throws {
+        let old = try await store.ingest(incoming("w0", body: "A very old remark", at: 0)).message
+        _ = try await store.ingest(incoming("w1", body: "Taken back text", at: 5))
+        _ = try await store.applyRetraction(
+            accountId: account.id!, conversationJid: "bob@example.org", targetId: "w1", senderJid: "bob@example.org")
+        for index in 0..<4 { _ = try await store.ingest(incoming("w\(index + 2)", body: "filler \(index)", at: 10 + Double(index))) }
+        let answer = try await store.ingest(incoming("w9", body: "> A very old remark\nTrue", at: 60, direction: .outgoing)).message
+
+        let wide = try await store.findQuotedMessage(messageId: answer.id!, quote: "A very old remark")
+        XCTAssertEqual(wide, old.id)
+        let narrow = try await store.findQuotedMessage(messageId: answer.id!, quote: "A very old remark", lookback: 3)
+        XCTAssertNil(narrow)
+        let retracted = try await store.findQuotedMessage(messageId: answer.id!, quote: "Taken back text")
+        XCTAssertNil(retracted)
+    }
+
     func testDraftsAreKeptPerConversationAndBlankTextClearsThem() async throws {
         let bob = try await store.ingest(incoming("dr1", at: 0)).message.conversationId
         let carol = try await store.ingest(incoming("dr2", at: 1, conversation: "carol@example.org", sender: "carol@example.org"))

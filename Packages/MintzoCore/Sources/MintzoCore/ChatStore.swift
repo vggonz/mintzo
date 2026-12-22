@@ -502,6 +502,22 @@ public struct ChatStore: Sendable {
         }
     }
 
+    /// The message a quote written as text (lines starting with `>`) came from: the newest one before `messageId`, in
+    /// the same conversation, that says what the quote says. Only the latest `lookback` messages are compared.
+    public func findQuotedMessage(messageId: Int64, quote: String, lookback: Int = 500) async throws -> Int64? {
+        let candidates = try await database.writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT earlier.id, earlier.body FROM message AS earlier JOIN message AS target ON target.id = ?
+                WHERE earlier.conversationId = target.conversationId AND earlier.isRetracted = 0 AND earlier.body != ''
+                  AND (earlier.sentAt < target.sentAt OR (earlier.sentAt = target.sentAt AND earlier.id < target.id))
+                ORDER BY earlier.sentAt DESC, earlier.id DESC LIMIT ?
+                """, arguments: [messageId, lookback]).map {
+                QuoteResolver.Candidate(id: $0["id"], body: $0["body"])
+            }
+        }
+        return QuoteResolver.match(quote: quote, candidates: candidates)
+    }
+
     // MARK: Reactions (XEP-0444)
 
     /// Replaces the set of reactions by `senderKey` on the message (XEP-0444 semantics:

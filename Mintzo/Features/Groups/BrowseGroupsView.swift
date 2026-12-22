@@ -235,11 +235,14 @@ struct BrowseGroupsView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         if let name = service.name, !name.isEmpty {
-                            Text(verbatim: name).foregroundStyle(.primary)
+                            Text(verbatim: name).foregroundStyle(Color(uiColor: .label))
                         }
-                        Text(verbatim: service.jid).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: service.jid).font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel))
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         } header: {
             Text("Choose a service")
@@ -301,7 +304,7 @@ struct BrowseGroupsView: View {
                 AvatarView(name: room.title, seed: room.jid, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(verbatim: room.title).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                        Text(verbatim: room.title).font(.headline).foregroundStyle(Color(uiColor: .label)).lineLimit(1)
                         Spacer(minLength: 8)
                         if let occupants = room.occupants {
                             Label {
@@ -310,18 +313,23 @@ struct BrowseGroupsView: View {
                                 Image(systemName: "person.2")
                             }
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(uiColor: .secondaryLabel))
                             .accessibilityLabel(Text("\(occupants) in the group"))
                         }
                     }
-                    Text(verbatim: room.jid).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(verbatim: room.jid).font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel)).lineLimit(1)
                     if let about = room.details?.description ?? room.details?.subject {
-                        Text(verbatim: about).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        Text(verbatim: about).font(.footnote).foregroundStyle(Color(uiColor: .secondaryLabel)).lineLimit(2)
                     }
                     badges(of: room)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        // The default style tints the label with the accent color, which the secondary text styles then inherit:
+        // dim blue on a dark background. Plain keeps the system label colors.
+        .buttonStyle(.plain)
         .onAppear { browser.rowAppeared(room.jid) }
         .onDisappear { browser.rowDisappeared(room.jid) }
     }
@@ -346,10 +354,10 @@ struct BrowseGroupsView: View {
             Image(systemName: systemImage)
         }
         .font(.caption2)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color(uiColor: .secondaryLabel))
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(.quaternary, in: Capsule())
+        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
 
     private func listGroups() {

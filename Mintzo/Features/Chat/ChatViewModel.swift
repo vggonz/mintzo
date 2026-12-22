@@ -32,6 +32,10 @@ final class ChatViewModel {
     private(set) var replyingTo: MessageRow?
     /// A message the view should scroll to once it is on screen (a search hit, the message a reply answers).
     var scrollTarget: Int64?
+    /// How many messages were unread when the chat was opened; reading them clears the count, so it is kept here.
+    let unreadAtOpen: Int
+    /// The entry the chat opens on, the oldest unread message. Fixed when the messages are first read.
+    private(set) var landingEntryId: String?
     /// The only message that offers Edit: the last one we sent.
     private(set) var editableMessageId: Int64?
 
@@ -46,7 +50,10 @@ final class ChatViewModel {
     init(model: AppModel, conversation: Conversation) {
         self.model = model
         self.opened = conversation
+        self.unreadAtOpen = conversation.unreadCount
         draft = conversation.draft ?? ""
+        // Enough messages are loaded to reach the oldest unread one.
+        visibleLimit = FirstUnread.windowSize(unread: conversation.unreadCount, base: Self.pageSize)
     }
 
     /// Settings changed elsewhere (a contact's first encrypted message, the options menu) arrive through the list.
@@ -145,6 +152,7 @@ final class ChatViewModel {
             {
                 loadedRows = rows.count
                 entries = MessageTimeline.build(rows: rows, isGroup: isGroup)
+                if !hasLoaded { landingEntryId = FirstUnread.entryId(in: entries, unreadCount: unreadAtOpen) }
                 hasLoaded = true
                 editableMessageId = MessageRow.editableMessageId(in: rows)
                 if let editing, !rows.contains(where: { $0.id == editing.id && $0.canEdit }) { cancelEdit() }
@@ -219,6 +227,13 @@ final class ChatViewModel {
         scrollTarget = messageId
         try? await Task.sleep(for: .seconds(3))
         if scrollTarget == messageId { scrollTarget = nil }
+    }
+
+    /// Brings into view the message a quote written into the text (lines starting with ">") comes from. Nothing happens
+    /// when that message can't be found.
+    func revealQuote(_ quote: String, inMessage messageId: Int64) async {
+        guard let original = try? await model.store.findQuotedMessage(messageId: messageId, quote: quote) else { return }
+        await reveal(messageId: original)
     }
 
     /// What the composer banner shows about the message being answered.

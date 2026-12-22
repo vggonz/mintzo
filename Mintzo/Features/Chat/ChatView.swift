@@ -18,6 +18,9 @@ struct ChatView: View {
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     /// A finger is on the conversation (scrolling it, or pulling the keyboard down).
     @State private var isDragging = false
+    /// A chat with unread messages stays hidden until it has been placed on the first of them, so that it opens there
+    /// instead of scrolling there.
+    @State private var awaitsLanding: Bool
     @FocusState private var composerFocused: Bool
     @AppStorage(Preferences.reactionPaletteKey) private var reactionPaletteData = Data()
     @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
@@ -38,6 +41,7 @@ struct ChatView: View {
     /// `focusMessageId` opens the chat scrolled to that message (a search hit).
     init(model: AppModel, conversation: Conversation, focusMessageId: Int64? = nil) {
         _viewModel = State(initialValue: ChatViewModel(model: model, conversation: conversation))
+        _awaitsLanding = State(initialValue: focusMessageId == nil && conversation.unreadCount > 0)
         self.focusMessageId = focusMessageId
     }
 
@@ -67,8 +71,9 @@ struct ChatView: View {
             // Tapping the conversation takes the keyboard away. Simultaneous, so links, buttons and the long press on
             // a bubble keep working.
             .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
-            // Stay hidden until the messages are read, so the chat opens already at its end instead of scrolling there.
-            .opacity(viewModel.hasLoaded ? 1 : 0)
+            // Stay hidden until the messages are read and the chat is in place, so it opens already at its first
+            // unread message (or its end) instead of scrolling there.
+            .opacity(viewModel.hasLoaded && !awaitsLanding ? 1 : 0)
             .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
                 ScrollMetrics(
                     contentHeight: geometry.contentSize.height,
@@ -77,7 +82,9 @@ struct ChatView: View {
             } action: { old, new in
                 // The composer grew or the keyboard moved: someone at the end of the chat stays at the end instead of
                 // finding the last message under the field.
-                if abs(old.bottomInset - new.bottomInset) >= 1, isNearBottom, !isDragging, viewModel.scrollTarget == nil {
+                if abs(old.bottomInset - new.bottomInset) >= 1, isNearBottom, !isDragging, !awaitsLanding,
+                    viewModel.scrollTarget == nil
+                {
                     scrollToEnd(animated: true)
                     return
                 }
@@ -88,9 +95,15 @@ struct ChatView: View {
                 // While a message is being brought into view, the end of the chat must not take the scroll back.
                 guard newValue != nil, viewModel.scrollTarget == nil else { return }
                 guard old != nil else {
-                    // The chat has just been loaded: land on its newest message without a visible scroll.
-                    scrollToEnd(animated: false)
-                    settleAtEnd()
+                    // The chat has just been loaded: open it on its first unread message, or on its newest one, without
+                    // a visible scroll. A search hit is brought into view by its own request instead.
+                    if focusMessageId == nil, let landing = viewModel.landingEntryId {
+                        landOnFirstUnread(landing, proxy)
+                    } else {
+                        scrollToEnd(animated: false)
+                        settleAtEnd()
+                        awaitsLanding = false
+                    }
                     return
                 }
                 // Someone reading older messages is not pulled away from them by a new arrival.
@@ -196,6 +209,12 @@ struct ChatView: View {
         }
         .task(id: viewModel.visibleLimit) { await viewModel.observe() }
         .task {
+            // Never leave the chat hidden if the landing doesn't happen (nothing to land on, a slow read).
+            guard awaitsLanding else { return }
+            try? await Task.sleep(for: .milliseconds(800))
+            awaitsLanding = false
+        }
+        .task {
             if let focusMessageId { await viewModel.reveal(messageId: focusMessageId) }
         }
         .task(id: viewModel.encryptionKey) { await viewModel.resolveEncryption() }
@@ -258,7 +277,8 @@ struct ChatView: View {
             reactionEmojis: ReactionPalette(encoded: reactionPaletteData).emojis,
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
             onEdit: onEdit, onDelete: onDelete, onReply: onReply,
-            onShowReplied: { id in Task { await viewModel.reveal(messageId: id) } }
+            onShowReplied: { id in Task { await viewModel.reveal(messageId: id) } },
+            onShowQuote: { quote in Task { await viewModel.revealQuote(quote, inMessage: row.id) } }
         ) { emoji in
             viewModel.react(emoji, to: row)
         }
@@ -286,11 +306,35 @@ struct ChatView: View {
         }
     }
 
-    /// Scrolls to the message asked for, once it is among the messages shown.
+    /// Opens the chat on its oldest unread message. The list stays hidden until the position is taken, so there is no
+    /// visible scroll. Rows are measured as they come into view, so the first jump can fall short; it is repeated unless
+    /// the reader has already moved.
+    private func landOnFirstUnread(_ id: String, _ proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            for (attempt, pause) in [0, 80, 170].enumerated() {
+                if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
+                guard !isDragging, viewModel.scrollTarget == nil else { break }
+                withTransaction(Transaction(animation: nil)) { proxy.scrollTo(id, anchor: .top) }
+                if attempt == 1 { awaitsLanding = false }
+            }
+            awaitsLanding = false
+        }
+    }
+
+    /// Scrolls to the message asked for, once it is among the messages shown. The jump is repeated afterwards because
+    /// the rows on the way are measured as they come into view, which can leave the first one short of its target.
     private func scrollToTarget(_ proxy: ScrollViewProxy) {
         guard let target = viewModel.scrollTarget, viewModel.entries.contains(where: { $0.id == "msg-\(target)" }) else { return }
         viewModel.scrollTarget = nil
-        withAnimation { proxy.scrollTo("msg-\(target)", anchor: .center) }
+        let id = "msg-\(target)"
+        withAnimation { proxy.scrollTo(id, anchor: .center) }
+        Task { @MainActor in
+            for pause in [450, 350] {
+                try? await Task.sleep(for: .milliseconds(pause))
+                guard !isDragging else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
     }
 
     private func startCall(_ media: CallMediaKind) {

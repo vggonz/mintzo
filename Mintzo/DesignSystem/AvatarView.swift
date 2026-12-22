@@ -37,12 +37,13 @@ struct AvatarView: View {
                 .scaledToFill()
         } else {
             let style = AvatarStyle(name: name, seed: seed)
-            let color = Theme.avatarPalette[style.paletteIndex % Theme.avatarPalette.count]
+            let color = Theme.avatarFills[style.paletteIndex % Theme.avatarFills.count]
             Text(style.initials)
                 .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
-                .background(LinearGradient(colors: [color.opacity(0.8), color], startPoint: .top, endPoint: .bottom))
+                // Both ends are at least as dark as the base color, so the contrast of the initials holds.
+                .background(LinearGradient(colors: [color, color.mix(with: .black, by: 0.12)], startPoint: .top, endPoint: .bottom))
         }
     }
 }

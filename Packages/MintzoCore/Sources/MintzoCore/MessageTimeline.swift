@@ -86,3 +86,36 @@ public enum MessageTimeline {
         message.senderNick ?? message.senderJid
     }
 }
+
+/// Where a chat with unread messages opens: on the oldest of them.
+public enum FirstUnread {
+    /// The most messages a chat loads to reach its first unread one.
+    public static let maximumWindow = 1_000
+    /// Loaded beyond the unread count, since messages we sent or took back in between do not count as unread.
+    private static let margin = 20
+
+    /// How many of the newest messages to load so that the first unread one is among them: at least `base`.
+    public static func windowSize(unread: Int, base: Int) -> Int {
+        guard unread > 0 else { return base }
+        return max(base, min(maximumWindow, unread + margin))
+    }
+
+    /// The id of the timeline entry of the oldest unread message: counting back from the newest, the `unreadCount`-th
+    /// incoming message that has not been taken back (the same approximation that taking a message back uses when it
+    /// lowers the count). When fewer are loaded, the oldest incoming one is the closest the window gets. `nil` when
+    /// nothing is unread or no incoming message is loaded.
+    public static func entryId(in entries: [TimelineEntry], unreadCount: Int) -> String? {
+        guard unreadCount > 0 else { return nil }
+        var remaining = unreadCount
+        var oldest: String?
+        for entry in entries.reversed() {
+            guard case .message(let item) = entry else { continue }
+            let message = item.row.message
+            guard message.direction == .incoming, !message.isRetracted else { continue }
+            oldest = entry.id
+            remaining -= 1
+            if remaining == 0 { break }
+        }
+        return oldest
+    }
+}

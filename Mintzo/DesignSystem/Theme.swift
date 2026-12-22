@@ -8,8 +8,15 @@ enum Theme {
         static let tight: CGFloat = 5
     }
 
+    /// One color per palette slot, used for names written over a bubble.
     static let avatarPalette: [Color] = (0..<AvatarStyle.paletteSize).map {
-        Color(hue: Double($0) / Double(AvatarStyle.paletteSize), saturation: 0.55, brightness: 0.75)
+        Color(hue: Double($0) / Double(AvatarStyle.paletteSize), saturation: AvatarStyle.paletteSaturation, brightness: AvatarStyle.paletteBrightness)
+    }
+
+    /// The same slots for the background of white initials, darkened where needed to keep them legible.
+    static let avatarFills: [Color] = (0..<AvatarStyle.paletteSize).map {
+        let fill = AvatarStyle.fill(at: $0)
+        return Color(hue: fill.hue, saturation: fill.saturation, brightness: fill.brightness)
     }
 
     static let incomingBubble = Color(uiColor: .secondarySystemBackground)

@@ -23,6 +23,7 @@ struct ReplyQuoteView: View {
             if let id = context.targetMessageId { onTap?(id) }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(onTap != nil && context.targetMessageId != nil ? .isButton : [])
     }
 
     private var author: String? { context.isFromMe ? String(localized: "You") : context.author.map(authorName) }

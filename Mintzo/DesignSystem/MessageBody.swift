@@ -9,6 +9,8 @@ struct MessageBody: View {
     let isOutgoing: Bool
     /// Names the author of a quote, for chats where an address is shown as the name of the person.
     var authorName: (String) -> String = { $0 }
+    /// Called with the quoted text when a quote is tapped, to go to the message it comes from.
+    var onTapQuote: ((String) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -37,7 +39,12 @@ struct MessageBody: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if let onTapQuote, !value.isEmpty { onTapQuote(value) }
+                    }
                     .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(onTapQuote != nil && !value.isEmpty ? .isButton : [])
                 }
             }
         }

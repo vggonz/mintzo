@@ -27,6 +27,26 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(AvatarStyle.paletteIndex(for: "alice@example.org"), 1)
     }
 
+    func testEveryAvatarFillKeepsInitialsLegible() {
+        for slot in 0..<AvatarStyle.paletteSize {
+            let fill = AvatarStyle.fill(at: slot)
+            XCTAssertGreaterThanOrEqual(
+                AvatarStyle.contrastWithWhite(hue: fill.hue, saturation: fill.saturation, brightness: fill.brightness),
+                AvatarStyle.minimumContrast, "slot \(slot)")
+            XCTAssertEqual(fill.hue, Double(slot) / Double(AvatarStyle.paletteSize), accuracy: 1e-9)
+            XCTAssertLessThanOrEqual(fill.brightness, AvatarStyle.paletteBrightness)
+        }
+        // Slots that were already dark enough are left alone; a bright green is darkened.
+        XCTAssertEqual(AvatarStyle.fill(at: 8).brightness, AvatarStyle.paletteBrightness)
+        XCTAssertLessThan(AvatarStyle.fill(at: 2).brightness, 0.6)
+        XCTAssertEqual(AvatarStyle.fill(at: AvatarStyle.paletteSize + 2), AvatarStyle.fill(at: 2))
+    }
+
+    func testContrastOfWhiteOnBlackAndWhite() {
+        XCTAssertEqual(AvatarStyle.contrastWithWhite(hue: 0, saturation: 0, brightness: 0), 21, accuracy: 0.01)
+        XCTAssertEqual(AvatarStyle.contrastWithWhite(hue: 0, saturation: 0, brightness: 1), 1, accuracy: 0.01)
+    }
+
     // MARK: MessageTimeline
 
     private func row(

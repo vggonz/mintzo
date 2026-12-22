@@ -27,8 +27,9 @@ implements.
 - **Chat.** One-to-one conversations with delivery receipts, read markers, typing notifications, replies, edits,
   deletion, emoji reactions, drafts, full-text message search, tappable links, optional link previews, quoted
   messages, text styling (`*strong*`, `_emphasis_`, `~strike~`, `monospace` and code blocks) and a conversation with
-  oneself for notes between devices. Swiping a message toward its leading edge answers it, and swiping a conversation
-  of the chat list marks it as read.
+  oneself for notes between devices. A chat opens on its oldest unread message, and tapping a quote goes to the
+  message it comes from. Swiping a message toward its leading edge answers it, and swiping a conversation of the chat
+  list marks it as read.
 - **`xmpp:` links.** Mintzo handles `xmpp:` links from other apps, web pages and messages: it opens a chat, offers to
   join a group, to add a contact or to check a contact's OMEMO fingerprints. Only opening a chat happens without a
   confirmation, and a fingerprint from a link is compared with the keys known for the contact but never marks a device
@@ -247,12 +248,19 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   body only when it covers a `>`-prefixed quote at the very start, so a forged range cannot hide text. Retractions and
   corrections are idempotent: the ids of every applied correction are remembered so the archive, carbons and room
   reflections cannot apply one twice.
+- **Unread messages.** A chat opens positioned on its oldest unread message, without a scroll animation: the list is
+  kept hidden until the position is taken. `FirstUnread` (MintzoCore) finds that message from the unread count the
+  conversation had when it was opened, widening the loaded window (up to 1000 messages) when there are more unread
+  messages than it holds. A chat opened from a search result goes to that result instead.
 - **Quotes.** Many clients quote by prefixing lines with `>` instead of sending a reply element. `MessageText.blocks(in:)`
   (MintzoCore) splits a body into text and quote blocks following the block quote rule of [XEP-0393]. Only the first
   level is shown, which is the message being answered; deeper levels are the history that message already carried and
   are dropped, unless nothing else is left, so that a message is never blank. A first line of the form "name wrote:" is
   taken as the author of the quote. Quotes are removed from conversation list rows and notifications, which show the
-  new text. The work is bounded for hostile bodies.
+  new text. The work is bounded for hostile bodies. Tapping a quote, whether it is a reply element or `>` lines, goes to
+  the original message: a reply knows its target, and for `>` lines `QuoteResolver` looks the quoted text up among the
+  500 messages before the quoting one, preferring an exact match and then the latest one that contains it, and does
+  nothing when there is none.
 - **Styling.** `MessageStyling` (MintzoCore) finds the spans of [XEP-0393] (`*strong*`, `_emphasis_`, `~strike~` and
   `` `monospace` ``): an opening directive sits at the start of a line or after whitespace and is not followed by
   whitespace, a closing one is not preceded by whitespace, a span never crosses a line, spans nest, and the content of
@@ -272,8 +280,9 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   prefilled `body` are not supported. `FingerprintCheck` (MintzoCore) compares fingerprints from a link, or from a
   scanned QR code, with a contact's known devices.
 - **Gestures.** `ReplySwipe` moves a message toward its leading edge (so, in right-to-left languages, toward the other
-  side) and answers it past a threshold, with a haptic tick; only horizontal drags are taken, so scrolling and the
-  menus keep working. Replying is the opposite of the swipe iOS uses to go back, so the two never compete. In the chat
+  side) and answers it past a threshold, with a haptic tick. It works over the whole row, not only the bubble. It is a
+  UIKit pan recognizer that gives up within a few points unless the drag is mostly horizontal toward the leading edge,
+  so the scroll view never has to compete with it and scrolling and the menus keep working. Replying is the opposite of the swipe iOS uses to go back, so the two never compete. In the chat
   list, the leading swipe of a conversation with unread messages offers "Mark as read" first (the full swipe), which
   also clears its delivered notifications, and Pin second.
 - **Link previews.** Off by default; Settings turns them on. A preview of the first `https` link of a message is built
