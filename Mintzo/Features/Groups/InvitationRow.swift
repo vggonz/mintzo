@@ -24,6 +24,7 @@ struct InvitationRow: View {
                 HStack(spacing: 8) {
                     Button("Accept", action: onAccept)
                         .buttonStyle(.borderedProminent)
+                        .tint(Theme.brandFill)
                     Button("Decline", role: .destructive, action: onDecline)
                         .buttonStyle(.bordered)
                     if isBusy { ProgressView() }

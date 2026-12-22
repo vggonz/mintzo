@@ -56,6 +56,7 @@ All notable changes to this project are documented in this file. The format foll
 - Call diagnostics in the connection log: what each call negotiated and why it ended, without addresses or content.
 - Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet
   reviewed.
+- A dark and a tinted variant of the app icon for the iOS home screen. `scripts/make-icon.py` generates the three.
 
 ### Changed
 
@@ -66,6 +67,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Blue text and icons were hard to read in dark mode (buttons such as "Choose from Contacts", suggested contacts, links,
+  toolbar buttons). The accent color has a lighter variant for dark mode, with at least 6:1 contrast on the dark
+  backgrounds. Backgrounds that carry white text (outgoing bubbles, unread badges, prominent buttons) keep the darker
+  blue, in a separate `BrandFill` color.
 - Scrolling a chat was less responsive than before and some areas did not react to the vertical drag, because every
   message carried its own gesture that competed with the scroll view. The reply swipe is now a UIKit recognizer that
   gives up as soon as a drag is not horizontal, and it works over the whole line of a message, not only the bubble.

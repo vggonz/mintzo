@@ -184,6 +184,7 @@ private struct RequestRow: View {
                 Image(systemName: "checkmark")
             }
             .buttonStyle(.borderedProminent)
+            .tint(Theme.brandFill)
             .accessibilityLabel(Text("Accept"))
         }
     }

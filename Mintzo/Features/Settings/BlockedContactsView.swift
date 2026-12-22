@@ -20,7 +20,7 @@ struct BlockedContactsView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         Button("Unblock") { Task { await model.unblock(jid: jid) } }
-                            .tint(.accentColor)
+                            .tint(Theme.brandFill)
                     }
                 }
             } footer: {

@@ -57,6 +57,7 @@ struct LocationShareSheet: View {
                     Text("Send location").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Theme.brandFill)
                 .controlSize(.large)
             }
             .padding()

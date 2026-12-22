@@ -51,6 +51,7 @@ struct LoginView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Theme.brandFill)
                 .controlSize(.large)
                 .disabled(isSigningIn)
 
@@ -93,7 +94,7 @@ struct LoginView: View {
                 .font(.system(size: 38))
                 .foregroundStyle(.white)
                 .frame(width: 84, height: 84)
-                .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.brandFill.gradient, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .accessibilityHidden(true)
             Text(verbatim: "Mintzo").font(.largeTitle.bold())
             Text("Private messaging on any XMPP server.")

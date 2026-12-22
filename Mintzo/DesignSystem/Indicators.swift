@@ -32,7 +32,7 @@ struct UnreadBadge: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .frame(minWidth: 22)
-            .background(isMuted ? Color.gray : Color.accentColor, in: Capsule())
+            .background(isMuted ? Color.gray : Theme.brandFill, in: Capsule())
     }
 }
 

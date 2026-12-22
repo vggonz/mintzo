@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Generates the app icon (1024x1024 PNG, no alpha): an italic "M!" where the dot of the "!" is a speech bubble.
+"""Generates the app icons (1024x1024 PNG, no alpha): an italic "M!" where the dot of the "!" is a speech bubble.
 
 The "!" doubles as the "i" of "Mintzo" ("M!ntzo").
 
-Usage: scripts/make-icon.py [output.png]
+There is one icon per appearance of the iOS 18+ home screen: "light" (the default icon), "dark" (a near-black
+background) and "tinted" (grayscale, which the system recolors with the tint the user picks).
+
+Usage:
+    scripts/make-icon.py                        writes the three icons into AppIcon.appiconset
+    scripts/make-icon.py dark [output.png]      writes one appearance (into the appiconset unless a path is given)
 Requires Pillow (pip install pillow).
 """
 import math
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 SIZE = 1024
 SCALE = 3  # supersampling for smooth edges
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else (
-    Path(__file__).resolve().parent.parent / "Mintzo/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-)
+ICONSET = Path(__file__).resolve().parent.parent / "Mintzo/Resources/Assets.xcassets/AppIcon.appiconset"
 
-BACKGROUND_FROM = (96, 64, 255)  # electric violet, top left
-BACKGROUND_TO = (255, 70, 130)  # hot pink, bottom right
-LETTER = (255, 255, 255)
-BANG = (255, 230, 110)
 STROKE = 76
 ITALIC_DEGREES = 10
 LETTER_HEIGHT = 440
@@ -30,18 +30,39 @@ GAP = 167  # from the right leg of the "M" to the axis of the "!"
 BUBBLE_RADIUS = 62
 
 Point = tuple[float, float]
+Color = tuple[int, int, int]
 
 
-def gradient() -> Image.Image:
+@dataclass(frozen=True)
+class Palette:
+    background_from: Color  # top left
+    background_to: Color  # bottom right
+    letter: Color
+    bang: Color  # the stem and the bubble of the "!"
+
+
+PALETTES = {
+    # Electric violet to hot pink.
+    "light": Palette((96, 64, 255), (255, 70, 130), (255, 255, 255), (255, 230, 110)),
+    # Near-black violet, with the same letters.
+    "dark": Palette((22, 16, 56), (58, 18, 56), (255, 255, 255), (255, 230, 110)),
+    # Equal channels everywhere: the system maps the gray levels to the user's tint.
+    "tinted": Palette((20, 20, 20), (58, 58, 58), (255, 255, 255), (205, 205, 205)),
+}
+FILENAMES = {"light": "AppIcon.png", "dark": "AppIcon-Dark.png", "tinted": "AppIcon-Tinted.png"}
+
+
+def gradient(palette: Palette) -> Image.Image:
     image = Image.new("RGB", (SIZE, SIZE))
     pixels = image.load()
     angle = math.radians(60)
     dx, dy = math.cos(angle), math.sin(angle)
+    start, end = palette.background_from, palette.background_to
     for y in range(SIZE):
         for x in range(SIZE):
             t = ((x / SIZE - 0.5) * dx + (y / SIZE - 0.5) * dy) / (abs(dx) + abs(dy)) + 0.5
             t = min(1.0, max(0.0, t))
-            pixels[x, y] = tuple(round(BACKGROUND_FROM[i] + (BACKGROUND_TO[i] - BACKGROUND_FROM[i]) * t) for i in range(3))
+            pixels[x, y] = tuple(round(start[i] + (end[i] - start[i]) * t) for i in range(3))
     return image
 
 
@@ -57,7 +78,7 @@ def mask_of(draw_shapes) -> Image.Image:
     return mask.resize((SIZE, SIZE), Image.LANCZOS)
 
 
-def paint(mask: Image.Image, color: tuple[int, int, int], image: Image.Image) -> None:
+def paint(mask: Image.Image, color: Color, image: Image.Image) -> None:
     image.paste(Image.new("RGB", (SIZE, SIZE), color), (0, 0), mask)
 
 
@@ -89,7 +110,8 @@ def bubble_mask(center: Point, radius: float) -> Image.Image:
     return mask_of(shapes)
 
 
-def main() -> None:
+def draw_icon(appearance: str) -> Image.Image:
+    palette = PALETTES[appearance]
     top = (SIZE - LETTER_HEIGHT) / 2
     bottom = top + LETTER_HEIGHT
 
@@ -112,15 +134,30 @@ def main() -> None:
     max_x = max(stem[0][0] + STROKE / 2, dot[0] + BUBBLE_RADIUS * 1.45)
     letter, stem, dot = artwork((SIZE - (max_x - min_x)) / 2 - min_x)
 
-    image = gradient()
-    paint(line_mask(letter, STROKE), LETTER, image)
-    paint(line_mask(stem, STROKE), BANG, image)
-    paint(bubble_mask(dot, BUBBLE_RADIUS), BANG, image)
+    image = gradient(palette)
+    paint(line_mask(letter, STROKE), palette.letter, image)
+    paint(line_mask(stem, STROKE), palette.bang, image)
+    paint(bubble_mask(dot, BUBBLE_RADIUS), palette.bang, image)
+    return image
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    image.save(OUT, format="PNG", optimize=True)
-    print(f"wrote {OUT} ({SIZE}x{SIZE}, {image.mode})")
+
+def write_icon(appearance: str, out: Path) -> None:
+    image = draw_icon(appearance)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    image.save(out, format="PNG", optimize=True)
+    print(f"wrote {out} ({appearance}, {SIZE}x{SIZE}, {image.mode})")
+
+
+def main(arguments: list[str]) -> None:
+    if not arguments:
+        for appearance, filename in FILENAMES.items():
+            write_icon(appearance, ICONSET / filename)
+        return
+    appearance = arguments[0]
+    if appearance not in PALETTES or len(arguments) > 2:
+        sys.exit(f"usage: make-icon.py [{'|'.join(PALETTES)} [output.png]]")
+    write_icon(appearance, Path(arguments[1]) if len(arguments) > 1 else ICONSET / FILENAMES[appearance])
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

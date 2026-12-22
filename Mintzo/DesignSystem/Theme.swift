@@ -19,8 +19,12 @@ enum Theme {
         return Color(hue: fill.hue, saturation: fill.saturation, brightness: fill.brightness)
     }
 
+    /// The brand blue for backgrounds that carry white text or symbols. The accent color is lighter in dark mode so
+    /// that blue text stays legible on black, and white would not be on it, so fills use this one in both modes.
+    static let brandFill = Color("BrandFill")
+
     static let incomingBubble = Color(uiColor: .secondarySystemBackground)
-    static let outgoingBubble = Color.accentColor
+    static let outgoingBubble = brandFill
 
     /// Corners on the sender's side are tight where bubbles of the same run join (and at the tail).
     static func bubbleShape(isOutgoing: Bool, position: ClusterPosition) -> UnevenRoundedRectangle {
