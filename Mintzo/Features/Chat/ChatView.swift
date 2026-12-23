@@ -140,7 +140,7 @@ struct ChatView: View {
                         keepAtEnd(after: [60, 140, 300])
                         awaitsLanding = false
                     }
-                    repaintLongMessage()
+                    logPlacement()
                     return
                 }
                 // Someone reading older messages is not pulled away from them by a new arrival.
@@ -390,41 +390,29 @@ struct ChatView: View {
             try? await Task.sleep(for: .milliseconds(80))
             if let metrics = tracker.latest { tracker.isAtEnd = ScrollEnd.isAtEnd(distanceFromBottom: metrics.distanceFromBottom) }
             keepAtEnd(after: [0, 200])
-            repaintLongMessage()
         }
     }
 
-    /// A message as tall as a screen can be left undrawn until the visible area changes, which is what a scroll
-    /// gesture does. Once the chat is in place, moving it a point and back does the same, and the chat is put back
-    /// where it was. Nothing moves while the reader is scrolling or a message is being brought into view.
-    private func repaintLongMessage() {
+    /// Writes to the diagnostics log where a chat that opens with a long message ends up, as numbers only. It never
+    /// moves the chat: a scroll set from here (to an offset worked out before the tall row was measured) threw the
+    /// reader to the start of the message and left the window blank.
+    private func logPlacement() {
         Task { @MainActor in
             guard let longest = viewModel.longestMessage else { return }
             ExtensionLog.add(
                 "chat: opened with a long message bytes=\(longest.bytes) segments=\(longest.segments) "
                     + "rows=\(viewModel.entries.count)")
-            try? await Task.sleep(for: .milliseconds(700))
-            guard canNudge, let metrics = tracker.latest, metrics.contentHeight > metrics.viewportHeight else { return }
-            let wasAtEnd = tracker.isAtEnd
-            let offset = metrics.contentOffsetY
-            // The step goes down, except at the end, where it goes up: it never leaves the content.
-            let step: CGFloat = metrics.distanceFromBottom > 2 ? 1 : -1
-            withTransaction(Transaction(animation: nil)) { scrollPosition.scrollTo(y: offset + step) }
-            try? await Task.sleep(for: .milliseconds(60))
-            // Whoever moved in the meantime is left where they are.
-            guard canNudge else { return }
-            withTransaction(Transaction(animation: nil)) {
-                if wasAtEnd {
-                    scrollPosition.scrollTo(edge: .bottom)
-                } else {
-                    scrollPosition.scrollTo(y: offset)
-                }
+            var elapsed = 0
+            for time in [300, 1_500] {
+                try? await Task.sleep(for: .milliseconds(time - elapsed))
+                elapsed = time
+                guard let metrics = tracker.latest else { continue }
+                ExtensionLog.add(
+                    "chat: placed t=\(time) offset=\(Int(metrics.contentOffsetY)) content=\(Int(metrics.contentHeight)) "
+                        + "viewport=\(Int(metrics.viewportHeight)) fromBottom=\(Int(metrics.distanceFromBottom)) "
+                        + "atEnd=\(tracker.isAtEnd) landing=\(awaitsLanding)")
             }
         }
-    }
-
-    private var canNudge: Bool {
-        tracker.isIdle && !isDragging && !awaitsLanding && viewModel.scrollTarget == nil
     }
 
     /// Scrolls to the message asked for, once it is among the messages shown. The jump is repeated afterwards because
@@ -482,8 +470,8 @@ struct ChatView: View {
         .accessibilityLabel(Text("Call"))
     }
 
-    /// The whole stretch of the bar between the back button and the buttons on the right opens the details, not just
-    /// the words: a tap on an empty part of the bar is otherwise taken by iOS as "scroll to the top".
+    /// The title is left at its own size, so that the bar keeps it centred; a little room at each side makes it easier
+    /// to hit. A tap on the empty part of the bar does nothing: the conversation doesn't scroll to the top from it.
     private var titleView: some View {
         Button {
             if viewModel.isGroup { showsGroupInfo = true } else { showsContactProfile = true }
@@ -501,7 +489,7 @@ struct ChatView: View {
                         .lineLimit(1)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

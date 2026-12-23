@@ -82,8 +82,13 @@ All notable changes to this project are documented in this file. The format foll
 
 - A very long message could leave the chat blank until a scroll gesture. The message is still one bubble, but its text is
   laid out in bounded pieces (cut at line breaks, so nothing changes in the look), styling now covers all of a very long
-  text, the work done on every redraw is cached, the quoted text of a reply is bounded, and, after a chat is placed with
-  a long message in it, the list is moved by one point and back to make it paint.
+  text, the work done on every redraw is cached, and the quoted text of a reply is bounded. Where a chat ends up when it
+  opens with a long message is written to the diagnostics log (numbers only) to follow up if it still shows blank.
+- Opening a chat with a long message threw the conversation to the start of that message and left the window blank, every
+  time. A one-point scroll added to make the message paint was restoring an offset worked out before the tall message was
+  measured; it is gone, and nothing scrolls the chat after it opens.
+- The chat header could end up aligned to the left. The title is no longer stretched to fill the bar; it keeps its own size
+  (with a little room at each side to tap it), so the bar centres it.
 - The share extension said "Nothing to share" for text it could not read. It now tries every representation the system
   offers (and the text the host app gives along with the item), and each failure is written to the extension log without
   the content.
@@ -98,8 +103,8 @@ All notable changes to this project are documented in this file. The format foll
   this device was among them. When another device of ours leaves this one out, the device list and the keys this device
   publishes are checked, and the list is published again if this device is missing from it.
 - Tapping an empty part of the header of a chat threw the conversation back to its oldest message (iOS treats a tap on
-  the navigation bar as "scroll to top"). The whole title area of the header now opens the contact or the group
-  information, and the conversation no longer scrolls to the top from the header or the status bar.
+  the navigation bar as "scroll to top"). The conversation no longer scrolls to the top from the header or the status
+  bar.
 - Tapping a quote that is a phrase taken from the middle of a message did nothing in some cases. The quoted text is now
   compared ignoring "…", "..." and quotation marks around it, accents, typographic quotes and dashes, no-break spaces
   and invisible characters, and as a last resort ignoring punctuation; when the 500 latest messages do not have it, the
