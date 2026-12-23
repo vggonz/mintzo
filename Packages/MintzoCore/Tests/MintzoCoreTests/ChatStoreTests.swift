@@ -197,7 +197,7 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertNotEqual(found, later.id)
     }
 
-    func testFindQuotedMessageIgnoresTakenBackMessagesAndHonoursTheLookback() async throws {
+    func testFindQuotedMessageIgnoresTakenBackMessagesAndReachesBeyondTheLookback() async throws {
         let old = try await store.ingest(incoming("w0", body: "A very old remark", at: 0)).message
         _ = try await store.ingest(incoming("w1", body: "Taken back text", at: 5))
         _ = try await store.applyRetraction(
@@ -207,10 +207,36 @@ final class ChatStoreTests: XCTestCase {
 
         let wide = try await store.findQuotedMessage(messageId: answer.id!, quote: "A very old remark")
         XCTAssertEqual(wide, old.id)
-        let narrow = try await store.findQuotedMessage(messageId: answer.id!, quote: "A very old remark", lookback: 3)
-        XCTAssertNil(narrow)
-        let retracted = try await store.findQuotedMessage(messageId: answer.id!, quote: "Taken back text")
+        let narrow = try await store.lookUpQuote(messageId: answer.id!, quote: "A very old remark", lookback: 3)
+        XCTAssertEqual(narrow.messageId, old.id)
+        XCTAssertEqual(narrow.stage, .conversation)
+        XCTAssertEqual(narrow.summary, "found by exact in conversation (recent=3 indexed=1)")
+        let retracted = try await store.findQuotedMessage(messageId: answer.id!, quote: "Taken back text", lookback: 3)
         XCTAssertNil(retracted)
+    }
+
+    func testAPhraseFromTheMiddleOfAnOldMessageIsFoundBeyondTheRecentOnes() async throws {
+        let old = try await store.ingest(incoming(
+            "p0", body: "Details page works. Can we have that in the three dot menu too? Saves a tap.", at: 0,
+            conversation: "room@conference.example.org", kind: .groupchat, sender: "room@conference.example.org/featherwatt")
+        ).message
+        for index in 1...6 {
+            _ = try await store.ingest(incoming(
+                "p\(index)", body: "chatter \(index)", at: Double(index), conversation: "room@conference.example.org",
+                kind: .groupchat, sender: "room@conference.example.org/someone"))
+        }
+        let answer = try await store.ingest(incoming(
+            "p9", body: "featherwatt: \n> Can we have that in the three dot menu too?\nIt has been there for years", at: 60,
+            direction: .outgoing, conversation: "room@conference.example.org", kind: .groupchat)).message
+
+        let lookup = try await store.lookUpQuote(
+            messageId: answer.id!, quote: "… Can we have that in the three dot menu too?", lookback: 4)
+        XCTAssertEqual(lookup.messageId, old.id)
+        XCTAssertEqual(lookup.stage, .conversation)
+        XCTAssertEqual(lookup.tier, .contained)
+        let unknown = try await store.lookUpQuote(messageId: answer.id!, quote: "Something nobody wrote here", lookback: 4)
+        XCTAssertNil(unknown.messageId)
+        XCTAssertEqual(unknown.summary, "not found (recent=4 indexed=0)")
     }
 
     func testDraftsAreKeptPerConversationAndBlankTextClearsThem() async throws {

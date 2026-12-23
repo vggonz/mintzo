@@ -36,10 +36,36 @@ public struct XMPPLink: Sendable, Equatable {
 
     private static let scheme = "xmpp:"
 
+    /// Why a piece of text is not an `xmpp:` link: the step that gave up, as a short word for the diagnostics log.
+    public enum Failure: String, Error, Sendable, Equatable {
+        case tooLong = "too-long"
+        case noScheme = "no-scheme"
+        case badEscape = "bad-percent-encoding"
+        case noAddress = "no-address"
+        case badAddress = "bad-address"
+        case forbiddenInUser = "forbidden-in-user"
+        case badDomain = "bad-domain"
+        case emptyDomainLabel = "empty-domain-label"
+    }
+
     public static func parse(_ text: String) -> XMPPLink? {
+        try? read(text).get()
+    }
+
+    /// The step that makes `parse` give up on `text`, or nil when it reads as a link.
+    public static func failure(of text: String) -> Failure? {
+        if case .failure(let failure) = read(text) { return failure }
+        return nil
+    }
+
+    private static func read(_ text: String) -> Result<XMPPLink, Failure> {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.utf8.count <= maxLength, trimmed.lowercased().hasPrefix(scheme) else { return nil }
-        var rest = Substring(trimmed.dropFirst(scheme.count))
+        guard trimmed.utf8.count <= maxLength else { return .failure(.tooLong) }
+        var rest = Substring(trimmed)
+        func startsWithScheme() -> Bool { rest.prefix(scheme.count).lowercased() == scheme }
+        guard startsWithScheme() else { return .failure(.noScheme) }
+        // `xmpp:xmpp:room@example.org` is a link pasted after its own scheme.
+        while startsWithScheme() { rest = rest.dropFirst(scheme.count) }
         if let fragment = rest.firstIndex(of: "#") { rest = rest[..<fragment] }
 
         var path = rest
@@ -53,12 +79,27 @@ public struct XMPPLink: Sendable, Equatable {
         if path.hasPrefix("//") {
             // `xmpp://account@host/romeo@example.net`: what comes before the first slash names the acting account.
             let authority = path.dropFirst(2)
-            guard let slash = authority.firstIndex(of: "/") else { return nil }
-            account = String(authority[..<slash]).removingPercentEncoding.flatMap(bareAddress)
-            path = authority[authority.index(after: slash)...]
+            if let slash = authority.firstIndex(of: "/") {
+                guard let named = String(authority[..<slash]).removingPercentEncoding else { return .failure(.badEscape) }
+                switch bareAddress(named) {
+                case .success(let address): account = address
+                case .failure(let failure): return .failure(failure)
+                }
+                path = authority[authority.index(after: slash)...]
+            } else if authority.contains("@") {
+                // `xmpp://room@example.org?join`: written like a web address, it names the target and nobody acts.
+                path = authority
+            } else {
+                return .failure(.noAddress)
+            }
         }
-        guard let jid = String(path).removingPercentEncoding.flatMap(bareAddress) else { return nil }
-        return XMPPLink(jid: jid, account: account, action: action(from: query))
+        // A closing slash (`xmpp:room@example.org/`) is a habit from web addresses, not an empty resource.
+        while path.hasSuffix("/") { path = path.dropLast() }
+        guard let decoded = String(path).removingPercentEncoding else { return .failure(.badEscape) }
+        switch bareAddress(decoded) {
+        case .success(let jid): return .success(XMPPLink(jid: jid, account: account, action: action(from: query)))
+        case .failure(let failure): return .failure(failure)
+        }
     }
 
     private static func action(from query: Substring) -> Action {
@@ -106,14 +147,17 @@ public struct XMPPLink: Sendable, Equatable {
         return raw.removingPercentEncoding ?? raw
     }
 
-    /// The bare, lower-case address in a piece of text, or nil when it does not look like one.
-    private static func bareAddress(_ text: String) -> String? {
-        guard let jid = JID(text) else { return nil }
+    /// The bare, lower-case address in a piece of text, or the reason it does not look like one.
+    private static func bareAddress(_ text: String) -> Result<String, Failure> {
+        guard !text.isEmpty else { return .failure(.noAddress) }
+        guard let jid = JID(text) else { return .failure(.badAddress) }
         let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(CharacterSet(charactersIn: "\"&'/:<>@"))
-        if let local = jid.local, local.unicodeScalars.contains(where: forbidden.contains) { return nil }
+        if let local = jid.local, local.unicodeScalars.contains(where: forbidden.contains) { return .failure(.forbiddenInUser) }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._"))
-        guard jid.domain.unicodeScalars.allSatisfy(allowed.contains), !jid.domain.split(separator: ".", omittingEmptySubsequences: false).contains(where: \.isEmpty)
-        else { return nil }
-        return jid.bareString
+        guard jid.domain.unicodeScalars.allSatisfy(allowed.contains) else { return .failure(.badDomain) }
+        guard !jid.domain.split(separator: ".", omittingEmptySubsequences: false).contains(where: \.isEmpty) else {
+            return .failure(.emptyDomainLabel)
+        }
+        return .success(jid.bareString)
     }
 }

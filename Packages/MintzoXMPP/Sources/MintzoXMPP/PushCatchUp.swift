@@ -131,6 +131,7 @@ public final class PushCatchUp {
         let omemo = OMEMOService(
             accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store, directory: directory,
             processLock: lock, holdsProcessLock: true)
+        omemo?.setLog(log)
         let (stream, continuation) = AsyncStream<Item>.makeStream()
         let messageModule = MintzoMessageModule(omemo: omemo, ignoresLiveRooms: true) { message, origin in
             continuation.yield(Item(message: message, origin: origin))

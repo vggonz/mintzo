@@ -573,6 +573,11 @@ final class AppModel {
         await session?.loadEarlierMessages(with: jid) ?? false
     }
 
+    /// Brings the archive of a chat that has just been opened up to date.
+    func syncChatArchive(jid: String) async {
+        await session?.syncChatArchive(with: jid)
+    }
+
     // MARK: Editing, deleting and moderating
 
     /// Changes the text of a message we sent and tells the other side (XEP-0308).

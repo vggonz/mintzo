@@ -228,7 +228,9 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
 - **Diagnostics.** A short in-memory connection log (latest 300 entries, empty at every launch, never containing stanzas
   or credentials) is available under Settings → About → Diagnostics, together with self-checks of the native
   dependencies and, for link previews, the site each request went to and how it ended (an HTTP status, a refusal reason
-  or an error code, never the address or the page).
+  or an error code, never the address or the page), the failing step of `xmpp:` links and, for OMEMO, one line for each
+  message that could not be read and for each note to oneself (device numbers and counts only). The logs are shared as
+  `.txt` files.
 
 ### Messaging
 
@@ -244,7 +246,10 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   the account.
 - **History.** After the stream starts and the server advertises MAM, the transport catches up from the last archive
   position kept in `mam_sync`. The position moves only with archive pages, never with live messages, so a dropped
-  connection cannot skip a gap. "Load earlier messages" fetches one page before the oldest archived message.
+  connection cannot skip a gap. Opening a one-to-one chat also reads that chat's archive (`with` the contact) from
+  where it was last read, or from the start of the session, at most once a minute and ten pages at a time; what is
+  stored already is recognized and left alone. "Load earlier messages" fetches one page before the oldest archived
+  message.
 - **Replies and corrections.** Replies use XEP-0461 with a XEP-0428 fallback quote; the quote range is removed from the
   body only when it covers a `>`-prefixed quote at the very start, so a forged range cannot hide text. Retractions and
   corrections are idempotent: the ids of every applied correction are remembered so the archive, carbons and room
@@ -268,9 +273,14 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   are dropped, unless nothing else is left, so that a message is never blank. A first line of the form "name wrote:" is
   taken as the author of the quote. Quotes are removed from conversation list rows and notifications, which show the
   new text. The work is bounded for hostile bodies. Tapping a quote, whether it is a reply element or `>` lines, goes to
-  the original message: a reply knows its target, and for `>` lines `QuoteResolver` looks the quoted text up among the
-  500 messages before the quoting one, preferring an exact match and then the latest one that contains it, and does
-  nothing when there is none.
+  the original message: a reply knows its target (and, when it is not in the history, is looked up by its quoted text),
+  and for `>` lines `QuoteResolver` looks the quoted text up among the 500 messages before the quoting one. It compares
+  a folded form (case, accents, typographic quotes and dashes, whitespace and invisible characters) after removing the
+  ellipses and quotation marks a client puts around a cut-out phrase, preferring an exact match, then a cut at either
+  end, then a phrase from the middle, and as a last resort the same without punctuation (at least six letters or digits).
+  When the 500 messages do not have it, `ChatStore.lookUpQuote` asks the full-text index (`message_ft`) for the older
+  messages of the conversation that have the quote's words. Nothing happens when there is none; the diagnostics log
+  gets a line per tap with the shape of the quote and how it was looked up, never its text.
 - **Styling.** `MessageStyling` (MintzoCore) finds the spans of [XEP-0393] (`*strong*`, `_emphasis_`, `~strike~` and
   `` `monospace` ``): an opening directive sits at the start of a line or after whitespace and is not followed by
   whitespace, a closing one is not preceded by whitespace, a span never crosses a line, spans nest, and the content of

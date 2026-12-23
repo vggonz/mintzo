@@ -1,13 +1,15 @@
 import MintzoCore
 import SwiftUI
 
-/// The message a reply answers, shown at the top of the reply's bubble. Tapping it goes to that message.
+/// The message a reply answers, shown at the top of the reply's bubble. Tapping it goes to that message. When the
+/// message is not known by id, tapping looks for it by the text the reply quotes.
 struct ReplyQuoteView: View {
     let context: ReplyContext
     let isOutgoing: Bool
     /// Names the author, for chats where an address is shown as the name of the person.
     var authorName: (String) -> String = { $0 }
     var onTap: ((Int64) -> Void)?
+    var onTapText: ((String) -> Void)?
 
     var body: some View {
         QuoteFrame(isOutgoing: isOutgoing) {
@@ -20,10 +22,19 @@ struct ReplyQuoteView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            if let id = context.targetMessageId { onTap?(id) }
+            if let id = context.targetMessageId {
+                onTap?(id)
+            } else if canSearchByText {
+                onTapText?(context.text)
+            }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(onTap != nil && context.targetMessageId != nil ? .isButton : [])
+        .accessibilityAddTraits(
+            (onTap != nil && context.targetMessageId != nil) || (onTapText != nil && canSearchByText) ? .isButton : [])
+    }
+
+    private var canSearchByText: Bool {
+        context.targetMessageId == nil && !context.isRetracted && !context.text.isEmpty
     }
 
     private var author: String? { context.isFromMe ? String(localized: "You") : context.author.map(authorName) }

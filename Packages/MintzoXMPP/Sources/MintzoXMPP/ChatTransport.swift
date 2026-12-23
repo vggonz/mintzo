@@ -43,6 +43,8 @@ private final class QueryRegistry: @unchecked Sendable {
         var isCatchUp: Bool
         /// The only entity whose results are accepted: our own account or the room that was asked.
         var source: String
+        /// How many results have come in so far.
+        var received = 0
     }
 
     private let lock = NSLock()
@@ -56,8 +58,14 @@ private final class QueryRegistry: @unchecked Sendable {
         lock.withLock { entries[id] }
     }
 
-    func remove(_ id: String) {
-        lock.withLock { entries[id] = nil }
+    func noteResult(_ id: String) {
+        lock.withLock { entries[id]?.received += 1 }
+    }
+
+    /// Forgets the query and says how many results it brought.
+    @discardableResult
+    func remove(_ id: String) -> Int {
+        lock.withLock { entries.removeValue(forKey: id)?.received ?? 0 }
     }
 }
 
@@ -114,6 +122,12 @@ final class ChatTransport {
     /// The archive protocol of each room that keeps one.
     @ObservationIgnored private var roomArchives: [String: MessageArchiveManagementModule.Version] = [:]
     @ObservationIgnored private var syncingRooms: Set<String> = []
+    @ObservationIgnored private var syncingChats: Set<String> = []
+    /// When each chat was last asked about, to not ask again and again.
+    @ObservationIgnored private var chatSyncs: [String: Date] = [:]
+    /// When each chat's archive was last read to the end.
+    @ObservationIgnored private var chatsSynced: [String: Date] = [:]
+    @ObservationIgnored private var sessionStartedAt: Date?
     @ObservationIgnored private var accountArchiveSource = ""
 
     init(
@@ -164,6 +178,8 @@ final class ChatTransport {
             joinedRooms.removeAll()
             lastSentState.removeAll()
             needsArchiveSync = true
+            sessionStartedAt = Date()
+            chatsSynced.removeAll()
             Task { [weak self] in await self?.enableCarbons() }
         }
         flushOutbox()
@@ -586,6 +602,7 @@ final class ChatTransport {
         mam.archivedMessagesPublisher.sink { received in
             // Only the archive that was asked (ours, or one room's); anything else is not a conversation of ours.
             guard let entry = queries.entry(received.query.id), received.source.description.lowercased() == entry.source else { return }
+            queries.noteResult(received.query.id)
             let origin = MessageOrigin.archive(id: received.messageId, timestamp: received.timestamp, isCatchUp: entry.isCatchUp)
             MintzoMessageModule.deliver(received.message, origin: origin, omemo: omemo) { message, origin in
                 pipeline.yield(.stanza(message, origin))
@@ -659,6 +676,47 @@ final class ChatTransport {
         }
     }
 
+    // MARK: One chat's archive
+
+    private static let chatSyncInterval: TimeInterval = 60
+
+    /// Brings the archive of one chat up to date when the chat is opened. The account archive is only caught up when the
+    /// stream starts, so a message that never arrived live (written while this device was away, or addressed to our own
+    /// address by another client) would otherwise stay missing. Asks for what the archive holds from a little before the
+    /// newest stored message; what is stored already is recognised and left alone.
+    func syncConversation(with peer: String) async {
+        // While the whole account is being caught up the same messages are on their way.
+        guard isConnected, roomNicknames[peer] == nil, !isSyncing, client.module(.mam).isAvailable else { return }
+        if let last = chatSyncs[peer], Date().timeIntervalSince(last) < Self.chatSyncInterval { return }
+        guard syncingChats.insert(peer).inserted else { return }
+        defer { syncingChats.remove(peer) }
+        let started = Date()
+        chatSyncs[peer] = started
+        do {
+            guard let newest = try await store.newestMessageDate(accountId: accountId, conversationJid: peer) else { return }
+            // From where this chat was last read, or from the start of the session (what came before was read then, with
+            // the whole account): the newest stored message may be one that arrived live after a gap. The margin is for
+            // clocks that differ and for messages written in the same second.
+            let since = min(newest, chatsSynced[peer] ?? sessionStartedAt ?? newest).addingTimeInterval(-300)
+            var received = 0
+            var pages = 0
+            var after: String?
+            var isComplete = false
+            while pages < 10, !isComplete {
+                let rsm = after.map { RSM.Query(after: $0, max: 100) } ?? RSM.Query(max: 100)
+                let (page, count) = try await queryArchiveCounting(with: peer, since: since, rsm: rsm, isCatchUp: true)
+                pages += 1
+                received += count
+                after = page.rsm?.last
+                isComplete = page.complete || after == nil
+            }
+            if isComplete { chatsSynced[peer] = started }
+            log("Archive of \(peer.lowercased() == accountArchiveSource.lowercased() ? "the notes to ourselves" : "a chat") read on opening: \(received) message(s) in \(pages) page(s)")
+        } catch {
+            log("The archive of a chat could not be read on opening: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Room archives
 
     /// Brings a room's history up to date after joining. Rooms without an archive rely on the history the room sends itself.
@@ -696,6 +754,13 @@ final class ChatTransport {
     private func queryArchive(
         with peer: String? = nil, room: String? = nil, rsm: RSM.Query, isCatchUp: Bool
     ) async throws -> MessageArchiveManagementModule.QueryResult {
+        try await queryArchiveCounting(with: peer, room: room, rsm: rsm, isCatchUp: isCatchUp).page
+    }
+
+    /// The same, also saying how many messages the archive sent.
+    private func queryArchiveCounting(
+        with peer: String? = nil, room: String? = nil, since: Date? = nil, rsm: RSM.Query, isCatchUp: Bool
+    ) async throws -> (page: MessageArchiveManagementModule.QueryResult, received: Int) {
         let mam = client.module(.mam)
         let version: MessageArchiveManagementModule.Version
         if let room {
@@ -707,18 +772,25 @@ final class ChatTransport {
         }
         let form = MAMQueryForm(version: version)
         if let peer { form.with = Martin.JID(peer) }
+        if let since { form.start = since.formatted(.iso8601) }
         let queryId = UUID().uuidString
         queries.register(queryId, source: room ?? accountArchiveSource, isCatchUp: isCatchUp)
         // While history is replayed OMEMO postpones key republishing and session repair until the end.
         if archiveReaders == 0 { omemo?.archiveSyncStarted() }
         archiveReaders += 1
         defer {
-            queries.remove(queryId)
             archiveReaders -= 1
             if archiveReaders == 0 { omemo?.archiveSyncFinished() }
         }
-        return try await Self.runQuery(
-            mam: mam, version: version, component: room.map { Martin.JID($0) }, form: form, queryId: queryId, rsm: rsm)
+        let page: MessageArchiveManagementModule.QueryResult
+        do {
+            page = try await Self.runQuery(
+                mam: mam, version: version, component: room.map { Martin.JID($0) }, form: form, queryId: queryId, rsm: rsm)
+        } catch {
+            queries.remove(queryId)
+            throw error
+        }
+        return (page, queries.remove(queryId))
     }
 
     /// Martin calls the completion handler on its own queue, so the closure must not be tied to the main actor.

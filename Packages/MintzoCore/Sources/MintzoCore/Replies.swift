@@ -84,6 +84,10 @@ public struct ReplyContext: Sendable, Equatable {
     public var isRetracted: Bool
     public var hasAttachment: Bool
 
+    /// How much of the answered message is read for the preview, which shows two lines of it. The whole of a huge
+    /// message would be styled and searched again each time the chat is read.
+    public static let maxTextLength = 2_000
+
     public init(
         targetMessageId: Int64? = nil, isFromMe: Bool = false, author: String? = nil, text: String = "",
         isRetracted: Bool = false, hasAttachment: Bool = false

@@ -193,6 +193,25 @@ final class ChatViewModel {
         }
     }
 
+    /// The longest message among those shown, as a body and the pieces a long one is laid in. A message this long is
+    /// what the chat leaves undrawn until it is scrolled.
+    var longestMessage: (bytes: Int, segments: Int)? {
+        var longest = ""
+        for case .message(let item) in entries where item.row.message.body.utf8.count > longest.utf8.count {
+            longest = item.row.message.body
+        }
+        let segments = MessageText.segments(of: longest).count
+        return segments > 1 ? (longest.utf8.count, segments) : nil
+    }
+
+    var isConnected: Bool { model.connectionStatus == .connected }
+
+    /// Asks the server archive for what this chat is missing; groups keep up with theirs on their own.
+    func syncWithArchive() async {
+        guard isConnected, !isGroup, !model.isDemo else { return }
+        await model.syncChatArchive(jid: conversation.jid)
+    }
+
     func loadEarlier() async {
         guard !isLoadingEarlier else { return }
         isLoadingEarlier = true
@@ -243,11 +262,19 @@ final class ChatViewModel {
         if scrollTarget == messageId { scrollTarget = nil }
     }
 
-    /// Brings into view the message a quote written into the text (lines starting with ">") comes from. Nothing happens
-    /// when that message can't be found.
-    func revealQuote(_ quote: String, inMessage messageId: Int64) async {
-        guard let original = try? await model.store.findQuotedMessage(messageId: messageId, quote: quote) else { return }
-        await reveal(messageId: original)
+    /// Brings into view the message a quote comes from: one written into the text (lines starting with ">") or the
+    /// quote of a reply whose message is not known by id (`source` says which, for the log). Nothing happens when
+    /// that message can't be found; the diagnostics log says how it was looked for, never what the quote said.
+    func revealQuote(_ quote: String, inMessage messageId: Int64, source: String = "quote") async {
+        let shape = QuoteResolver.shape(of: quote)
+        do {
+            let lookup = try await model.store.lookUpQuote(messageId: messageId, quote: quote)
+            ExtensionLog.add("quotes: \(source) tap \(shape) -> \(lookup.summary)")
+            guard let original = lookup.messageId else { return }
+            await reveal(messageId: original)
+        } catch {
+            ExtensionLog.add("quotes: \(source) tap \(shape) -> lookup failed (\(type(of: error)))")
+        }
     }
 
     /// What the composer banner shows about the message being answered.

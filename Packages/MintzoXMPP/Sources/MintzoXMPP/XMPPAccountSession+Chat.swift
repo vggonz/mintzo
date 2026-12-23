@@ -58,6 +58,11 @@ extension XMPPAccountSession {
         await transport.loadEarlier(with: jid)
     }
 
+    /// Brings the server archive of a one-to-one chat up to date; done when the chat is opened.
+    public func syncChatArchive(with jid: String) async {
+        await transport.syncConversation(with: jid)
+    }
+
     /// Sends the full set of reactions we have on a message (XEP-0444); an empty set takes them back.
     /// `targetId` is the message's id in a chat and the id the room gave it (`stanza-id`) in a group.
     public func sendReactions(_ emojis: [String], toMessage targetId: String, in conversation: String, kind: ConversationKind) async throws {

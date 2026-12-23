@@ -11,6 +11,8 @@ struct DiagnosticsView: View {
     @State private var checks: [Check] = []
     @State private var extensionLog: [String] = []
     @State private var previewLog: [LinkPreviews.Entry] = []
+    @State private var connectionLogFile: URL?
+    @State private var notificationLogFile: URL?
 
     /// How many of the newest log entries the list shows; sharing includes the whole log.
     private static let shownEntries = 40
@@ -63,8 +65,10 @@ struct DiagnosticsView: View {
                 }
 
                 Section {
-                    ShareLink(item: session.logText) {
-                        Label("Share connection log", systemImage: "square.and.arrow.up")
+                    if let connectionLogFile {
+                        ShareLink(item: connectionLogFile) {
+                            Label("Share connection log", systemImage: "square.and.arrow.up")
+                        }
                     }
                     Button(role: .destructive) {
                         session.clearLog()
@@ -116,13 +120,15 @@ struct DiagnosticsView: View {
                 }
 
                 Section {
-                    ShareLink(item: extensionLog.joined(separator: "\n")) {
-                        Label("Share notification log", systemImage: "square.and.arrow.up")
+                    if let notificationLogFile {
+                        ShareLink(item: notificationLogFile) {
+                            Label("Share notification log", systemImage: "square.and.arrow.up")
+                        }
                     }
-                    .disabled(extensionLog.isEmpty)
                     Button(role: .destructive) {
                         ExtensionLog.clear()
                         extensionLog = []
+                        refreshExports()
                     } label: {
                         Label("Clear notification log", systemImage: "trash")
                     }
@@ -139,7 +145,18 @@ struct DiagnosticsView: View {
         .onAppear {
             extensionLog = ExtensionLog.read().split(separator: "\n").map(String.init)
             previewLog = previews?.history ?? []
+            refreshExports()
         }
+        .onChange(of: session?.log.count) { refreshExports() }
+        .onDisappear { LogExport.removeAll() }
+    }
+
+    /// The logs are shared as text files, which every app accepts, rather than as plain text: Mintzo's own share
+    /// extension, for one, found nothing to send in a very long text.
+    private func refreshExports() {
+        connectionLogFile = session.flatMap { LogExport.write($0.logText, name: "mintzo-connection-log") }
+        notificationLogFile = extensionLog.isEmpty
+            ? nil : LogExport.write(extensionLog.joined(separator: "\n"), name: "mintzo-notification-log")
     }
 
     private func runChecks() async {
@@ -164,5 +181,41 @@ struct DiagnosticsView: View {
             passed: CallsDiagnostics.canCreatePeerConnectionFactory()))
 
         checks = results
+    }
+}
+
+/// The log files offered for sharing, in a folder of their own in the temporary directory. A file keeps its name for as
+/// long as the screen is open, so a log that grows under an open share sheet is rewritten in place.
+@MainActor
+private enum LogExport {
+    private static var stamp: String?
+
+    private static var directory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("LogExports", isDirectory: true)
+    }
+
+    static func write(_ text: String, name: String) -> URL? {
+        let stamp = stamp ?? makeStamp()
+        self.stamp = stamp
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent("\(name)-\(stamp).txt")
+            try Data(text.utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    static func removeAll() {
+        stamp = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private static func makeStamp() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: Date())
     }
 }

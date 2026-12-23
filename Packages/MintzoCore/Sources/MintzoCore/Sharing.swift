@@ -103,6 +103,28 @@ public enum SharePlanner {
     }
 }
 
+/// Reads the text of a share that arrived as bytes rather than as a string.
+public enum SharedText {
+    /// The text in `data`: UTF-16 or UTF-32 when it starts with their byte order mark, UTF-8 otherwise (a UTF-8 mark is
+    /// dropped). `nil` when it is empty or not text.
+    public static func decode(_ data: Data) -> String? {
+        guard !data.isEmpty else { return nil }
+        let bytes = [UInt8](data.prefix(4))
+        let text: String?
+        if bytes.starts(with: [0xFF, 0xFE, 0x00, 0x00]) || bytes.starts(with: [0x00, 0x00, 0xFE, 0xFF]) {
+            text = String(data: data, encoding: .utf32)
+        } else if bytes.starts(with: [0xFF, 0xFE]) || bytes.starts(with: [0xFE, 0xFF]) {
+            text = String(data: data, encoding: .utf16)
+        } else if bytes.starts(with: [0xEF, 0xBB, 0xBF]) {
+            text = String(data: data.dropFirst(3), encoding: .utf8)
+        } else {
+            text = String(data: data, encoding: .utf8)
+        }
+        guard let text, !text.contains("\0") else { return nil }
+        return text
+    }
+}
+
 /// Somebody, or some group, a share can go to.
 public struct ShareTarget: Sendable, Equatable, Identifiable {
     public var jid: String

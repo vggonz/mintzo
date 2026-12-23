@@ -502,10 +502,43 @@ public struct ChatStore: Sendable {
         }
     }
 
+    /// What a search for the message a quote came from found, and where, for the diagnostics log.
+    public struct QuoteLookup: Sendable, Equatable {
+        public enum Stage: String, Sendable, Equatable {
+            /// Among the newest messages before the quoting one.
+            case recent
+            /// Through the full-text index, over the whole conversation.
+            case conversation
+        }
+
+        public let messageId: Int64?
+        /// Where the message was found; `nil` when it was not.
+        public let stage: Stage?
+        public let tier: QuoteResolver.Tier?
+        /// How many messages were compared in the first stage and in the second.
+        public let recentCount: Int
+        public let indexedCount: Int
+
+        /// One line that says what happened, with no part of the quote in it.
+        public var summary: String {
+            let counts = "recent=\(recentCount) indexed=\(indexedCount)"
+            guard let stage, let tier else { return "not found (\(counts))" }
+            return "found by \(tier.rawValue) in \(stage.rawValue) (\(counts))"
+        }
+    }
+
     /// The message a quote written as text (lines starting with `>`) came from: the newest one before `messageId`, in
-    /// the same conversation, that says what the quote says. Only the latest `lookback` messages are compared.
+    /// the same conversation, that says what the quote says. Only the latest `lookback` messages are compared first;
+    /// when none of them says it, the conversation's full-text index brings up the older messages that have the
+    /// quote's words.
     public func findQuotedMessage(messageId: Int64, quote: String, lookback: Int = 500) async throws -> Int64? {
-        let candidates = try await database.writer.read { db in
+        try await lookUpQuote(messageId: messageId, quote: quote, lookback: lookback).messageId
+    }
+
+    public func lookUpQuote(
+        messageId: Int64, quote: String, lookback: Int = 500, indexedLimit: Int = 200
+    ) async throws -> QuoteLookup {
+        let recent = try await database.writer.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT earlier.id, earlier.body FROM message AS earlier JOIN message AS target ON target.id = ?
                 WHERE earlier.conversationId = target.conversationId AND earlier.isRetracted = 0 AND earlier.body != ''
@@ -515,7 +548,29 @@ public struct ChatStore: Sendable {
                 QuoteResolver.Candidate(id: $0["id"], body: $0["body"])
             }
         }
-        return QuoteResolver.match(quote: quote, candidates: candidates)
+        if let match = QuoteResolver.resolve(quote: quote, candidates: recent) {
+            return QuoteLookup(
+                messageId: match.id, stage: .recent, tier: match.tier, recentCount: recent.count, indexedCount: 0)
+        }
+        let words = QuoteResolver.searchWords(of: quote).joined(separator: " ")
+        guard recent.count >= lookback, let pattern = FTS5Pattern(matchingAllPrefixesIn: words) else {
+            return QuoteLookup(messageId: nil, stage: nil, tier: nil, recentCount: recent.count, indexedCount: 0)
+        }
+        let indexed = try await database.writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT earlier.id, earlier.body FROM message AS earlier JOIN message AS target ON target.id = ?
+                JOIN message_ft ON message_ft.rowid = earlier.id AND message_ft MATCH ?
+                WHERE earlier.conversationId = target.conversationId AND earlier.isRetracted = 0 AND earlier.body != ''
+                  AND (earlier.sentAt < target.sentAt OR (earlier.sentAt = target.sentAt AND earlier.id < target.id))
+                ORDER BY earlier.sentAt DESC, earlier.id DESC LIMIT ?
+                """, arguments: [messageId, pattern, indexedLimit]).map {
+                QuoteResolver.Candidate(id: $0["id"], body: $0["body"])
+            }
+        }
+        let match = QuoteResolver.resolve(quote: quote, candidates: indexed)
+        return QuoteLookup(
+            messageId: match?.id, stage: match == nil ? nil : .conversation, tier: match?.tier,
+            recentCount: recent.count, indexedCount: indexed.count)
     }
 
     // MARK: Reactions (XEP-0444)
@@ -720,7 +775,8 @@ public struct ChatStore: Sendable {
                 contexts[id] = ReplyContext(
                     targetMessageId: target.id, isFromMe: target.direction == .outgoing,
                     author: target.senderNick ?? target.senderJid,
-                    text: target.isRetracted || target.decryptionFailed ? "" : MessageText.summary(target.body),
+                    text: target.isRetracted || target.decryptionFailed
+                        ? "" : MessageText.summary(String(target.body.prefix(ReplyContext.maxTextLength))),
                     isRetracted: target.isRetracted, hasAttachment: files.contains(target.id ?? 0))
             } else {
                 let quote = message.replyQuote.map(ReplyFallback.parse(quote:))

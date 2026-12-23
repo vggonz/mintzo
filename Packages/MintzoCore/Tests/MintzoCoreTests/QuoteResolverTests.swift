@@ -57,6 +57,75 @@ final class QuoteResolverTests: XCTestCase {
         XCTAssertNil(QuoteResolver.match(quote: "hello", candidates: []))
     }
 
+    // A phrase taken from the middle of a longer message, as another client writes it.
+    private let original = "I looked at the details page and it works. Can we have that in the three dot menu too? "
+        + "It would save a tap."
+    private let phrase = "Can we have that in the three dot menu too?"
+
+    func testAPhraseFromTheMiddleOfAMessageMatches() {
+        let list = candidates("Unrelated", original)
+        let match = QuoteResolver.resolve(quote: phrase, candidates: list)
+        XCTAssertEqual(match, QuoteResolver.Match(id: 2, tier: .contained))
+    }
+
+    func testEllipsesAndQuotationMarksAroundTheQuoteAreIgnored() {
+        let list = candidates("Unrelated", original)
+        for quote in [
+            "… \(phrase)", "...\(phrase)", "\(phrase)…", "\(phrase)...", "… \(phrase) …", "[...] \(phrase) [...]",
+            "\"\(phrase)\"", "“\(phrase)”", "«\(phrase)»", "“… \(phrase)…”",
+        ] {
+            XCTAssertEqual(QuoteResolver.match(quote: quote, candidates: list), 2, quote)
+        }
+    }
+
+    func testCutMarksPointToTheEndThatWasCut() {
+        let list = candidates("one two three four five", "five four three two one")
+        XCTAssertEqual(QuoteResolver.resolve(quote: "one two…", candidates: list)?.tier, .start)
+        XCTAssertEqual(QuoteResolver.resolve(quote: "…four five", candidates: list)?.tier, .end)
+        XCTAssertEqual(QuoteResolver.resolve(quote: "…four five", candidates: list)?.id, 1)
+    }
+
+    func testTypographyAccentsAndInvisibleCharactersDoNotGetInTheWay() {
+        let list = candidates("Don’t panic — it’s only café talk, and it’s “fine” \u{00A0}really")
+        XCTAssertEqual(QuoteResolver.match(quote: "Don't panic - it's only cafe talk", candidates: list), 1)
+        XCTAssertEqual(QuoteResolver.match(quote: "it's \"fine\" really", candidates: list), 1)
+        XCTAssertEqual(QuoteResolver.match(quote: "only caf\u{200B}é talk", candidates: list), 1)
+    }
+
+    func testAMultiLinePhraseMatchesAcrossLineBreaks() {
+        let list = candidates("First line of it\nsecond line of it\nthird")
+        XCTAssertEqual(QuoteResolver.match(quote: "line of it\nsecond line", candidates: list), 1)
+    }
+
+    func testPunctuationIsLeftOutOnlyAsALastResort() {
+        let list = candidates("Well, it's fine; we'll see (maybe) tomorrow!")
+        let loose = QuoteResolver.resolve(quote: "its fine well see maybe", candidates: list)
+        XCTAssertEqual(loose, QuoteResolver.Match(id: 1, tier: .loose))
+        XCTAssertEqual(QuoteResolver.resolve(quote: "we'll see", candidates: list)?.tier, .contained)
+        XCTAssertNil(QuoteResolver.match(quote: "a, b", candidates: candidates("a b c d e f")))
+    }
+
+    func testAStricterTierWinsOverANewerLooserOne() {
+        let list = candidates("It's fine really", "see: it's fine, really, ok")
+        XCTAssertEqual(QuoteResolver.resolve(quote: "it's fine, really", candidates: list), .init(id: 2, tier: .contained))
+    }
+
+    func testSearchWordsSkipTheEdgesAndKeepWholeWords() {
+        XCTAssertEqual(
+            Set(QuoteResolver.searchWords(of: "… ave that in the three dot menu to")),
+            ["that", "the", "three", "dot", "menu"])
+        XCTAssertEqual(QuoteResolver.searchWords(of: "don't panic"), ["panic"])
+        XCTAssertEqual(QuoteResolver.searchWords(of: "…"), [])
+        XCTAssertEqual(QuoteResolver.searchWords(of: String(repeating: "word ", count: 100)).count, 8)
+    }
+
+    func testShapeDescribesTheQuoteWithoutRevealingIt() {
+        let shape = QuoteResolver.shape(of: "“… secret text…”\n")
+        XCTAssertEqual(shape, "len=17 lines=2 first=U+201C last=U+201D nonASCII=4 invisible=0")
+        XCTAssertFalse(shape.contains("secret"))
+        XCTAssertTrue(QuoteResolver.shape(of: "a\u{200B}b").hasSuffix("invisible=1"))
+    }
+
     func testAHostileQuoteIsHandledInBoundedTime() {
         let long = String(repeating: "a ", count: 200_000)
         let list = candidates(String(repeating: "b ", count: 5_000), long)

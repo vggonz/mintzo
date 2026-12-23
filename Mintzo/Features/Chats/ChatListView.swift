@@ -342,6 +342,7 @@ struct ChatListView: View {
     /// Acts on an `xmpp:` link. Opening a chat sends nothing, so it needs no question; the rest asks first.
     private func handle(_ incoming: IncomingLink) {
         let outcome = LinkRouter.outcome(for: incoming, model: model)
+        ExtensionLog.add("links: \(LinkRouter.logName(of: outcome))")
         let hadScreens = sheet != nil || fingerprintCheck != nil || !path.isEmpty
         sheet = nil
         fingerprintCheck = nil

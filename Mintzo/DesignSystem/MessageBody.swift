@@ -17,7 +17,7 @@ struct MessageBody: View {
             ForEach(Array(MessageText.blocks(in: text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let value):
-                    LinkedText(text: value, tint: isOutgoing ? .white : .accentColor)
+                    plainText(value)
                 case .preformatted(let code):
                     Text(verbatim: code)
                         .font(.system(.callout, design: .monospaced))
@@ -48,6 +48,24 @@ struct MessageBody: View {
                     .accessibilityAddTraits(onTapQuote != nil && !value.isEmpty ? .isButton : [])
                 }
             }
+        }
+    }
+
+    /// A long text is laid out as stretches one below the other, in the same bubble and with no seam, so that no single
+    /// `Text` is as tall as the whole message: a view that big is built slowly and may not be drawn until the list
+    /// scrolls. Short texts are one view, as before.
+    @ViewBuilder
+    private func plainText(_ value: String) -> some View {
+        let tint: Color = isOutgoing ? .white : .accentColor
+        let segments = MessageText.segments(of: value)
+        if segments.count > 1 {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    LinkedText(text: segment.text, tint: tint)
+                }
+            }
+        } else {
+            LinkedText(text: value, tint: tint)
         }
     }
 }

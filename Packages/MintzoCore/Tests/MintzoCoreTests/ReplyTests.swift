@@ -164,6 +164,15 @@ final class ReplyTests: XCTestCase {
         XCTAssertEqual(context.author, "bob")
     }
 
+    func testTheReplyPreviewOfAHugeMessageIsCutShort() async throws {
+        _ = try await ingest("m1", body: String(repeating: "cake ", count: 20_000))
+        let answer = try await ingest("m2", body: "yes", replyTo: "m1", direction: .outgoing, at: 1)
+        let all = try await rows(answer)
+        let text = try XCTUnwrap(all[1].replyTo?.text)
+        XCTAssertEqual(text.count, ReplyContext.maxTextLength)
+        XCTAssertTrue(text.hasPrefix("cake cake "))
+    }
+
     func testAReplyToAMessageThatQuotedShowsOnlyItsOwnWords() async throws {
         let original = try await ingest("m1", body: "> Ann wrote:\n> cake?\n\nyes, at five")
         let answer = try await ingest("m2", body: "great", replyTo: "m1", direction: .outgoing, at: 1)

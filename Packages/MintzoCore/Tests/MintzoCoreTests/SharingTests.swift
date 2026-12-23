@@ -81,6 +81,26 @@ final class SharePlannerTests: XCTestCase {
     }
 }
 
+final class SharedTextTests: XCTestCase {
+    func testUTF8IsReadAndItsMarkIsDropped() {
+        XCTAssertEqual(SharedText.decode(Data("Zer moduz? ñ 🙂".utf8)), "Zer moduz? ñ 🙂")
+        XCTAssertEqual(SharedText.decode(Data([0xEF, 0xBB, 0xBF] + Array("log".utf8))), "log")
+    }
+
+    func testUTF16IsReadByItsByteOrderMark() throws {
+        let little = try XCTUnwrap("hola".data(using: .utf16LittleEndian))
+        XCTAssertEqual(SharedText.decode(Data([0xFF, 0xFE]) + little), "hola")
+        let big = try XCTUnwrap("hola".data(using: .utf16BigEndian))
+        XCTAssertEqual(SharedText.decode(Data([0xFE, 0xFF]) + big), "hola")
+    }
+
+    func testBytesThatAreNotTextGiveNothing() {
+        XCTAssertNil(SharedText.decode(Data()))
+        XCTAssertNil(SharedText.decode(Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])))
+        XCTAssertNil(SharedText.decode(Data([0x61, 0x00, 0x62])))
+    }
+}
+
 final class EncryptionPolicyTests: XCTestCase {
     private func encrypts(
         supports: Bool = true, enabled: Bool = false, pinned: Bool = false, byDefault: Bool = true, peer: OMEMOPeerStatus?

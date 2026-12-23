@@ -55,10 +55,15 @@ final class AppLaunch {
 
     /// Handles an `xmpp:` URL, whether it came from another app, from the system or from a message.
     func open(url: URL) {
-        let incoming = IncomingLink(link: XMPPLink.parse(url.absoluteString))
+        let text = url.absoluteString
+        let incoming = IncomingLink(link: XMPPLink.parse(text))
+        let reading = incoming.link == nil
+            ? "unreadable failure=\(XMPPLink.failure(of: text)?.rawValue ?? "none") shape=\(MessageText.shape(of: text))" : "read"
         if case .ready(let model) = phase {
+            ExtensionLog.add("links: tap \(reading), handed to the chat list")
             model.pendingLink = incoming
         } else {
+            ExtensionLog.add("links: tap \(reading), waits for the sign-in")
             queuedLink = incoming
         }
     }

@@ -64,6 +64,18 @@ final class OMEMOService: @unchecked Sendable {
     private var statusCache: [String: (status: OMEMOPeerStatus, date: Date)] = [:]
     private var memberDevices: [String: (devices: DeviceList, date: Date)] = [:]
     private var ownDevicesRefreshedAt = Date.distantPast
+    private var ownPublicationCheckedAt = Date.distantPast
+    private var logSink: (@Sendable (String) -> Void)?
+
+    /// Where the diagnostics of this service go. Lines carry device numbers and counts, never an address or anything
+    /// that was written.
+    func setLog(_ sink: @escaping @Sendable (String) -> Void) {
+        stateLock.withLock { logSink = sink }
+    }
+
+    private func note(_ text: String) {
+        stateLock.withLock { logSink }?(text)
+    }
 
     /// MartinOMEMO postpones repairing broken sessions and republishing keys while history is replayed.
     func archiveSyncStarted() { module.mamSyncStarted(for: nil) }
@@ -157,7 +169,18 @@ final class OMEMOService: @unchecked Sendable {
         }
         return decode(
             message, from: sender, serverId: serverId, unreadable: unreadable, hasPayload: hasPayload,
-            resource: message.from?.resource, at: Self.arrivalDate(of: message, origin: origin))
+            resource: message.from?.resource, at: Self.arrivalDate(of: message, origin: origin),
+            source: Self.describe(origin))
+    }
+
+    /// Where a message came from, for the log.
+    private static func describe(_ origin: MessageOrigin) -> String {
+        switch origin {
+        case .live: return "live"
+        case .carbonReceived: return "carbon of a received message"
+        case .carbonSent: return "carbon of a sent message"
+        case .archive(_, _, let isCatchUp): return isCatchUp ? "archive, catching up" : "archive, history"
+        }
     }
 
     /// When the message was written, as far as we can tell, for the "last seen" of the device that wrote it.
@@ -176,10 +199,11 @@ final class OMEMOService: @unchecked Sendable {
     /// tell which client wrote the message and when, to recognize the device in the fingerprints screen.
     private func decode(
         _ message: Martin.Message, from sender: BareJID, serverId: String?, unreadable: InboundMessage, hasPayload: Bool,
-        resource: String?, at date: Date
+        resource: String?, at date: Date, source: String
     ) -> InboundMessage? {
         // Read before decrypting, which takes the encrypted element out of the stanza.
         let device = Self.senderDevice(of: message)
+        let recipients = Self.recipientDevices(of: message)
         switch module.decode(message: message, from: sender, serverMsgId: serverId) {
         case .successMessage(let decrypted, _):
             if let device {
@@ -191,8 +215,84 @@ final class OMEMOService: @unchecked Sendable {
             return readable
         case .successTransportKey:
             return nil
-        case .failure:
+        case .failure(let error):
+            if hasPayload {
+                reportUnreadable(error, from: sender, device: device, writtenFor: recipients, source: source)
+            }
             return hasPayload ? unreadable : nil
+        }
+    }
+
+    /// One line about a message that could not be read: enough to tell a message that was not written for this device
+    /// from a session that broke. When another device of ours left this one out, our published keys are checked.
+    private func reportUnreadable(
+        _ error: SignalError, from sender: BareJID, device: Int32?, writtenFor recipients: Set<String>, source: String
+    ) {
+        // A message read before: the store merges it, there is nothing to look into.
+        if case .duplicateMessage = error { return }
+        let ours = keys.registrationId()
+        let isOwnAccount = sender.description.lowercased() == ownJid.lowercased()
+        // What we sent comes back from the server without a key for this device; there is nothing to read in it.
+        if isOwnAccount, device == Int32(bitPattern: ours) { return }
+        let addressed = recipients.contains(String(ours))
+        let writer = device.map { String(UInt32(bitPattern: $0)) } ?? "unknown"
+        note(
+            "omemo: a message could not be read (\(source)); written by \(isOwnAccount ? "another device of ours" : "a contact's device") "
+                + "\(writer) for devices [\(recipients.sorted().joined(separator: ","))]; this device \(ours) was "
+                + "\(addressed ? "addressed" : "NOT addressed"); error: \(error)")
+        // The notification extension only reads; fixing what we publish is up to the app.
+        if isOwnAccount, !addressed, !holdsProcessLock {
+            Task.detached(priority: .utility) { [self] in await checkOwnPublication() }
+        }
+    }
+
+    /// Looks at what we publish for other devices of ours when one of them has just written a message without a key
+    /// for this device: it did not know of us, or could not fetch our keys. The device list is put back if this device
+    /// is missing from it. Looks at most once in ten minutes.
+    private func checkOwnPublication() async {
+        let due = stateLock.withLock { () -> Bool in
+            guard Date().timeIntervalSince(ownPublicationCheckedAt) > 600 else { return false }
+            ownPublicationCheckedAt = Date()
+            return true
+        }
+        guard due else { return }
+        let device = Int32(bitPattern: keys.registrationId())
+        switch await fetchDeviceList(of: ownJid, timeout: 10) {
+        case .devices(let ids):
+            let isListed = ids.contains(device)
+            note("omemo: our device list has \(ids.count) device(s); this device is \(isListed ? "on" : "NOT on") it")
+            // Publishing the list again, with no device taken off, adds this one if it is missing.
+            if !isListed { module.removeDevices(withIds: []) }
+        case .none:
+            note("omemo: our device list is empty or missing; publishing it again")
+            module.removeDevices(withIds: [])
+        case .failed:
+            note("omemo: our device list could not be read")
+        }
+        if let pubsub = module.pubsubModule {
+            let node = "\(OMEMOModule.XMLNS).bundles:\(keys.registrationId())"
+            switch await Self.bundleExists(pubsub: pubsub, jid: BareJID(ownJid), node: node, timeout: 10) {
+            case true?: note("omemo: the keys of this device are published")
+            case false?: note("omemo: the keys of this device are NOT published")
+            case nil: note("omemo: the keys of this device could not be looked up")
+            }
+        }
+    }
+
+    /// Whether `node` holds a bundle; `nil` when the server did not say.
+    private nonisolated static func bundleExists(pubsub: PubSubModule, jid: BareJID, node: String, timeout: TimeInterval) async -> Bool? {
+        await withCheckedContinuation { continuation in
+            let gate = OnceGate()
+            func finish(_ exists: Bool?) {
+                if gate.claim() { continuation.resume(returning: exists) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(nil) }
+            pubsub.retrieveItems(from: jid, for: node, limit: .lastItems(1)) { result in
+                switch result {
+                case .success(let items): finish(items.items.first?.payload != nil)
+                case .failure(let error): finish(isDefinitive(error.error) ? false : nil)
+                }
+            }
         }
     }
 
@@ -245,7 +345,7 @@ final class OMEMOService: @unchecked Sendable {
         }
         return decode(
             message, from: BareJID(senderJid), serverId: serverId, unreadable: unreadable, hasPayload: true,
-            resource: nil, at: Self.arrivalDate(of: message, origin: origin))
+            resource: nil, at: Self.arrivalDate(of: message, origin: origin), source: "group, " + Self.describe(origin))
     }
 
     private static func keyElement(in header: Element, for device: UInt32) -> Element? {
@@ -440,6 +540,7 @@ final class OMEMOService: @unchecked Sendable {
                 && identities.first(where: { $0.deviceId == id })?.status.canReceiveMessages == true
         }
         guard !usable.isEmpty else {
+            if peer == ownJid { reportNoteToSelf(published: ids, usable: usable, identities: identities, written: []) }
             // The note to ourselves has no other reader when this is our only device.
             let thisDevice = peer == ownJid ? Int32(bitPattern: keys.registrationId()) : nil
             let hasKnownDevices = ids.contains { id in id != thisDevice && identities.contains { $0.deviceId == id } }
@@ -451,11 +552,29 @@ final class OMEMOService: @unchecked Sendable {
         guard case .successMessage(let encoded, _) = outcome, Self.addressesAnyDevice(of: encoded, in: usable) else {
             throw OMEMOSendFailure.failed
         }
+        if peer == ownJid { reportNoteToSelf(published: ids, usable: usable, identities: identities, written: Self.recipientDevices(of: encoded)) }
         let hint = Element(name: "encryption", xmlns: Self.encryptionHintNamespace)
         hint.setAttribute("namespace", value: OMEMOModule.XMLNS)
         hint.setAttribute("name", value: "OMEMO")
         encoded.addChild(hint)
         return encoded
+    }
+
+    /// Which of our other devices a note to ourselves was written for, and why the others were left out.
+    private func reportNoteToSelf(published: [Int32], usable: [Int32], identities: [OMEMOIdentity], written: Set<String>) {
+        let thisDevice = Int32(bitPattern: keys.registrationId())
+        let others = published.filter { $0 != thisDevice }
+        let skipped = others.filter { !usable.contains($0) }.map { id -> String in
+            let name = String(UInt32(bitPattern: id))
+            guard keys.containsSession(name: ownJid, deviceId: id) else { return "\(name): no session" }
+            let status = identities.first(where: { $0.deviceId == id })?.status
+            guard let status else { return "\(name): not known" }
+            return "\(name): \(status.trust)\(status.isActive ? "" : ", not on its list")"
+        }
+        note(
+            "omemo: note to ourselves written for devices [\(written.sorted().joined(separator: ","))]; "
+                + "\(others.count) other device(s) published, \(usable.count) usable"
+                + (skipped.isEmpty ? "" : "; left out: " + skipped.joined(separator: ", ")))
     }
 
     /// libsignal skips devices whose session cannot encrypt without saying so; a message nobody can read must not be sent.

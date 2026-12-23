@@ -64,6 +64,17 @@ enum LinkRouter {
         case notice(Notice)
     }
 
+    /// What the diagnostics log says about an outcome: its kind, never the address.
+    static func logName(of outcome: Outcome) -> String {
+        switch outcome {
+        case .openChat: "open chat"
+        case .join: "join sheet"
+        case .confirmAdd: "add contact question"
+        case .confirmFingerprints: "fingerprints question"
+        case .notice(let notice): notice == .unsupported ? "notice: unsupported" : "notice: sign in"
+        }
+    }
+
     static func outcome(for incoming: IncomingLink, model: AppModel) -> Outcome {
         guard let link = incoming.link else { return .notice(.unsupported) }
         guard !model.isDemo else { return .notice(.signInNeeded) }

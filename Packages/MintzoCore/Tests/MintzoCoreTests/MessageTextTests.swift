@@ -96,6 +96,101 @@ final class MessageTextTests: XCTestCase {
         XCTAssertFalse(odd.contains("room"), odd)
     }
 
+    func testTheLinkInTheReportedMessageIsFoundInEveryDress() {
+        let link = "xmpp:discuss@conference.soprani.ca?join"
+        let message = "That's a cheogram question, isn't it? Their chat is \(link)"
+        XCTAssertEqual(addresses(message), [link])
+        XCTAssertEqual(addresses("Their chat is `\(link)`"), [link])
+        XCTAssertEqual(addresses("Their chat is <\(link)>."), [link])
+        XCTAssertEqual(addresses("Their chat is (\(link))"), [link])
+        XCTAssertEqual(addresses("Their chat is\n\(link)\n"), [link])
+        XCTAssertEqual(addresses("Their chat is xmpp://discuss@conference.soprani.ca?join"), ["xmpp://discuss@conference.soprani.ca?join"])
+        XCTAssertEqual(addresses("Their chat is xmpp:xmpp:discuss@conference.soprani.ca?join."), ["xmpp:xmpp:discuss@conference.soprani.ca?join"])
+        XCTAssertNil(MessageText.xmppLinkDiagnosis(in: message))
+    }
+
+    func testControlCharactersInsideALinkAreLeftOut() {
+        for control in ["\u{0}", "\u{8}", "\u{1B}", "\u{7F}"] {
+            let text = "see xmpp:disc\(control)uss@conference.soprani.ca?join now"
+            let found = MessageText.links(in: text)
+            XCTAssertEqual(found.map(\.url.absoluteString), ["xmpp:discuss@conference.soprani.ca?join"], control.debugDescription)
+        }
+    }
+
+    func testTheDiagnosisGivesTheFailingStepAndTheShapeButNotTheAddress() throws {
+        let port = try XCTUnwrap(MessageText.xmppLinkDiagnosis(in: "xmpp:room@conference.example.org:5222?join"))
+        XCTAssertTrue(port.contains("failure=bad-domain"), port)
+        XCTAssertTrue(port.contains("shape=L4:L4@L10.L7.L3:D4?L4"), port)
+        XCTAssertFalse(port.contains("conference"), port)
+        let escape = try XCTUnwrap(MessageText.xmppLinkDiagnosis(in: "xmpp:ro%om@example.org\u{1C}x"))
+        XCTAssertTrue(escape.contains("unusual=[U+001C@"), escape)
+        XCTAssertEqual(MessageText.shape(of: "xmpp:a@b1.org\u{200B}"), "L4:L1@L1D1.L3<200B>")
+        XCTAssertEqual(MessageText.shape(of: String(repeating: "a.", count: 100), limit: 12).count, 13)
+    }
+
+    // MARK: Segments of a long text
+
+    private func rebuilt(_ segments: [MessageText.Segment]) -> String {
+        segments.map { $0.text + $0.separator }.joined()
+    }
+
+    func testAShortTextIsASingleSegment() {
+        XCTAssertEqual(MessageText.segments(of: "hello\nthere"), [.init(text: "hello\nthere")])
+        XCTAssertEqual(MessageText.segments(of: ""), [.init(text: "")])
+        let emoji = String(repeating: "👨‍👩‍👧‍👦", count: 400)
+        XCTAssertEqual(MessageText.segments(of: emoji).count, 1)
+    }
+
+    func testALongTextIsCutAtLineBreaksAndPutsBackTogether() {
+        let text = (1...250).map { "line \($0)" }.joined(separator: "\n")
+        let segments = MessageText.segments(of: text)
+        XCTAssertEqual(rebuilt(segments), text)
+        XCTAssertGreaterThan(segments.count, 5)
+        for segment in segments {
+            XCTAssertLessThanOrEqual(segment.text.split(separator: "\n", omittingEmptySubsequences: false).count, 40)
+            XCTAssertFalse(segment.text.last?.isWhitespace ?? false)
+        }
+        XCTAssertTrue(segments.dropLast().allSatisfy { $0.separator == "\n" })
+        XCTAssertEqual(segments.last?.separator, "")
+    }
+
+    func testABlankLineStartsTheNextSegmentInsteadOfEndingTheLast() {
+        let segments = MessageText.segments(of: "a\nb\nc\n\nd\ne\nf", maxLength: 100, maxLines: 4)
+        XCTAssertEqual(segments, [.init(text: "a\nb\nc", separator: "\n"), .init(text: "\nd\ne\nf")])
+    }
+
+    func testALongLineIsCutAfterASpaceAndAWordLongerThanTheLimitBetweenCharacters() {
+        let prose = String(repeating: "word ", count: 5_000)
+        let pieces = MessageText.segments(of: prose)
+        XCTAssertEqual(rebuilt(pieces), prose)
+        XCTAssertTrue(pieces.allSatisfy { $0.text.count <= 2_000 && $0.text.hasSuffix(" ") || $0.text == pieces.last?.text })
+
+        let word = String(repeating: "x", count: 100_000)
+        let started = Date()
+        let chunks = MessageText.segments(of: word)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertEqual(rebuilt(chunks), word)
+        XCTAssertEqual(chunks.count, 50)
+    }
+
+    func testACutNeverSplitsACharacterOrLeavesALineOfOnlySpaces() {
+        let family = String(repeating: "👨‍👩‍👧‍👦", count: 3_000)
+        let combining = String(repeating: "e\u{301}", count: 3_000)
+        for text in [family, combining] {
+            let pieces = MessageText.segments(of: text)
+            XCTAssertEqual(rebuilt(pieces), text)
+            XCTAssertGreaterThan(pieces.count, 1)
+            XCTAssertTrue(pieces.allSatisfy { $0.text.count <= 2_000 })
+            XCTAssertTrue(pieces.allSatisfy { piece in piece.text.unicodeScalars.count % (text == family ? 7 : 2) == 0 })
+        }
+        let indented = "   " + String(repeating: "x", count: 3_000)
+        XCTAssertTrue(MessageText.segments(of: indented).first?.text.hasPrefix("   x") ?? false)
+        let text = (1...120).map { $0 % 10 == 0 ? "" : "paragraph \($0)" }.joined(separator: "\n")
+        let pieces = MessageText.segments(of: text)
+        XCTAssertEqual(rebuilt(pieces), text)
+        XCTAssertTrue(pieces.allSatisfy { $0.text.contains { !$0.isWhitespace } })
+    }
+
     func testHostileTextWithXmppIsRejectedQuickly() {
         let started = Date()
         XCTAssertTrue(MessageText.links(in: String(repeating: "xmpp:", count: 40_000)).isEmpty)

@@ -42,6 +42,8 @@ struct SharedItems {
                 result.files.append(FileItem(provider: provider, kind: .image))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 result.files.append(FileItem(provider: provider, kind: .file))
+            } else if isTextFile(provider), dataType(of: provider) != nil {
+                result.files.append(FileItem(provider: provider, kind: .file))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 if let url = await loadURL(provider) { result.links.append(url.absoluteString) }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.text.identifier) {
@@ -50,6 +52,15 @@ struct SharedItems {
                 result.files.append(FileItem(provider: provider, kind: .file))
             }
         }
+        // Some apps hand over a text only as the text of the item, with nothing attached.
+        if result.isEmpty {
+            for item in items {
+                let text = item.attributedContentText?.string ?? ""
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.texts.append(text) }
+            }
+            if !result.isEmpty { ExtensionLog.add("share: text taken from the item, not from an attachment") }
+        }
+        if result.isEmpty { ExtensionLog.add("share: nothing readable. " + describe(items)) }
         return result
     }
 
@@ -123,9 +134,78 @@ struct SharedItems {
         }
     }
 
+    /// A text document (a ".txt" log, say) is sent as the file it is, not read into a message: a text that long would be
+    /// left out.
+    private static func isTextFile(_ provider: NSItemProvider) -> Bool {
+        guard let name = provider.suggestedName else { return false }
+        let ext = (name as NSString).pathExtension
+        return !ext.isEmpty && UTType(filenameExtension: ext)?.conforms(to: .text) == true
+    }
+
+    /// Reads a text offered by another app. The way an app registers its text varies (a string, the bytes of a UTF-8
+    /// text, a small file), so each way is tried in turn; when none works the line in the log says which failed and why.
     private static func loadText(_ provider: NSItemProvider) async -> String? {
-        await withCheckedContinuation { continuation in
-            _ = provider.loadObject(ofClass: String.self) { text, _ in continuation.resume(returning: text) }
+        var attempts: [String] = []
+
+        let object = await withCheckedContinuation { (continuation: CheckedContinuation<(String?, String?), Never>) in
+            _ = provider.loadObject(ofClass: String.self) { text, error in
+                continuation.resume(returning: (text, error.map { String(describing: $0) }))
+            }
         }
+        if let text = object.0 { return text }
+        attempts.append("string: \(object.1 ?? "nothing")")
+
+        let types = provider.registeredTypeIdentifiers.filter { UTType($0)?.conforms(to: .text) == true }
+        for type in types {
+            let result = await withCheckedContinuation { (continuation: CheckedContinuation<(Data?, String?), Never>) in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in
+                    continuation.resume(returning: (data, error.map { String(describing: $0) }))
+                }
+            }
+            if let data = result.0, let text = SharedText.decode(data) {
+                ExtensionLog.add("share: text read as data of \(type) after: " + attempts.joined(separator: "; "))
+                return text
+            }
+            attempts.append("data \(type): \(result.0 == nil ? result.1 ?? "nothing" : "not text, \(result.0?.count ?? 0) bytes")")
+        }
+
+        for type in types {
+            let text = await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+                provider.loadItem(forTypeIdentifier: type, options: nil) { item, _ in
+                    switch item {
+                    case let text as String:
+                        continuation.resume(returning: text)
+                    case let data as Data:
+                        continuation.resume(returning: SharedText.decode(data))
+                    case let url as URL where url.isFileURL:
+                        continuation.resume(returning: (try? Data(contentsOf: url)).flatMap(SharedText.decode))
+                    default:
+                        continuation.resume(returning: nil)
+                    }
+                }
+            }
+            if let text {
+                ExtensionLog.add("share: text read as an item of \(type) after: " + attempts.joined(separator: "; "))
+                return text
+            }
+            attempts.append("item \(type): nothing")
+        }
+
+        ExtensionLog.add("share: a text could not be read. " + describe(provider) + " Tried " + attempts.joined(separator: "; "))
+        return nil
+    }
+
+    // MARK: Describing (for the log: kinds and types, never the content)
+
+    private static func describe(_ provider: NSItemProvider) -> String {
+        let types = provider.registeredTypeIdentifiers.joined(separator: ",")
+        return "types=[\(types)] named=\(provider.suggestedName != nil)."
+    }
+
+    private static func describe(_ items: [NSExtensionItem]) -> String {
+        let providers = items.flatMap { $0.attachments ?? [] }
+        let text = items.contains { !($0.attributedContentText?.string ?? "").isEmpty }
+        return "items=\(items.count) attachments=\(providers.count) contentText=\(text) "
+            + providers.map(describe).joined(separator: " ")
     }
 }

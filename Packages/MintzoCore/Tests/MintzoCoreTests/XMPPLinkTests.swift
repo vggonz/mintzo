@@ -48,6 +48,38 @@ final class XMPPLinkTests: XCTestCase {
         }
     }
 
+    func testTheLinkFromAMessageJoinsItsRoom() throws {
+        let link = try XCTUnwrap(XMPPLink.parse("xmpp:discuss@conference.soprani.ca?join"))
+        XCTAssertEqual(link.jid, "discuss@conference.soprani.ca")
+        XCTAssertEqual(link.action, .join(password: nil))
+    }
+
+    func testHabitsFromWebAddressesAreForgiven() throws {
+        let room = "discuss@conference.soprani.ca"
+        for text in [
+            "xmpp://\(room)?join", "xmpp:\(room)/?join", "xmpp:\(room)/", "xmpp:xmpp:\(room)?join", "XMPP:XMPP:\(room)?join",
+        ] {
+            let link = try XCTUnwrap(XMPPLink.parse(text), text)
+            XCTAssertEqual(link.jid, room, text)
+        }
+        XCTAssertEqual(XMPPLink.parse("xmpp://\(room)?join")?.action, .join(password: nil))
+        XCTAssertEqual(XMPPLink.parse("xmpp://me@example.com/\(room)")?.account, "me@example.com")
+        XCTAssertNil(XMPPLink.parse("xmpp://example.net"))
+        XCTAssertNil(XMPPLink.parse("xmpp:///"))
+    }
+
+    func testAFailureNamesTheStepThatGaveUp() {
+        XCTAssertNil(XMPPLink.failure(of: "xmpp:room@example.org?join"))
+        XCTAssertEqual(XMPPLink.failure(of: "https://example.org"), .noScheme)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:"), .noAddress)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp://example.net"), .noAddress)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:%%%@example.org"), .badEscape)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a:b@example.org"), .forbiddenInUser)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:room@example.org:5222"), .badDomain)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:room@example..org"), .emptyDomainLabel)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:" + String(repeating: "a", count: 3000)), .tooLong)
+    }
+
     // MARK: Actions
 
     func testQueryTypesPickTheAction() {

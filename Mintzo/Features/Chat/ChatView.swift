@@ -30,6 +30,7 @@ struct ChatView: View {
         var contentHeight: CGFloat
         var viewportHeight: CGFloat
         var distanceFromBottom: CGFloat
+        var contentOffsetY: CGFloat
         /// What covers the end of the content: the composer, and the keyboard when it is up.
         var bottomInset: CGFloat
     }
@@ -82,6 +83,7 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .scrollPosition($scrollPosition)
             .scrollDismissesKeyboard(.interactively)
+            .disablesScrollToTop()
             .onScrollPhaseChange { _, phase in
                 isDragging = phase == .interacting
                 tracker.isIdle = phase == .idle
@@ -97,6 +99,7 @@ struct ChatView: View {
                     contentHeight: geometry.contentSize.height,
                     viewportHeight: geometry.visibleRect.height,
                     distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY,
+                    contentOffsetY: geometry.contentOffset.y,
                     bottomInset: geometry.contentInsets.bottom)
             } action: { old, new in
                 tracker.latest = new
@@ -137,6 +140,7 @@ struct ChatView: View {
                         keepAtEnd(after: [60, 140, 300])
                         awaitsLanding = false
                     }
+                    repaintLongMessage()
                     return
                 }
                 // Someone reading older messages is not pulled away from them by a new arrival.
@@ -265,6 +269,7 @@ struct ChatView: View {
             if let focusMessageId { await viewModel.reveal(messageId: focusMessageId) }
         }
         .task(id: viewModel.encryptionKey) { await viewModel.resolveEncryption() }
+        .task(id: viewModel.isConnected) { await viewModel.syncWithArchive() }
         .sheet(isPresented: $showsEncryptionDetails) {
             NavigationStack {
                 EncryptionDetailsView(model: viewModel.model, jid: viewModel.conversation.jid)
@@ -325,6 +330,7 @@ struct ChatView: View {
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
             onEdit: onEdit, onDelete: onDelete, onReply: onReply,
             onShowReplied: { id in Task { await viewModel.reveal(messageId: id) } },
+            onShowRepliedText: { text in Task { await viewModel.revealQuote(text, inMessage: row.id, source: "reply") } },
             onShowQuote: { quote in Task { await viewModel.revealQuote(quote, inMessage: row.id) } }
         ) { emoji in
             viewModel.react(emoji, to: row)
@@ -384,7 +390,41 @@ struct ChatView: View {
             try? await Task.sleep(for: .milliseconds(80))
             if let metrics = tracker.latest { tracker.isAtEnd = ScrollEnd.isAtEnd(distanceFromBottom: metrics.distanceFromBottom) }
             keepAtEnd(after: [0, 200])
+            repaintLongMessage()
         }
+    }
+
+    /// A message as tall as a screen can be left undrawn until the visible area changes, which is what a scroll
+    /// gesture does. Once the chat is in place, moving it a point and back does the same, and the chat is put back
+    /// where it was. Nothing moves while the reader is scrolling or a message is being brought into view.
+    private func repaintLongMessage() {
+        Task { @MainActor in
+            guard let longest = viewModel.longestMessage else { return }
+            ExtensionLog.add(
+                "chat: opened with a long message bytes=\(longest.bytes) segments=\(longest.segments) "
+                    + "rows=\(viewModel.entries.count)")
+            try? await Task.sleep(for: .milliseconds(700))
+            guard canNudge, let metrics = tracker.latest, metrics.contentHeight > metrics.viewportHeight else { return }
+            let wasAtEnd = tracker.isAtEnd
+            let offset = metrics.contentOffsetY
+            // The step goes down, except at the end, where it goes up: it never leaves the content.
+            let step: CGFloat = metrics.distanceFromBottom > 2 ? 1 : -1
+            withTransaction(Transaction(animation: nil)) { scrollPosition.scrollTo(y: offset + step) }
+            try? await Task.sleep(for: .milliseconds(60))
+            // Whoever moved in the meantime is left where they are.
+            guard canNudge else { return }
+            withTransaction(Transaction(animation: nil)) {
+                if wasAtEnd {
+                    scrollPosition.scrollTo(edge: .bottom)
+                } else {
+                    scrollPosition.scrollTo(y: offset)
+                }
+            }
+        }
+    }
+
+    private var canNudge: Bool {
+        tracker.isIdle && !isDragging && !awaitsLanding && viewModel.scrollTarget == nil
     }
 
     /// Scrolls to the message asked for, once it is among the messages shown. The jump is repeated afterwards because
@@ -442,6 +482,8 @@ struct ChatView: View {
         .accessibilityLabel(Text("Call"))
     }
 
+    /// The whole stretch of the bar between the back button and the buttons on the right opens the details, not just
+    /// the words: a tap on an empty part of the bar is otherwise taken by iOS as "scroll to the top".
     private var titleView: some View {
         Button {
             if viewModel.isGroup { showsGroupInfo = true } else { showsContactProfile = true }
@@ -459,6 +501,8 @@ struct ChatView: View {
                         .lineLimit(1)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

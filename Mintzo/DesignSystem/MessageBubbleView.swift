@@ -24,6 +24,8 @@ struct MessageBubbleView: View {
     var onReply: (() -> Void)?
     /// Called with the id of the message a reply answers when its quote is tapped.
     var onShowReplied: ((Int64) -> Void)?
+    /// Called with the text a reply quotes when that message is not known by id, to look for it by what it says.
+    var onShowRepliedText: ((String) -> Void)?
     /// Called with the quoted text when a quote written into the message text (lines starting with ">") is tapped.
     var onShowQuote: ((String) -> Void)?
     let onReact: (String) -> Void
@@ -92,8 +94,8 @@ struct MessageBubbleView: View {
         return LinkPreviewPolicy.eligibleURL(in: message.body)
     }
 
-    private func startLinkPreview() async {
-        guard let url = previewURL, let linkPreviews, let id = message.id else {
+    private func startLinkPreview(_ url: URL?) async {
+        guard let url, let linkPreviews, let id = message.id else {
             linkPreview.reset()
             return
         }
@@ -103,7 +105,9 @@ struct MessageBubbleView: View {
     private var bubble: some View {
         VStack(alignment: .trailing, spacing: 4) {
             if let context = row.replyTo, !message.isRetracted {
-                ReplyQuoteView(context: context, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTap: onShowReplied)
+                ReplyQuoteView(
+                    context: context, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTap: onShowReplied,
+                    onTapText: onShowRepliedText)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(row.attachments) { attachment in
@@ -123,12 +127,14 @@ struct MessageBubbleView: View {
             } else if !message.body.isEmpty {
                 // The bubble aligns its content to the trailing edge so that the time sits there; the text and the
                 // card under it, which is wider, line up on the leading edge instead.
+                // Looking for the link goes through the whole text, so it is done once for the three uses.
+                let cardURL = previewURL
                 VStack(alignment: .leading, spacing: 4) {
                     MessageBody(
                         text: message.body, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTapQuote: onShowQuote)
-                        .task(id: previewURL) { await startLinkPreview() }
-                    if let previewURL, let linkPreviews {
-                        LinkPreviewCard(url: previewURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
+                        .task(id: cardURL) { await startLinkPreview(cardURL) }
+                    if let cardURL, let linkPreviews {
+                        LinkPreviewCard(url: cardURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
                     }
                 }
             }

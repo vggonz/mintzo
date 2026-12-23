@@ -69,9 +69,36 @@ All notable changes to this project are documented in this file. The format foll
 - Tapping a quote goes to the original message. This covers replies and the quotes that other clients write as `>`
   lines, which are looked up by their text among the previous messages; nothing happens when the original is not found.
 - The initials of avatars are legible on every color: the greens and cyans of the palette are darker.
+- Opening a one-to-one chat now also reads that chat's server archive from where it was last read (or from the start of
+  the session), so a message that never arrived live shows up without a restart. Before, the archive was only caught up
+  when the connection started.
+- The logs of Settings → Diagnostics are shared as `.txt` files instead of as text, so the share sheet (and Mintzo's own
+  share extension) can take them whatever their length.
 
 ### Fixed
 
+- A very long message could leave the chat blank until a scroll gesture. The message is still one bubble, but its text is
+  laid out in bounded pieces (cut at line breaks, so nothing changes in the look), styling now covers all of a very long
+  text, the work done on every redraw is cached, the quoted text of a reply is bounded, and, after a chat is placed with
+  a long message in it, the list is moved by one point and back to make it paint.
+- The share extension said "Nothing to share" for text it could not read. It now tries every representation the system
+  offers (and the text the host app gives along with the item), and each failure is written to the extension log without
+  the content.
+- `xmpp:` links: the forms `xmpp://user@host?join`, `xmpp:xmpp:user@host` and a trailing `/` are accepted, hidden control
+  characters in a link are ignored, and the link diagnosis (and every tap on a link) now says which step failed.
+- Notes to oneself and OMEMO: a message that cannot be read, and every note written to our own address, now leave a line in
+  the connection log (device numbers and counts only): which device wrote it, which devices it was written for, whether
+  this device was among them. When another device of ours leaves this one out, the device list and the keys this device
+  publishes are checked, and the list is published again if this device is missing from it.
+- Tapping an empty part of the header of a chat threw the conversation back to its oldest message (iOS treats a tap on
+  the navigation bar as "scroll to top"). The whole title area of the header now opens the contact or the group
+  information, and the conversation no longer scrolls to the top from the header or the status bar.
+- Tapping a quote that is a phrase taken from the middle of a message did nothing in some cases. The quoted text is now
+  compared ignoring "…", "..." and quotation marks around it, accents, typographic quotes and dashes, no-break spaces
+  and invisible characters, and as a last resort ignoring punctuation; when the 500 latest messages do not have it, the
+  whole conversation is searched through the full-text index. The quote of a reply whose message is not known by id is
+  looked up by its text too. Each tap writes a line to the diagnostics log (size and kind of the quote, and how it was
+  looked up, never what it said).
 - Blue text and icons were hard to read in dark mode (buttons such as "Choose from Contacts", suggested contacts, links,
   toolbar buttons). The accent color has a lighter variant for dark mode, with at least 6:1 contrast on the dark
   backgrounds. Backgrounds that carry white text (outgoing bubbles, unread badges, prominent buttons) keep the darker

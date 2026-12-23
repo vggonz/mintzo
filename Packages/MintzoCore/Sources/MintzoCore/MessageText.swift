@@ -45,6 +45,75 @@ public enum MessageText {
         return blocks.isEmpty ? [.text(body)] : blocks
     }
 
+    /// A stretch of a long text. What was cut away between it and the next one (`separator`: a line break, or nothing
+    /// when the cut fell after a space or inside a word) is kept, so the pieces put back give the text exactly.
+    public struct Segment: Sendable, Equatable {
+        public let text: String
+        public let separator: String
+
+        public init(text: String, separator: String = "") {
+            self.text = text
+            self.separator = separator
+        }
+    }
+
+    /// Cuts a long text into consecutive stretches of at most `maxLength` characters and `maxLines` lines, to be laid
+    /// one below the other as if they were still one text. One `Text` as tall as thousands of points is slow to build
+    /// and is drawn late; stretches of about a screen are not. A cut falls, in this order, at a line break (the break
+    /// is the separator, and the line before it is not blank, so no stretch ends in an empty line), after a space, or
+    /// between two characters when a single word is longer than the limit. A short text is returned whole.
+    public static func segments(of text: String, maxLength: Int = 2_000, maxLines: Int = 40) -> [Segment] {
+        let maxLength = max(maxLength, 1)
+        let maxLines = max(maxLines, 2)
+        let newlines = text.utf8.reduce(0) { $1 == 10 ? $0 + 1 : $0 }
+        guard text.utf8.count > maxLength || newlines >= maxLines else { return [Segment(text: text)] }
+
+        var segments: [Segment] = []
+        var start = text.startIndex
+        while start < text.endIndex {
+            var index = start
+            var count = 0
+            var lines = 1
+            var previous: Character?
+            var hasContent = false
+            var lineBreak: String.Index?
+            var afterSpace: String.Index?
+            var cut: String.Index?
+            while index < text.endIndex {
+                if count == maxLength { cut = index; break }
+                let character = text[index]
+                if character == "\n" {
+                    if lines == maxLines { cut = index; break }
+                    lines += 1
+                    if let previous, !previous.isWhitespace { lineBreak = index }
+                } else if (character == " " || character == "\t") && hasContent {
+                    afterSpace = text.index(after: index)
+                }
+                if !character.isWhitespace { hasContent = true }
+                previous = character
+                index = text.index(after: index)
+                count += 1
+            }
+            guard let cut else {
+                segments.append(Segment(text: String(text[start...])))
+                break
+            }
+            if text[cut] == "\n", let previous, !previous.isWhitespace { lineBreak = cut }
+            if let lineBreak {
+                segments.append(Segment(text: String(text[start..<lineBreak]), separator: "\n"))
+                start = text.index(after: lineBreak)
+            } else if let afterSpace {
+                segments.append(Segment(text: String(text[start..<afterSpace])))
+                start = afterSpace
+            } else {
+                let separator = text[cut] == "\n" ? "\n" : ""
+                segments.append(Segment(text: String(text[start..<cut]), separator: separator))
+                start = separator.isEmpty ? cut : text.index(after: cut)
+            }
+        }
+        return segments
+    }
+
     /// The body without its quotes, for places that show one line: the chat list and notifications. A message that
     /// is only a quote keeps the quoted text.
     public static func withoutQuotes(_ body: String) -> String {
@@ -254,11 +323,15 @@ public enum MessageText {
     // MARK: `xmpp:` links
 
     /// What a character shows once the invisible parts are taken out; `nil` when nothing is left. Unicode format
-    /// characters (zero-width spaces and joiners, direction marks, byte-order marks) and the soft hyphen are
-    /// invisible, so a link that carries one looks right and cannot be retyped faithfully.
+    /// characters (zero-width spaces and joiners, direction marks, byte-order marks), the soft hyphen and control
+    /// characters (escape, backspace, NUL) are invisible, so a link that carries one looks right and cannot be
+    /// retyped faithfully.
     private static func visible(_ character: Character) -> Character? {
         let scalars = character.unicodeScalars
-        let kept = scalars.filter { $0.properties.generalCategory != .format }
+        let kept = scalars.filter { scalar in
+            let category = scalar.properties.generalCategory
+            return category != .format && category != .control
+        }
         if kept.count == scalars.count { return character }
         guard !kept.isEmpty else { return nil }
         let rest = String(String.UnicodeScalarView(kept))
@@ -344,9 +417,9 @@ public enum MessageText {
     }
 
     /// Why a message that mentions `xmpp:` has no `xmpp:` link, as one line for the diagnostics log, or `nil` when
-    /// it has one or has nothing that looks like one. It describes the shape of the first address (its length, the
-    /// characters that are not plain ASCII and where they are, and which checks it passed) and never quotes the
-    /// message.
+    /// it has one or has nothing that looks like one. It describes the first address without quoting it: its length,
+    /// the step of the reading that gave up, its shape (letters and digits counted, punctuation as it is) and every
+    /// character that is not plain printable ASCII, with where it is.
     public static func xmppLinkDiagnosis(in text: String) -> String? {
         guard text.utf8.count <= maxSplitLength, text.contains(":") else { return nil }
         if links(in: text).contains(where: { !$0.isWeb }) { return nil }
@@ -361,6 +434,38 @@ public enum MessageText {
         return nil
     }
 
+    /// The outline of a piece of text for the logs: runs of ASCII letters (`L4`) and digits (`D3`), other printable
+    /// ASCII as it is and everything else as its code point (`<200B>`). `xmpp:room@host.org` reads `L4:L4@L4.L3`.
+    public static func shape(of text: String, limit: Int = 120) -> String {
+        var outline = ""
+        var kind: Character?
+        var run = 0
+        var cut = false
+        func flush() {
+            if let kind { outline += "\(kind)\(run)" }
+            kind = nil
+            run = 0
+        }
+        for scalar in text.unicodeScalars {
+            guard outline.count < limit else {
+                cut = true
+                break
+            }
+            let current: Character? = scalar.isASCII ? (scalar.properties.isAlphabetic ? "L" : (("0"..."9").contains(Character(scalar)) ? "D" : nil)) : nil
+            if let current {
+                if current != kind { flush() }
+                kind = current
+                run += 1
+            } else {
+                flush()
+                outline += scalar.isASCII && scalar.value >= 0x20 && scalar.value < 0x7F
+                    ? String(scalar) : "<" + String(scalar.value, radix: 16, uppercase: true).leftPadded(to: 4) + ">"
+            }
+        }
+        flush()
+        return cut || outline.count > limit ? String(outline.prefix(limit)) + "…" : outline
+    }
+
     private static func xmppDiagnosis(of word: Substring) -> String? {
         guard word.utf8.contains(UInt8(ascii: ":")) else { return nil }
         let scalars = Array(word.unicodeScalars)
@@ -370,20 +475,23 @@ public enum MessageText {
               let scheme = firstScheme(in: characters, from: 0) else { return nil }
         let end = addressEnd(in: characters, from: scheme.position)
         let candidate = String(characters[scheme.position..<end])
-        let parsed = XMPPLink.parse(candidate)
+        let failure = XMPPLink.failure(of: candidate)
         // A link with no local part is left as plain text on purpose, so there is nothing to explain.
-        if let parsed, !parsed.hasLocalPart { return nil }
+        if failure == nil, let parsed = XMPPLink.parse(candidate), !parsed.hasLocalPart { return nil }
         var odd: [String] = []
-        for (position, scalar) in scalars.enumerated() where !scalar.isASCII {
+        for (position, scalar) in scalars.enumerated() where !(scalar.isASCII && scalar.value >= 0x20 && scalar.value < 0x7F) {
             guard odd.count < 8 else { break }
             odd.append("U+" + String(scalar.value, radix: 16, uppercase: true).leftPadded(to: 4) + "@\(position)")
         }
         let checks = [
             "length=\(scalars.count)",
+            "candidate=\(candidate.unicodeScalars.count)",
             "touchesLetter=\(scheme.touchesLetter)",
-            "parsed=\(parsed != nil)",
+            "parsed=\(failure == nil)",
+            "failure=\(failure?.rawValue ?? "none")",
             "url=\(URL(string: candidate) != nil)",
-            "nonASCII=[\(odd.joined(separator: ","))]",
+            "shape=\(shape(of: candidate))",
+            "unusual=[\(odd.joined(separator: ","))]",
         ]
         return "xmpp: " + checks.joined(separator: " ")
     }
