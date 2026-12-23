@@ -1,10 +1,11 @@
 import MintzoCore
 import SwiftUI
 
-/// Message text whose web addresses open in the browser when tapped and whose marked spans (`*strong*`, `_emphasis_`,
-/// `~strike~`, `` `monospace` ``) are styled. The marks stay visible, as the styling standard asks of a client that
-/// does not hide them. `tint` is the colour of the links: white on the sender's own bubble, where the accent colour
-/// would blend in. With `styled` off only the links are applied, which is how quoted text is shown.
+/// Message text whose links (web addresses, `xmpp:` and `mailto:`) open when tapped and whose marked spans
+/// (`*strong*`, `_emphasis_`, `~strike~`, `` `monospace` ``) are styled. The marks stay visible, as the styling
+/// standard asks of a client that does not hide them. `tint` is the colour of the links: white on the sender's own
+/// bubble, where the accent colour would blend in. With `styled` off only the links are applied, which is how quoted
+/// text is shown.
 struct LinkedText: View {
     let text: String
     var tint: Color = .accentColor
@@ -76,9 +77,9 @@ private enum AttributedCache {
     }()
 }
 
-/// Writes to Settings → Diagnostics why a message that has an `xmpp:` address didn't get a link. The line describes
-/// the address (its length and any unusual characters), never the message. Each message is reported once, up to a
-/// small number per run.
+/// Writes to Settings → Diagnostics why a message that has an `xmpp:` or `mailto:` address didn't get a link. The line
+/// describes the address (its length, the step that gave up, its shape and any unusual characters), never the message.
+/// Each message is reported once, up to a small number per run.
 private enum LinkDiagnostics {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var reported: Set<Int> = []

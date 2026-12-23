@@ -23,10 +23,31 @@ final class MessageTextTests: XCTestCase {
         XCTAssertEqual(addresses("a\nhttps://one.example\nhttps://two.example"), ["https://one.example", "https://two.example"])
     }
 
-    func testAnAddressWithoutAWebSchemeIsNotALink() {
-        XCTAssertTrue(addresses("javascript:alert(1) file:///etc/passwd tel:123 mailto:a@b.org xmppfoo:a@b.org").isEmpty)
-        XCTAssertTrue(addresses("example.org and https:// and http://nodot and wwwfoo.bar").isEmpty)
+    func testOnlyTheSchemesOfTheTableAreLinks() {
+        XCTAssertTrue(addresses("javascript:alert(1) file:///etc/passwd tel:123 sms:123 data:text/html,x xmppfoo:a@b.org mailtofoo:a@b.org").isEmpty)
+        XCTAssertTrue(addresses("example.org and https:// and http://nodot and wwwfoo.bar and ana@example.org").isEmpty)
         XCTAssertTrue(addresses("").isEmpty)
+    }
+
+    func testMailtoLinksAreLinkedWithOnlyTheAddress() {
+        XCTAssertEqual(addresses("write to mailto:ana@example.org, please"), ["mailto:ana@example.org"])
+        XCTAssertEqual(addresses("(mailto:ana@example.org)."), ["mailto:ana@example.org"])
+        XCTAssertEqual(addresses("Mail:mailto:ana@example.org"), ["mailto:ana@example.org"])
+        XCTAssertEqual(addresses("a\nMAILTO:Ana@Example.org\nb"), ["MAILTO:Ana@Example.org"])
+        let text = "see MAILTO:Ana@Example.org?subject=x&bcc=eve@evil.example now"
+        let links = MessageText.links(in: text)
+        XCTAssertEqual(links.map(\.url.absoluteString), ["mailto:Ana@example.org"])
+        XCTAssertEqual(links.map(\.isWeb), [false])
+        XCTAssertEqual(links.map { String(text[$0.range]) }, ["MAILTO:Ana@Example.org?subject=x&bcc=eve@evil.example"])
+        XCTAssertNil(MessageText.xmppLinkDiagnosis(in: text))
+    }
+
+    func testAMailtoThatIsNotOneAddressStaysPlainText() {
+        XCTAssertTrue(addresses("mailto: and mailto:ana and mailto:ana@example and mailto:a@b.org,c@d.org and fooMAILTO:a@b.org").isEmpty)
+        XCTAssertEqual(addresses("https://example.org/?u=mailto:a@b.org"), ["https://example.org/?u=mailto:a@b.org"])
+        XCTAssertEqual(
+            addresses("mailto:ana@example.org and xmpp:room@conference.example.org?join"),
+            ["mailto:ana@example.org", "xmpp:room@conference.example.org?join"])
     }
 
     func testXmppLinksAreLinkedOnlyWhenTheyAreWellFormed() {
@@ -107,6 +128,11 @@ final class MessageTextTests: XCTestCase {
         XCTAssertEqual(addresses("Their chat is xmpp://discuss@conference.soprani.ca?join"), ["xmpp://discuss@conference.soprani.ca?join"])
         XCTAssertEqual(addresses("Their chat is xmpp:xmpp:discuss@conference.soprani.ca?join."), ["xmpp:xmpp:discuss@conference.soprani.ca?join"])
         XCTAssertNil(MessageText.xmppLinkDiagnosis(in: message))
+        XCTAssertEqual(addresses("> \(message)\n> and more\n\nreply"), [link])
+        XCTAssertEqual(addresses(link), [link])
+        XCTAssertEqual(MessageText.links(in: link).map(\.url.absoluteString), [link])
+        XCTAssertEqual(XMPPLink.parse(link)?.action, .join(password: nil))
+        XCTAssertNil(MessageText.xmppLinkDiagnosis(in: link))
     }
 
     func testControlCharactersInsideALinkAreLeftOut() {
@@ -122,6 +148,14 @@ final class MessageTextTests: XCTestCase {
         XCTAssertTrue(port.contains("failure=bad-domain"), port)
         XCTAssertTrue(port.contains("shape=L4:L4@L10.L7.L3:D4?L4"), port)
         XCTAssertFalse(port.contains("conference"), port)
+        XCTAssertTrue(port.hasPrefix("xmpp: "), port)
+        XCTAssertTrue(port.contains("user=L4 domain=L10.L7.L3:D4 query=L4"), port)
+        XCTAssertTrue(port.contains("rejected=U+003A@22 in=domain"), port)
+        XCTAssertFalse(port.contains("room"), port)
+        let mail = try XCTUnwrap(MessageText.xmppLinkDiagnosis(in: "write mailto:ana@example now"))
+        XCTAssertTrue(mail.hasPrefix("mailto: "), mail)
+        XCTAssertTrue(mail.contains("failure=bad-domain"), mail)
+        XCTAssertFalse(mail.contains("ana"), mail)
         let escape = try XCTUnwrap(MessageText.xmppLinkDiagnosis(in: "xmpp:ro%om@example.org\u{1C}x"))
         XCTAssertTrue(escape.contains("unusual=[U+001C@"), escape)
         XCTAssertEqual(MessageText.shape(of: "xmpp:a@b1.org\u{200B}"), "L4:L1@L1D1.L3<200B>")

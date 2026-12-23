@@ -57,8 +57,7 @@ final class AppLaunch {
     func open(url: URL) {
         let text = url.absoluteString
         let incoming = IncomingLink(link: XMPPLink.parse(text))
-        let reading = incoming.link == nil
-            ? "unreadable failure=\(XMPPLink.failure(of: text)?.rawValue ?? "none") shape=\(MessageText.shape(of: text))" : "read"
+        let reading = incoming.link == nil ? "unreadable \(MessageText.xmppRejectionDetail(of: text))" : "read"
         if case .ready(let model) = phase {
             ExtensionLog.add("links: tap \(reading), handed to the chat list")
             model.pendingLink = incoming

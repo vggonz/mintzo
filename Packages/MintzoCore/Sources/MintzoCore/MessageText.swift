@@ -246,12 +246,12 @@ public enum MessageText {
         return Array(lines[first...last])
     }
 
-    /// A web address or an `xmpp:` link found in a message: where it is and where it leads.
+    /// A web address, an `xmpp:` link or a `mailto:` link found in a message: where it is and where it leads.
     public struct Link: Sendable, Equatable {
         public let range: Range<String.Index>
         public let url: URL
 
-        /// Whether it leads to a web page, as opposed to an `xmpp:` link.
+        /// Whether it leads to a web page, as opposed to an `xmpp:` or `mailto:` link.
         public var isWeb: Bool {
             let scheme = url.scheme?.lowercased()
             return scheme == "http" || scheme == "https"
@@ -261,14 +261,15 @@ public enum MessageText {
     private static let leadingPunctuation: Set<Character> = ["(", "[", "{", "<", "\"", "'", "“", "«", "*", "_", "~", "`"]
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}", ">", "\"", "'", "”", "»", "*", "_", "~", "`"]
 
-    /// The web addresses and `xmpp:` links in a text: words starting with `http://`, `https://`, `www.` or `xmpp:`.
+    /// The links in a text: words starting with `http://`, `https://` or `www.`, and `xmpp:` and `mailto:` links.
     /// The punctuation that wraps an address in prose (a full stop, a closing parenthesis that does not match an
     /// opening one) or styles it (`*https://example.org*`) is left out.
-    /// An `xmpp:` link is also found when something that is not a letter or a number touches it (`Room:xmpp:…`,
-    /// `[room](xmpp:…)`), and when invisible characters (zero-width spaces, direction marks, soft hyphens) sit in it
-    /// or before it: they travel with copied text and cannot be told apart by eye.
-    /// No other scheme is linked, so a message cannot make a tap open anything else. A tap on an `xmpp:` link only
-    /// ever opens a confirmation in the app.
+    /// An `xmpp:` or `mailto:` link is also found when something that is not a letter or a number touches it
+    /// (`Room:xmpp:…`, `[room](xmpp:…)`), and when invisible characters (zero-width spaces, direction marks, soft
+    /// hyphens) sit in it or before it: they travel with copied text and cannot be told apart by eye.
+    /// Only those schemes are linked (see `LinkScheme`), so a message cannot make a tap open anything else. A tap on
+    /// an `xmpp:` link only ever opens a confirmation in the app; one on a `mailto:` link opens the system mail
+    /// composer with the address alone.
     public static func links(in text: String) -> [Link] {
         var found: [Link] = []
         var index = text.startIndex
@@ -276,7 +277,7 @@ public enum MessageText {
             while index < text.endIndex, text[index].isWhitespace { index = text.index(after: index) }
             let start = index
             while index < text.endIndex, !text[index].isWhitespace { index = text.index(after: index) }
-            if start < index, let link = webLink(in: text, word: start..<index) ?? xmppLink(in: text, word: start..<index) {
+            if start < index, let link = webLink(in: text, word: start..<index) ?? schemeLink(in: text, word: start..<index) {
                 found.append(link)
             }
         }
@@ -320,7 +321,46 @@ public enum MessageText {
         return Link(range: start..<end, url: url)
     }
 
-    // MARK: `xmpp:` links
+    // MARK: `xmpp:` and `mailto:` links
+
+    /// The schemes other than `http(s)` that are linked. A message is only ever searched for these, each read by its
+    /// own parser on top of the one generic reading (`URIReference`); another scheme (`tel:`, `sms:`) is one more case
+    /// here and in its parser, never a new way of finding links.
+    private enum LinkScheme: CaseIterable, Sendable {
+        case xmpp
+        case mailto
+
+        var name: String {
+            switch self {
+            case .xmpp: return "xmpp"
+            case .mailto: return "mailto"
+            }
+        }
+
+        /// Where it leads when `candidate` reads as a link of this scheme.
+        func url(for candidate: String) -> URL? {
+            switch self {
+            case .xmpp:
+                // A link with no local part (`xmpp:chat.example.org?register`) is left as plain text on purpose.
+                guard let parsed = XMPPLink.parse(candidate), parsed.hasLocalPart else { return nil }
+                return URL(string: candidate)
+            case .mailto:
+                return MailtoLink.parse(candidate)?.url
+            }
+        }
+
+        /// The step of the reading that gave up on `candidate` (nil when it reads as a link) and, for `xmpp:`, what it
+        /// knew of the address at that point.
+        func failure(of candidate: String) -> (word: String?, rejection: XMPPLink.Rejection?) {
+            switch self {
+            case .xmpp:
+                let rejection = XMPPLink.rejection(of: candidate)
+                return (rejection?.failure.rawValue, rejection)
+            case .mailto:
+                return (MailtoLink.failure(of: candidate)?.rawValue, nil)
+            }
+        }
+    }
 
     /// What a character shows once the invisible parts are taken out; `nil` when nothing is left. Unicode format
     /// characters (zero-width spaces and joiners, direction marks, byte-order marks), the soft hyphen and control
@@ -353,23 +393,23 @@ public enum MessageText {
         return (characters, origins)
     }
 
-    private static let xmppScheme: [Character] = ["x", "m", "p", "p", ":"]
-
-    private static func isScheme(_ characters: [Character], at position: Int) -> Bool {
-        guard position + xmppScheme.count <= characters.count else { return false }
-        for offset in 0..<xmppScheme.count where characters[position + offset].lowercased() != String(xmppScheme[offset]) {
+    /// Whether `characters` has the scheme at `position`, whatever the case.
+    private static func isScheme(_ scheme: LinkScheme, in characters: [Character], at position: Int) -> Bool {
+        let prefix = Array(scheme.name + ":")
+        guard position + prefix.count <= characters.count else { return false }
+        for (offset, expected) in prefix.enumerated() where characters[position + offset].lowercased() != String(expected) {
             return false
         }
         return true
     }
 
-    /// Where the first `xmpp:` of a word starts, and whether a letter or a number touches it.
-    private static func firstScheme(in characters: [Character], from first: Int) -> (position: Int, touchesLetter: Bool)? {
+    /// Where the first scheme of the table starts in a word, which it is, and whether a letter or a number touches it.
+    private static func firstScheme(in characters: [Character], from first: Int) -> (scheme: LinkScheme, position: Int, touchesLetter: Bool)? {
         var position = first
-        while position + xmppScheme.count <= characters.count {
-            if isScheme(characters, at: position) {
+        while position < characters.count {
+            for scheme in LinkScheme.allCases where isScheme(scheme, in: characters, at: position) {
                 let previous = position > first ? characters[position - 1] : nil
-                return (position, previous.map { $0.isLetter || $0.isNumber } ?? false)
+                return (scheme, position, previous.map { $0.isLetter || $0.isNumber } ?? false)
             }
             position += 1
         }
@@ -397,41 +437,69 @@ public enum MessageText {
         return end
     }
 
-    /// The `xmpp:` link in a word: at its start or after something that is not a letter or a number, with invisible
-    /// characters left out of what is checked and of the address that is built, and so out of the tap. A word that is
-    /// a web address is never searched.
-    private static func xmppLink(in text: String, word: Range<String.Index>) -> Link? {
+    /// Whether a word is a web address, which is never searched for other schemes.
+    private static func isWebHead(_ characters: [Character], from first: Int) -> Bool {
+        let head = String(characters[first...].prefix(8)).lowercased()
+        return head.hasPrefix("http://") || head.hasPrefix("https://") || head.hasPrefix("www.")
+    }
+
+    /// The `xmpp:` or `mailto:` link in a word: at its start or after something that is not a letter or a number, with
+    /// invisible characters left out of what is checked and of the address that is built, and so out of the tap. A
+    /// word that is a web address is never searched.
+    private static func schemeLink(in text: String, word: Range<String.Index>) -> Link? {
         guard text[word].utf8.contains(UInt8(ascii: ":")), let (characters, origins) = visibleCharacters(in: text, word: word) else {
             return nil
         }
         var first = 0
         while first < characters.count, leadingPunctuation.contains(characters[first]) { first += 1 }
-        guard characters.count - first <= maxLinkLength else { return nil }
-        let head = String(characters[first...].prefix(8)).lowercased()
-        if head.hasPrefix("http://") || head.hasPrefix("https://") || head.hasPrefix("www.") { return nil }
-        guard let scheme = firstScheme(in: characters, from: first), !scheme.touchesLetter else { return nil }
-        let end = addressEnd(in: characters, from: scheme.position)
-        let candidate = String(characters[scheme.position..<end])
-        guard let parsed = XMPPLink.parse(candidate), parsed.hasLocalPart, let url = URL(string: candidate) else { return nil }
-        return Link(range: origins[scheme.position]..<text.index(after: origins[end - 1]), url: url)
+        guard characters.count - first <= maxLinkLength, !isWebHead(characters, from: first) else { return nil }
+        guard let found = firstScheme(in: characters, from: first), !found.touchesLetter else { return nil }
+        let end = addressEnd(in: characters, from: found.position)
+        guard let url = found.scheme.url(for: String(characters[found.position..<end])) else { return nil }
+        return Link(range: origins[found.position]..<text.index(after: origins[end - 1]), url: url)
     }
 
-    /// Why a message that mentions `xmpp:` has no `xmpp:` link, as one line for the diagnostics log, or `nil` when
-    /// it has one or has nothing that looks like one. It describes the first address without quoting it: its length,
-    /// the step of the reading that gave up, its shape (letters and digits counted, punctuation as it is) and every
+    /// Why a message that mentions `xmpp:` or `mailto:` has no link for it, as one line for the diagnostics log, or
+    /// `nil` when it has nothing that looks like one. It describes the first address without quoting it: the scheme,
+    /// its length, the step of the reading that gave up, its shape (letters and digits counted, punctuation as it is),
+    /// the shape of the parts that were read and the character that was refused with where it is, and every
     /// character that is not plain printable ASCII, with where it is.
     public static func xmppLinkDiagnosis(in text: String) -> String? {
         guard text.utf8.count <= maxSplitLength, text.contains(":") else { return nil }
-        if links(in: text).contains(where: { !$0.isWeb }) { return nil }
         var index = text.startIndex
         while index < text.endIndex {
             while index < text.endIndex, text[index].isWhitespace { index = text.index(after: index) }
             let start = index
             while index < text.endIndex, !text[index].isWhitespace { index = text.index(after: index) }
-            guard start < index, let line = xmppDiagnosis(of: text[start..<index]) else { continue }
+            // A word that is a link, or a web address, has nothing to explain.
+            guard start < index, links(in: String(text[start..<index])).isEmpty,
+                let line = schemeDiagnosis(of: text[start..<index])
+            else { continue }
             return line
         }
         return nil
+    }
+
+    /// What the log says about an `xmpp:` address that is not a link, apart from its length: the step that gave up and
+    /// the shape of what was read, never the text. It is what `xmppLinkDiagnosis` gives for the address and what a tap
+    /// on an unreadable link logs, so both read the same.
+    public static func xmppRejectionDetail(of text: String) -> String {
+        let rejection = XMPPLink.rejection(of: text)
+        return detail(of: text, failure: rejection?.failure.rawValue, rejection: rejection).joined(separator: " ")
+    }
+
+    private static func detail(of candidate: String, failure: String?, rejection: XMPPLink.Rejection?) -> [String] {
+        var parts = ["failure=\(failure ?? "none")", "shape=\(shape(of: candidate))"]
+        if let rejection {
+            if let user = rejection.user { parts.append("user=\(shape(of: user))") }
+            if let domain = rejection.domain { parts.append("domain=\(shape(of: domain))") }
+            if let query = rejection.query { parts.append("query=\(shape(of: query))") }
+            if let scalar = rejection.scalar, let offset = rejection.offset {
+                parts.append("rejected=U+\(String(scalar.value, radix: 16, uppercase: true).leftPadded(to: 4))@\(offset)")
+                if let part = rejection.part { parts.append("in=\(part)") }
+            }
+        }
+        return parts
     }
 
     /// The outline of a piece of text for the logs: runs of ASCII letters (`L4`) and digits (`D3`), other printable
@@ -466,34 +534,36 @@ public enum MessageText {
         return cut || outline.count > limit ? String(outline.prefix(limit)) + "…" : outline
     }
 
-    private static func xmppDiagnosis(of word: Substring) -> String? {
+    private static func schemeDiagnosis(of word: Substring) -> String? {
         guard word.utf8.contains(UInt8(ascii: ":")) else { return nil }
         let scalars = Array(word.unicodeScalars)
         guard scalars.count <= maxLinkLength + 64 else { return nil }
         let text = String(word)
         guard let (characters, _) = visibleCharacters(in: text, word: text.startIndex..<text.endIndex),
-              let scheme = firstScheme(in: characters, from: 0) else { return nil }
-        let end = addressEnd(in: characters, from: scheme.position)
-        let candidate = String(characters[scheme.position..<end])
-        let failure = XMPPLink.failure(of: candidate)
+            let found = firstScheme(in: characters, from: 0)
+        else { return nil }
+        var first = 0
+        while first < characters.count, leadingPunctuation.contains(characters[first]) { first += 1 }
+        guard !isWebHead(characters, from: first) else { return nil }
+        let end = addressEnd(in: characters, from: found.position)
+        let candidate = String(characters[found.position..<end])
+        let (failure, rejection) = found.scheme.failure(of: candidate)
         // A link with no local part is left as plain text on purpose, so there is nothing to explain.
-        if failure == nil, let parsed = XMPPLink.parse(candidate), !parsed.hasLocalPart { return nil }
+        if failure == nil, found.scheme == .xmpp, let parsed = XMPPLink.parse(candidate), !parsed.hasLocalPart { return nil }
         var odd: [String] = []
         for (position, scalar) in scalars.enumerated() where !(scalar.isASCII && scalar.value >= 0x20 && scalar.value < 0x7F) {
             guard odd.count < 8 else { break }
             odd.append("U+" + String(scalar.value, radix: 16, uppercase: true).leftPadded(to: 4) + "@\(position)")
         }
-        let checks = [
-            "length=\(scalars.count)",
-            "candidate=\(candidate.unicodeScalars.count)",
-            "touchesLetter=\(scheme.touchesLetter)",
-            "parsed=\(failure == nil)",
-            "failure=\(failure?.rawValue ?? "none")",
-            "url=\(URL(string: candidate) != nil)",
-            "shape=\(shape(of: candidate))",
-            "unusual=[\(odd.joined(separator: ","))]",
-        ]
-        return "xmpp: " + checks.joined(separator: " ")
+        let checks =
+            [
+                "length=\(scalars.count)",
+                "candidate=\(candidate.unicodeScalars.count)",
+                "touchesLetter=\(found.touchesLetter)",
+                "parsed=\(failure == nil)",
+                "url=\(URL(string: candidate) != nil)",
+            ] + detail(of: candidate, failure: failure, rejection: rejection) + ["unusual=[\(odd.joined(separator: ","))]"]
+        return found.scheme.name + ": " + checks.joined(separator: " ")
     }
 }
 

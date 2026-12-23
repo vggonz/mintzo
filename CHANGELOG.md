@@ -27,6 +27,9 @@ All notable changes to this project are documented in this file. The format foll
   one-to-one chats the author of a quote is shown by name instead of by address.
 - Room pictures: the picture a room publishes is shown in the chat list, the chat header and the room information.
 - Tappable links in the subject of a group, in the room information.
+- `mailto:` links in messages are tappable: a tap opens the system mail composer with the address alone (the
+  `?cc=`, `?bcc=`, `?subject=` and `?body=` a link may carry are dropped). Only a link with exactly one plain address
+  is linked; `tel:`, `sms:`, `javascript:` and every other scheme are still plain text.
 - "Show last seen" (off by default) in Settings → Privacy: while the app is not in use, the presence sent to contacts
   says since when, and the chat header and contact profile show how long ago a contact was last active.
 - Settings are organized in categories: Status, Account, Privacy, Chats, Notifications and About.
@@ -84,8 +87,12 @@ All notable changes to this project are documented in this file. The format foll
 - The share extension said "Nothing to share" for text it could not read. It now tries every representation the system
   offers (and the text the host app gives along with the item), and each failure is written to the extension log without
   the content.
-- `xmpp:` links: the forms `xmpp://user@host?join`, `xmpp:xmpp:user@host` and a trailing `/` are accepted, hidden control
-  characters in a link are ignored, and the link diagnosis (and every tap on a link) now says which step failed.
+- `xmpp:` links in messages were not clickable (the address was rejected as having a forbidden character in its user
+  part). Every link is now first split the way RFC 3986 splits a URI, on the Swift standard library alone, so
+  `xmpp:room@host?join` is a scheme and a path and `xmpp:` can never be taken for the user of the address. The forms
+  `xmpp://user@host?join`, `xmpp:xmpp:user@host` and a trailing `/` are accepted, hidden control characters in a link
+  are ignored, and the link diagnosis (and every tap on a link) now says which step failed, which character was refused
+  and where, and the shape of each part, never the text.
 - Notes to oneself and OMEMO: a message that cannot be read, and every note written to our own address, now leave a line in
   the connection log (device numbers and counts only): which device wrote it, which devices it was written for, whether
   this device was among them. When another device of ours leaves this one out, the device list and the keys this device

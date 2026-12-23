@@ -30,10 +30,10 @@ implements.
   oneself for notes between devices. A chat opens on its oldest unread message, under a "New messages" separator, and
   tapping a quote goes to the message it comes from. Swiping a message toward its leading edge answers it, and swiping a conversation of the chat
   list marks it as read.
-- **`xmpp:` links.** Mintzo handles `xmpp:` links from other apps, web pages and messages: it opens a chat, offers to
+- **`xmpp:` and `mailto:` links.** Mintzo handles `xmpp:` links from other apps, web pages and messages: it opens a chat, offers to
   join a group, to add a contact or to check a contact's OMEMO fingerprints. Only opening a chat happens without a
   confirmation, and a fingerprint from a link is compared with the keys known for the contact but never marks a device
-  as verified by itself.
+  as verified by itself. A `mailto:` link in a message opens the system mail composer with its address alone.
 - **Group chat.** Join, create and bookmark rooms; browse the public rooms of a group chat service by its address;
   room pictures; direct invitations; member and room administration; moderation of other people's messages where the
   room allows it. Private groups (members only, can be encrypted) and public channels (open and listed) are told apart
@@ -228,7 +228,8 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
 - **Diagnostics.** A short in-memory connection log (latest 300 entries, empty at every launch, never containing stanzas
   or credentials) is available under Settings → About → Diagnostics, together with self-checks of the native
   dependencies and, for link previews, the site each request went to and how it ended (an HTTP status, a refusal reason
-  or an error code, never the address or the page), the failing step of `xmpp:` links and, for OMEMO, one line for each
+  or an error code, never the address or the page), the failing step of `xmpp:` and `mailto:` links (with the shape of
+  their parts and the refused character, never the text) and, for OMEMO, one line for each
   message that could not be read and for each note to oneself (device numbers and counts only). The logs are shared as
   `.txt` files.
 
@@ -290,14 +291,21 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   which has neither quotes nor directives. The `<unstyled/>` hint is not supported, and `/me` actions keep their own
   italic style. Search and copy use the original body. Bodies over 20,000 bytes are shown unstyled so that the work
   stays bounded; the lookups are precomputed, so a hostile body of directives is read a fixed number of times.
-- **`xmpp:` links.** `XMPPLink` (MintzoCore) is the single parser of `xmpp:` URIs ([XEP-0147], RFC 5122): query
+- **`xmpp:` links.** `XMPPLink` (MintzoCore) is the single parser of `xmpp:` URIs ([XEP-0147], RFC 5122), and it reads
+  them on top of `URIReference`, the one generic reading every link goes through (RFC 3986 section 3,
+  `scheme:[//authority]path[?query][#fragment]`, on the Swift standard library alone, with no Foundation text API in
+  the decision, so a link is read the same way on every platform). Query
   parameters are separated by `;` or `&`, values are percent-decoded, only the first `=` splits a name from its value,
   and the first recognised action wins (`join`, then `roster` or `subscribe`, then `omemo`, then `message`). A link is
   untrusted input, so the input is capped (2 KB, 16 parameters, 8 fingerprints) and parsing never acts on anything.
   The app declares the `xmpp` URL scheme; `LinkRouter` decides what a link does, and `LinkedText` sends the `xmpp:`
   links of messages (also those inside quotes and `/me` actions) through the same path. In text, `MessageText.links(in:)`
-  finds an `xmpp:` address even when it follows other text without a space or carries invisible formatting characters;
-  an address of only a domain (`?register;preauth=…`) is not linked. Universal links need Associated Domains, so they
+  searches for the schemes of a small table (`LinkScheme`: `xmpp`, `mailto`; `http(s)` and `www.` keep their own path)
+  and finds such an address even when it follows other text without a space or carries invisible formatting
+  characters; an `xmpp:` address of only a domain (`?register;preauth=…`) is not linked. `mailto:` goes through
+  `MailtoLink`, which accepts one plain ASCII address and rebuilds the URL from it, so a link cannot add recipients or
+  a body; a tap is left to the system. Another scheme is one more case of the table and one more parser. Universal
+  links need Associated Domains, so they
   are not used. iOS hands a URL scheme to a single app and offers no chooser: when several installed apps register
   `xmpp`, the system decides which one receives links opened from outside. Links tapped in a chat never go through
   the system and always reach Mintzo. Invitations to register (`register;preauth`) and the

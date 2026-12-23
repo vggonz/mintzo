@@ -1,5 +1,3 @@
-import Foundation
-
 /// An `xmpp:` link (RFC 5122, XEP-0147): an address plus what to do with it.
 ///
 /// Links come from other apps, web pages and messages, so they are untrusted input: parsing never acts on anything,
@@ -34,7 +32,7 @@ public struct XMPPLink: Sendable, Equatable {
     private static let maxFingerprints = 8
     private static let maxValueLength = 256
 
-    private static let scheme = "xmpp:"
+    private static let scheme = "xmpp"
 
     /// Why a piece of text is not an `xmpp:` link: the step that gave up, as a short word for the diagnostics log.
     public enum Failure: String, Error, Sendable, Equatable {
@@ -48,57 +46,102 @@ public struct XMPPLink: Sendable, Equatable {
         case emptyDomainLabel = "empty-domain-label"
     }
 
+    /// A `Failure` with what the reading knew when it gave up: the part it was checking (`user`, `domain`, `resource`,
+    /// `account` or `address` for the whole), the character it refused with its place in that part (counted in Unicode
+    /// scalars from 0), and the pieces it had read. For the diagnostics log, which only ever shows their shape.
+    public struct Rejection: Error, Sendable, Equatable {
+        public var failure: Failure
+        public var part: String?
+        public var scalar: Unicode.Scalar?
+        public var offset: Int?
+        public var user: String?
+        public var domain: String?
+        public var query: String?
+
+        init(
+            _ failure: Failure, part: String? = nil, scalar: Unicode.Scalar? = nil, offset: Int? = nil, user: String? = nil,
+            domain: String? = nil
+        ) {
+            self.failure = failure
+            self.part = part
+            self.scalar = scalar
+            self.offset = offset
+            self.user = user
+            self.domain = domain
+        }
+    }
+
     public static func parse(_ text: String) -> XMPPLink? {
         try? read(text).get()
     }
 
     /// The step that makes `parse` give up on `text`, or nil when it reads as a link.
     public static func failure(of text: String) -> Failure? {
-        if case .failure(let failure) = read(text) { return failure }
+        rejection(of: text)?.failure
+    }
+
+    /// What made `parse` give up on `text`, or nil when it reads as a link.
+    public static func rejection(of text: String) -> Rejection? {
+        if case .failure(let rejection) = read(text) { return rejection }
         return nil
     }
 
-    private static func read(_ text: String) -> Result<XMPPLink, Failure> {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.utf8.count <= maxLength else { return .failure(.tooLong) }
-        var rest = Substring(trimmed)
-        func startsWithScheme() -> Bool { rest.prefix(scheme.count).lowercased() == scheme }
-        guard startsWithScheme() else { return .failure(.noScheme) }
-        // `xmpp:xmpp:room@example.org` is a link pasted after its own scheme.
-        while startsWithScheme() { rest = rest.dropFirst(scheme.count) }
-        if let fragment = rest.firstIndex(of: "#") { rest = rest[..<fragment] }
-
-        var path = rest
-        var query: Substring = ""
-        if let mark = rest.firstIndex(of: "?") {
-            path = rest[..<mark]
-            query = rest[rest.index(after: mark)...]
+    private static func read(_ text: String) -> Result<XMPPLink, Rejection> {
+        let trimmed = LinkText.trimmed(text)
+        guard trimmed.utf8.count <= maxLength else { return .failure(Rejection(.tooLong)) }
+        guard let reference = URIReference(parsing: collapsingRepeatedScheme(trimmed)), reference.scheme == scheme else {
+            return .failure(Rejection(.noScheme))
         }
+        return interpret(reference).mapError { rejection in
+            var rejection = rejection
+            rejection.query = reference.query
+            return rejection
+        }
+    }
 
+    /// `xmpp:xmpp:room@example.org` is a link pasted after its own scheme: the repeats are dropped.
+    private static func collapsingRepeatedScheme(_ text: String) -> String {
+        var scalars = Array(text.unicodeScalars)
+        let length = scheme.unicodeScalars.count + 1
+        func startsWithScheme(at start: Int) -> Bool {
+            guard start + length <= scalars.count else { return false }
+            return LinkText.string(scalars[start..<start + length]).lowercased() == scheme + ":"
+        }
+        guard startsWithScheme(at: 0) else { return text }
+        while startsWithScheme(at: length) { scalars.removeFirst(length) }
+        return LinkText.string(scalars[...])
+    }
+
+    private static func interpret(_ reference: URIReference) -> Result<XMPPLink, Rejection> {
         var account: String?
-        if path.hasPrefix("//") {
+        var target = reference.path
+        if let authority = reference.authority {
             // `xmpp://account@host/romeo@example.net`: what comes before the first slash names the acting account.
-            let authority = path.dropFirst(2)
-            if let slash = authority.firstIndex(of: "/") {
-                guard let named = String(authority[..<slash]).removingPercentEncoding else { return .failure(.badEscape) }
-                switch bareAddress(named) {
-                case .success(let address): account = address
-                case .failure(let failure): return .failure(failure)
+            let named = LinkText.droppingTrailing("/", from: LinkText.droppingLeading("/", from: reference.path))
+            if !named.isEmpty {
+                guard let decodedAccount = PercentEncoding.decode(authority) else {
+                    return .failure(Rejection(.badEscape, part: "account"))
                 }
-                path = authority[authority.index(after: slash)...]
-            } else if authority.contains("@") {
+                switch bareAddress(decodedAccount) {
+                case .success(let address): account = address
+                case .failure(let rejection): return .failure(rejection)
+                }
+                target = named
+            } else if authority.unicodeScalars.contains("@") {
                 // `xmpp://room@example.org?join`: written like a web address, it names the target and nobody acts.
-                path = authority
+                target = authority
             } else {
-                return .failure(.noAddress)
+                return .failure(Rejection(.noAddress))
             }
         }
         // A closing slash (`xmpp:room@example.org/`) is a habit from web addresses, not an empty resource.
-        while path.hasSuffix("/") { path = path.dropLast() }
-        guard let decoded = String(path).removingPercentEncoding else { return .failure(.badEscape) }
+        target = LinkText.droppingTrailing("/", from: target)
+        guard let decoded = PercentEncoding.decode(target) else { return .failure(Rejection(.badEscape, part: "address")) }
         switch bareAddress(decoded) {
-        case .success(let jid): return .success(XMPPLink(jid: jid, account: account, action: action(from: query)))
-        case .failure(let failure): return .failure(failure)
+        case .success(let jid):
+            return .success(XMPPLink(jid: jid, account: account, action: action(from: Substring(reference.query ?? ""))))
+        case .failure(let rejection):
+            return .failure(rejection)
         }
     }
 
@@ -126,9 +169,9 @@ public struct XMPPLink: Sendable, Equatable {
         }
 
         func value(_ name: String) -> String? {
-            guard let text = values[name]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-                text.count <= maxValueLength
-            else { return nil }
+            guard let raw = values[name] else { return nil }
+            let text = LinkText.trimmed(raw)
+            guard !text.isEmpty, text.count <= maxValueLength else { return nil }
             return text
         }
 
@@ -144,20 +187,50 @@ public struct XMPPLink: Sendable, Equatable {
 
     private static func decoded<S: StringProtocol>(_ text: S) -> String {
         let raw = String(text)
-        return raw.removingPercentEncoding ?? raw
+        return PercentEncoding.decode(raw) ?? raw
     }
 
-    /// The bare, lower-case address in a piece of text, or the reason it does not look like one.
-    private static func bareAddress(_ text: String) -> Result<String, Failure> {
-        guard !text.isEmpty else { return .failure(.noAddress) }
-        guard let jid = JID(text) else { return .failure(.badAddress) }
-        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(CharacterSet(charactersIn: "\"&'/:<>@"))
-        if let local = jid.local, local.unicodeScalars.contains(where: forbidden.contains) { return .failure(.forbiddenInUser) }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._"))
-        guard jid.domain.unicodeScalars.allSatisfy(allowed.contains) else { return .failure(.badDomain) }
-        guard !jid.domain.split(separator: ".", omittingEmptySubsequences: false).contains(where: \.isEmpty) else {
-            return .failure(.emptyDomainLabel)
+    /// The most a part of an address (user, domain or resource) may take, in UTF-8 bytes (RFC 7622).
+    private static let maxPartBytes = 1023
+
+    /// The bare, lower-case address in a piece of text (`user@domain`, with an optional `/resource` that is dropped),
+    /// or the reason it does not look like one. It is read on the Unicode scalars, not on `Character`s or Foundation
+    /// character sets, so what it accepts does not depend on the platform.
+    private static func bareAddress(_ text: String) -> Result<String, Rejection> {
+        guard !text.isEmpty else { return .failure(Rejection(.noAddress)) }
+        let scalars = Array(text.unicodeScalars)
+        var main = scalars[...]
+        var resource: ArraySlice<Unicode.Scalar>?
+        if let slash = scalars.firstIndex(of: "/") {
+            main = scalars[..<slash]
+            resource = scalars[(slash + 1)...]
         }
-        return .success(jid.bareString)
+        var user: ArraySlice<Unicode.Scalar>?
+        var host = main
+        if let at = main.firstIndex(of: "@") {
+            user = main[..<at]
+            host = main[(at + 1)...]
+        }
+        let userText = user.map(LinkText.string)
+        let domainText = LinkText.string(host)
+        func reject(_ failure: Failure, in part: String, scalar: Unicode.Scalar? = nil, at offset: Int? = nil) -> Result<String, Rejection> {
+            .failure(Rejection(failure, part: part, scalar: scalar, offset: offset, user: userText, domain: domainText))
+        }
+
+        if let resource, resource.isEmpty || LinkText.string(resource).utf8.count > maxPartBytes {
+            return reject(.badAddress, in: "resource")
+        }
+        if let user, user.isEmpty || userText?.utf8.count ?? 0 > maxPartBytes { return reject(.badAddress, in: "user") }
+        if host.isEmpty || domainText.utf8.count > maxPartBytes || host.contains("@") { return reject(.badAddress, in: "domain") }
+        if let user, let bad = user.firstIndex(where: LinkText.isForbiddenInUser) {
+            return reject(.forbiddenInUser, in: "user", scalar: user[bad], at: bad - user.startIndex)
+        }
+        if let bad = host.firstIndex(where: { !LinkText.isDomainCharacter($0) }) {
+            return reject(.badDomain, in: "domain", scalar: host[bad], at: bad - host.startIndex)
+        }
+        if host.split(separator: ".", omittingEmptySubsequences: false).contains(where: \.isEmpty) {
+            return reject(.emptyDomainLabel, in: "domain")
+        }
+        return .success((userText.map { $0.lowercased() + "@" } ?? "") + domainText.lowercased())
     }
 }

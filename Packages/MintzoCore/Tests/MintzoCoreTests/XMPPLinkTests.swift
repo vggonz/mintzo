@@ -80,6 +80,84 @@ final class XMPPLinkTests: XCTestCase {
         XCTAssertEqual(XMPPLink.failure(of: "xmpp:" + String(repeating: "a", count: 3000)), .tooLong)
     }
 
+    func testTheSchemeIsNeverPartOfTheAddress() throws {
+        let room = "discuss@conference.soprani.ca"
+        for text in [
+            "xmpp:\(room)?join", "XMPP:\(room)?join", "xmpp:xmpp:\(room)?join", "xmpp://\(room)?join", "xmpp://\(room)/?join",
+            "xmpp:xmpp://\(room)?join", "xmpp:\(room)/nick?join", "xmpp:discuss%40conference.soprani.ca?join",
+            "xmpp:\(room)?join#fragment", "  xmpp:\(room)?join  ",
+        ] {
+            let link = try XCTUnwrap(XMPPLink.parse(text), text)
+            XCTAssertEqual(link.jid, room, text)
+            XCTAssertEqual(link.action, .join(password: nil), text)
+            XCTAssertFalse(link.jid.contains(":"), text)
+            XCTAssertNil(XMPPLink.rejection(of: text), text)
+        }
+        XCTAssertNil(XMPPLink.parse("xmpp:discuss:xmpp:\(room)"))
+    }
+
+    func testEveryPlainCharacterIsAcceptedInAnAddress() {
+        let plain = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+~=")
+        for character in plain {
+            XCTAssertNotNil(XMPPLink.parse("xmpp:a\(character)b@example.org"), "user \(character)")
+        }
+        for character in plain where !"+~=".contains(character) {
+            XCTAssertEqual(XMPPLink.parse("xmpp:a@ex\(character)ample.org")?.jid, "a@ex\(character)ample.org".lowercased(), "domain \(character)")
+        }
+    }
+
+    func testACharacterThatCannotBeInAUserIsNamedWithItsPosition() throws {
+        for scalar in ["\"", "&", "'", ":", "<", ">", " ", "\t", "\n", "\u{0}", "\u{7F}", "\u{200B}", "\u{A0}", "\u{AD}"]
+            as [Unicode.Scalar]
+        {
+            let name = "U+" + String(scalar.value, radix: 16)
+            let rejection = try XCTUnwrap(XMPPLink.rejection(of: "xmpp:ab\(scalar)cd@example.org"), name)
+            XCTAssertEqual(rejection.failure, .forbiddenInUser, name)
+            XCTAssertEqual(rejection.part, "user", name)
+            XCTAssertEqual(rejection.scalar, scalar, name)
+            XCTAssertEqual(rejection.offset, 2, name)
+            XCTAssertEqual(rejection.user?.unicodeScalars.count, 5, name)
+            XCTAssertEqual(rejection.domain, "example.org", name)
+        }
+    }
+
+    func testAnEscapedCharacterIsJudgedAfterItIsDecoded() {
+        XCTAssertEqual(XMPPLink.parse("xmpp:caf%C3%A9@example.org")?.jid, "café@example.org")
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a%3Ab@example.org"), .forbiddenInUser)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a%zz@example.org"), .badEscape)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a%C3@example.org"), .badEscape)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a%00@example.org"), .badEscape)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@example.org%zz"), .badEscape)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp://a%zz@example.org/room@example.org"), .badEscape)
+    }
+
+    func testDomainsAreCheckedLabelByLabel() {
+        XCTAssertEqual(XMPPLink.parse("xmpp:a@münchen.de")?.jid, "a@münchen.de")
+        XCTAssertEqual(XMPPLink.parse("xmpp:a@Mu\u{308}nchen.de")?.hasLocalPart, true)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@ex!ample.org"), .badDomain)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@exa%20mple.org"), .badDomain)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@a..b"), .emptyDomainLabel)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@example.org."), .emptyDomainLabel)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@"), .badAddress)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:@example.org"), .badAddress)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@b@c"), .badAddress)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:/room@example.org"), .badAddress)
+        XCTAssertEqual(XMPPLink.failure(of: "xmpp:a@example.org/" + String(repeating: "r", count: 1100)), .badAddress)
+    }
+
+    func testARejectionDescribesTheLinkWithoutNeedingItsText() throws {
+        let rejection = try XCTUnwrap(XMPPLink.rejection(of: "xmpp:room@exa mple.org?join;password=x"))
+        XCTAssertEqual(rejection.failure, .badDomain)
+        XCTAssertEqual(rejection.part, "domain")
+        XCTAssertEqual(rejection.scalar, " ")
+        XCTAssertEqual(rejection.offset, 3)
+        XCTAssertEqual(rejection.user, "room")
+        XCTAssertEqual(rejection.domain, "exa mple.org")
+        XCTAssertEqual(rejection.query, "join;password=x")
+        XCTAssertEqual(XMPPLink.rejection(of: "https://example.org")?.failure, .noScheme)
+        XCTAssertNil(XMPPLink.rejection(of: "xmpp:room@example.org"))
+    }
+
     // MARK: Actions
 
     func testQueryTypesPickTheAction() {
