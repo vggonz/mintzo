@@ -25,6 +25,10 @@ final class ChatViewModel {
     /// A position found and waiting for the user to confirm sharing it.
     var pendingLocation: GeoURI?
     private(set) var isLocating = false
+    /// Pictures and videos pasted into the composer, waiting for the user to confirm sending them.
+    private(set) var pastedFiles: [PickedFile] = []
+    private(set) var pastedSkippedSome = false
+    private(set) var isPreparingPaste = false
     let recorder = VoiceRecorder()
     /// The message whose text is being changed in the composer, if any.
     private(set) var editing: MessageRow?
@@ -50,6 +54,8 @@ final class ChatViewModel {
     @ObservationIgnored private var isComposing = false
     @ObservationIgnored private var typingTimer: Task<Void, Never>?
     @ObservationIgnored private var draftSaver: Task<Void, Never>?
+    /// Raised when the chat is left, so a paste that is still being read doesn't leave files behind.
+    @ObservationIgnored private var pasteGeneration = 0
 
     init(model: AppModel, conversation: Conversation) {
         self.model = model
@@ -287,6 +293,8 @@ final class ChatViewModel {
     func disappeared() {
         stopComposing()
         recorder.cancel()
+        pasteGeneration += 1
+        discardPasted()
         draftSaver?.cancel()
         Task { await saveDraft() }
     }
@@ -361,6 +369,59 @@ final class ChatViewModel {
                 model.errorMessage = MediaImportError.unreadable.message
             }
         }
+    }
+
+    // MARK: Pasting
+
+    /// Pictures and videos taken from the pasteboard in one go.
+    static let pasteLimit = 10
+
+    /// Whether pasting a picture or a video is offered: not while the message can't be sent, while another message is
+    /// being edited or while a voice message is recorded.
+    var canPasteMedia: Bool { canCompose && !isEditing && !recorder.isRecording }
+
+    /// Copies what was pasted into the attachments directory, then shows it for confirmation before sending.
+    func paste(_ providers: [NSItemProvider]) {
+        guard canPasteMedia, !isPreparingPaste, pastedFiles.isEmpty, !providers.isEmpty else { return }
+        isPreparingPaste = true
+        pasteGeneration += 1
+        let generation = pasteGeneration
+        let files = model.attachments.files
+        let items = PastedProviders(providers: providers)
+        Task {
+            defer { isPreparingPaste = false }
+            try? files.prepare()
+            let batch = await MediaImporter(files: files).pasted(items, limit: Self.pasteLimit)
+            guard generation == pasteGeneration else {
+                for file in batch.files { files.remove(file.localPath) }
+                return
+            }
+            if batch.files.isEmpty {
+                model.errorMessage = batch.tooLarge > 0
+                    ? MediaImportError.tooLarge.message : MediaImportError.unreadable.message
+            } else {
+                pastedSkippedSome = batch.unreadable + batch.tooLarge + batch.omitted > 0
+                pastedFiles = batch.files
+            }
+        }
+    }
+
+    /// Sends each pasted file as a message of its own, the way a file picked from the library is sent.
+    func sendPasted() {
+        let files = pastedFiles
+        pastedFiles = []
+        pastedSkippedSome = false
+        let conversation = conversation
+        Task {
+            for file in files { await model.send(file, to: conversation) }
+        }
+    }
+
+    func discardPasted() {
+        let files = model.attachments.files
+        for file in pastedFiles { files.remove(file.localPath) }
+        pastedFiles = []
+        pastedSkippedSome = false
     }
 
     func startRecording() {

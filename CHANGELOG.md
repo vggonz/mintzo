@@ -44,6 +44,8 @@ All notable changes to this project are documented in this file. The format foll
   carries), to add a contact, or to check a contact's OMEMO fingerprints. Everything but opening a chat asks first, and
   the fingerprints of a link never mark a device as verified without the user confirming it.
 - Swipe a message toward its leading edge to reply to it.
+- Paste pictures and videos from the clipboard into a chat: the message field offers Paste when the clipboard holds
+  media, shows what was pasted (up to 10 items) and sends each one as a message of its own after confirmation.
 - Swipe a conversation of the chat list to the right to mark it as read (and clear its notifications); Pin stays as
   the second action.
 - Browsing the public rooms of a group chat service from the join sheet, by its address or from the account's server.

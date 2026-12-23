@@ -9,7 +9,7 @@ struct ComposerReply: Equatable {
 struct ComposerView: View {
     @Binding var text: String
     /// Whether the field has the keyboard, so the chat can take it away when the conversation is tapped.
-    var isFocused: FocusState<Bool>.Binding
+    var isFocused: Binding<Bool>
     var isEnabled = true
     /// Present when the chat can send voice messages: the microphone takes the place of Send while the field is empty.
     var recorder: VoiceRecorder?
@@ -24,6 +24,8 @@ struct ComposerView: View {
     /// The message the next text will answer: the field shows a banner naming it.
     var reply: ComposerReply?
     var onCancelReply: () -> Void = {}
+    /// Receives pictures and videos pasted into the field. Without it the field pastes text only.
+    var onPasteMedia: (([NSItemProvider]) -> Void)?
 
     private var canSend: Bool { isEnabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var showsMicrophone: Bool {
@@ -92,12 +94,7 @@ struct ComposerView: View {
             .disabled(isEditing)
             .accessibilityLabel(Text("Attach"))
 
-            TextField("Message", text: $text, axis: .vertical)
-                .focused(isFocused)
-                .lineLimit(1...5)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
+            MessageField(text: $text, isFocused: isFocused, onPasteMedia: onPasteMedia)
 
             if showsMicrophone {
                 Button(action: onRecord) {

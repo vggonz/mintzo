@@ -21,7 +21,7 @@ struct ChatView: View {
     /// A chat with unread messages stays hidden until it has been placed on the first of them, so that it opens there
     /// instead of scrolling there.
     @State private var awaitsLanding: Bool
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
     @AppStorage(Preferences.reactionPaletteKey) private var reactionPaletteData = Data()
     @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
     @Environment(\.dismiss) private var dismiss
@@ -179,7 +179,8 @@ struct ChatView: View {
                     isEditing: viewModel.isEditing,
                     onCancelEdit: { viewModel.cancelEdit() },
                     reply: viewModel.composerReply,
-                    onCancelReply: { viewModel.cancelReply() })
+                    onCancelReply: { viewModel.cancelReply() },
+                    onPasteMedia: viewModel.canPasteMedia ? { viewModel.paste($0) } : nil)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -214,11 +215,14 @@ struct ChatView: View {
             }
         }
         .overlay(alignment: .top) {
-            if viewModel.isLocating {
+            if viewModel.isLocating || viewModel.isPreparingPaste {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("Finding your location…")
-                        .font(.subheadline)
+                    if viewModel.isLocating {
+                        Text("Finding your location…").font(.subheadline)
+                    } else {
+                        Text("Loading…").font(.subheadline)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -236,6 +240,16 @@ struct ChatView: View {
                     onSend: { viewModel.sendPendingLocation() },
                     onCancel: { viewModel.pendingLocation = nil })
             }
+        }
+        .sheet(isPresented: Binding(
+            get: { !viewModel.pastedFiles.isEmpty },
+            set: { if !$0 { viewModel.discardPasted() } })
+        ) {
+            PastedMediaSheet(
+                files: viewModel.pastedFiles, urls: viewModel.model.attachments.files,
+                skippedSome: viewModel.pastedSkippedSome,
+                onSend: { viewModel.sendPasted() },
+                onCancel: { viewModel.discardPasted() })
         }
         .sheet(isPresented: $showsAttachments) {
             AttachmentSheet { viewModel.attach($0) }
