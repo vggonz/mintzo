@@ -103,6 +103,83 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(positions(entries), [.single, .single, .single])
     }
 
+    func testTheUnreadMarkGoesBeforeTheFirstUnreadMessageAndBreaksTheRun() {
+        let rows = [row(1, at: 0), row(2, at: 1), row(3, at: 2), row(4, at: 3)]
+        let entries = MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar, unreadFrom: 3)
+        XCTAssertEqual(entries.map(\.id), ["day-1699920000", "msg-1", "msg-2", "unread-separator", "msg-3", "msg-4"])
+        XCTAssertEqual(positions(entries), [.first, .last, .first, .last])
+    }
+
+    func testTheUnreadMarkFollowsTheDaySeparatorWhenTheMessageOpensADay() {
+        let rows = [row(1, at: 0), row(2, at: 24 * 60), row(3, at: 24 * 60 + 1)]
+        let entries = MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar, unreadFrom: 2)
+        XCTAssertEqual(
+            entries.map(\.id), ["day-1699920000", "msg-1", "day-1700006400", "unread-separator", "msg-2", "msg-3"])
+        XCTAssertEqual(positions(entries), [.single, .first, .last])
+    }
+
+    func testTheUnreadMarkOnTheFirstMessageLeadsTheTimeline() {
+        let rows = [row(1, at: 0), row(2, at: 1)]
+        let entries = MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar, unreadFrom: 1)
+        XCTAssertEqual(entries.map(\.id), ["day-1699920000", "unread-separator", "msg-1", "msg-2"])
+    }
+
+    func testTheUnreadMarkInAGroupKeepsSenderNamesCoherent() {
+        let rows = [row(1, at: 0, nick: "ann"), row(2, at: 1, nick: "ann"), row(3, at: 2, nick: "ann")]
+        let entries = MessageTimeline.build(rows: rows, isGroup: true, calendar: calendar, unreadFrom: 2)
+        let names = entries.compactMap { entry -> Bool? in
+            if case .message(let m) = entry { return m.showsSenderName } else { return nil }
+        }
+        XCTAssertEqual(names, [true, true, false])
+    }
+
+    func testNoUnreadMarkWithoutAKnownMessage() {
+        let rows = [row(1, at: 0), row(2, at: 1), row(3, at: 2)]
+        let plain = MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar)
+        XCTAssertEqual(MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar, unreadFrom: nil), plain)
+        XCTAssertEqual(MessageTimeline.build(rows: rows, isGroup: false, calendar: calendar, unreadFrom: 99), plain)
+        XCTAssertFalse(plain.contains(.unreadSeparator))
+        XCTAssertEqual(Set(plain.map(\.id)).count, plain.count)
+    }
+
+    // MARK: ScrollEnd
+
+    func testEmptySpaceBelowOnlyCountsWhenTallContentIsScrolledPastItsEnd() {
+        // Taller than the viewport and scrolled 90 pt past the end.
+        XCTAssertEqual(ScrollEnd.emptySpaceBelow(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: -90), 90)
+        // At the end, or above it.
+        XCTAssertEqual(ScrollEnd.emptySpaceBelow(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: 0), 0)
+        XCTAssertEqual(ScrollEnd.emptySpaceBelow(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: 300), 0)
+        // A short conversation is anchored to the bottom by the scroll view: whatever is above it is not a gap.
+        XCTAssertEqual(ScrollEnd.emptySpaceBelow(contentHeight: 300, viewportHeight: 700, distanceFromBottom: -400), 0)
+    }
+
+    func testTheEndHasATolerance() {
+        XCTAssertTrue(ScrollEnd.isAtEnd(distanceFromBottom: -50))
+        XCTAssertTrue(ScrollEnd.isAtEnd(distanceFromBottom: 24))
+        XCTAssertFalse(ScrollEnd.isAtEnd(distanceFromBottom: 25))
+    }
+
+    func testCorrectionIsNeededForAGapOrForSomeoneWhoLeftTheEnd() {
+        // A gap bigger than the tolerance is always closed.
+        XCTAssertTrue(
+            ScrollEnd.needsCorrection(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: -120, wasAtEnd: false))
+        // A small overshoot of someone reading older messages is left alone.
+        XCTAssertFalse(
+            ScrollEnd.needsCorrection(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: -10, wasAtEnd: false))
+        // Someone who was at the end and is no longer exactly on it is brought back.
+        XCTAssertTrue(
+            ScrollEnd.needsCorrection(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: 40, wasAtEnd: true))
+        XCTAssertFalse(
+            ScrollEnd.needsCorrection(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: 0.5, wasAtEnd: true))
+        // Reading older messages: not pulled to the end.
+        XCTAssertFalse(
+            ScrollEnd.needsCorrection(contentHeight: 2000, viewportHeight: 700, distanceFromBottom: 500, wasAtEnd: false))
+        // Short content is never corrected.
+        XCTAssertFalse(
+            ScrollEnd.needsCorrection(contentHeight: 300, viewportHeight: 700, distanceFromBottom: 40, wasAtEnd: true))
+    }
+
     // MARK: DemoSeeder
 
     func testDemoSeederProducesRepresentativeData() async throws {

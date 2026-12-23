@@ -57,10 +57,13 @@ All notable changes to this project are documented in this file. The format foll
 - Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet
   reviewed.
 - A dark and a tinted variant of the app icon for the iOS home screen. `scripts/make-icon.py` generates the three.
+- A "New messages" separator in a chat, before the first message that was unread when the chat was opened. It stays
+  while the chat is open; messages that arrive meanwhile do not get one.
 
 ### Changed
 
 - A chat opens positioned on its oldest unread message, without a scroll animation, instead of at the end.
+- In the information of a group, "Mute" and "Leave group" come before the list of participants.
 - Tapping a quote goes to the original message. This covers replies and the quotes that other clients write as `>`
   lines, which are looked up by their text among the previous messages; nothing happens when the original is not found.
 - The initials of avatars are legible on every color: the greens and cyans of the palette are darker.
@@ -93,5 +96,14 @@ All notable changes to this project are documented in this file. The format foll
   when the app opens or resumes: the name a room announces is kept, and a bookmark only names a room that has none.
 - With link previews on, the text of a message was aligned to the right over the preview card; it now lines up with the
   card on the left.
+- After opening a chat that had unread messages, the last message could drift toward the middle of the screen and leave
+  an empty gap under it. The chat now keeps itself at the end whenever it was there when its layout changed, and it
+  corrects any empty space under the last message once the scroll view is at rest.
+- `xmpp:` links in chats are shown and tapped in more places: inside quotes (written as `>` lines and the box of a
+  reply), in `/me` actions, when they follow text without a space (as in `room:xmpp:…` or `[room](xmpp:…)`) and when
+  the address carries invisible formatting characters or a soft hyphen. Tapping one while another chat is open now
+  works, and so does opening a chat from a notification while a chat is open. When a message with an `xmpp:` address
+  still gets no link, a `links:` line in Settings → Diagnostics → Extensions describes the address (its length and any
+  unusual characters, never the message).
 
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

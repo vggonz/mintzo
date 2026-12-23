@@ -27,8 +27,8 @@ implements.
 - **Chat.** One-to-one conversations with delivery receipts, read markers, typing notifications, replies, edits,
   deletion, emoji reactions, drafts, full-text message search, tappable links, optional link previews, quoted
   messages, text styling (`*strong*`, `_emphasis_`, `~strike~`, `monospace` and code blocks) and a conversation with
-  oneself for notes between devices. A chat opens on its oldest unread message, and tapping a quote goes to the
-  message it comes from. Swiping a message toward its leading edge answers it, and swiping a conversation of the chat
+  oneself for notes between devices. A chat opens on its oldest unread message, under a "New messages" separator, and
+  tapping a quote goes to the message it comes from. Swiping a message toward its leading edge answers it, and swiping a conversation of the chat
   list marks it as read.
 - **`xmpp:` links.** Mintzo handles `xmpp:` links from other apps, web pages and messages: it opens a chat, offers to
   join a group, to add a contact or to check a contact's OMEMO fingerprints. Only opening a chat happens without a
@@ -251,7 +251,16 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
 - **Unread messages.** A chat opens positioned on its oldest unread message, without a scroll animation: the list is
   kept hidden until the position is taken. `FirstUnread` (MintzoCore) finds that message from the unread count the
   conversation had when it was opened, widening the loaded window (up to 1000 messages) when there are more unread
-  messages than it holds. A chat opened from a search result goes to that result instead.
+  messages than it holds. `MessageTimeline` places a "New messages" separator before it, after the day separator when
+  that message opens a day, and ends the run of consecutive messages there so the bubbles round off at the separator.
+  The separator belongs to the opening: it stays while the chat is open and messages that arrive meanwhile do not get
+  one. The chat lands on the separator. A chat opened from a search result goes to that result instead.
+- **Keeping the end.** A chat that was at its end stays there when its layout changes (the composer, the keyboard, a
+  note above the composer, pictures that load), and no empty space is left under the last message.
+  `ScrollEnd` (MintzoCore) holds the rules (a 24-point tolerance for "at the end", the empty space under the content,
+  when a correction is needed); `ChatView` tracks whether the reader was at the end and, after a layout change or when
+  the scroll view comes to rest with space under the last message, scrolls back to the end without animation. It never
+  does so while the reader is dragging, during the landing on the first unread message or the jump to a quote.
 - **Quotes.** Many clients quote by prefixing lines with `>` instead of sending a reply element. `MessageText.blocks(in:)`
   (MintzoCore) splits a body into text and quote blocks following the block quote rule of [XEP-0393]. Only the first
   level is shown, which is the message being answered; deeper levels are the history that message already carried and
@@ -275,8 +284,12 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   and the first recognised action wins (`join`, then `roster` or `subscribe`, then `omemo`, then `message`). A link is
   untrusted input, so the input is capped (2 KB, 16 parameters, 8 fingerprints) and parsing never acts on anything.
   The app declares the `xmpp` URL scheme; `LinkRouter` decides what a link does, and `LinkedText` sends the `xmpp:`
-  links of messages through the same path. Universal links need Associated Domains, so they are not used, and another
-  app that registers the scheme may be offered by iOS instead. Invitations to register (`register;preauth`) and the
+  links of messages (also those inside quotes and `/me` actions) through the same path. In text, `MessageText.links(in:)`
+  finds an `xmpp:` address even when it follows other text without a space or carries invisible formatting characters;
+  an address of only a domain (`?register;preauth=…`) is not linked. Universal links need Associated Domains, so they
+  are not used. iOS hands a URL scheme to a single app and offers no chooser: when several installed apps register
+  `xmpp`, the system decides which one receives links opened from outside. Links tapped in a chat never go through
+  the system and always reach Mintzo. Invitations to register (`register;preauth`) and the
   prefilled `body` are not supported. `FingerprintCheck` (MintzoCore) compares fingerprints from a link, or from a
   scanned QR code, with a contact's known devices.
 - **Gestures.** `ReplySwipe` moves a message toward its leading edge (so, in right-to-left languages, toward the other

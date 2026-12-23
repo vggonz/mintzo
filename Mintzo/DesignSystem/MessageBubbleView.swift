@@ -118,9 +118,8 @@ struct MessageBubbleView: View {
             } else if let place = GeoURI.parse(body: message.body) {
                 LocationPreviewView(place: place)
             } else if let action = MessageText.action(in: message.body) {
-                Text(verbatim: "* \(actionAuthor) \(action)")
+                LinkedText(text: "* \(actionAuthor) \(action)", tint: isOutgoing ? .white : .accentColor, styled: false)
                     .italic()
-                    .multilineTextAlignment(.leading)
             } else if !message.body.isEmpty {
                 // The bubble aligns its content to the trailing edge so that the time sits there; the text and the
                 // card under it, which is wider, line up on the leading edge instead.

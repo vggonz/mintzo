@@ -37,6 +37,74 @@ final class MessageTextTests: XCTestCase {
         XCTAssertTrue(addresses("xmpp: and xmpp:@example.org and xmpp:a b@c.org and xmpp://example.org").isEmpty)
     }
 
+    func testAnXmppLinkInAMessageIsFoundAsTypedAndBehindAnEmojiOrADirectionMark() {
+        let link = "xmpp:discuss@conference.sopranica.example?join"
+        XCTAssertEqual(addresses("Hola, entra aquí:\n\n\(link)\n"), [link])
+        XCTAssertEqual(addresses("🙂\(link)"), [link])
+        XCTAssertEqual(addresses("\u{200E}\(link)"), [link])
+    }
+
+    func testInvisibleCharactersDoNotStopAnXmppLinkFromBeingOne() {
+        let plain = "xmpp:discuss@conference.sopranica.example?join"
+        let withSoftHyphen = "xmpp:discuss@conference.so\u{00AD}pranica.example?join"
+        let withZeroWidth = "\u{200B}xmpp:discuss@conference.sopranica.example?join\u{200B}"
+        let afterQuery = "xmpp:discuss@conference.sopranica.example?\u{200B}join"
+        let joiners = "see xmpp:disc\u{200C}uss@conference.so\u{200D}pranica.example?jo\u{2060}in\u{200C} now"
+        for text in [withSoftHyphen, withZeroWidth, afterQuery, "see \(withSoftHyphen) now", joiners, " \u{200C}\(plain)"] {
+            let links = MessageText.links(in: text)
+            XCTAssertEqual(links.count, 1, text)
+            XCTAssertEqual(links.first?.url.absoluteString, plain, text)
+            let linked = links.first.map { String(text[$0.range]) } ?? ""
+            XCTAssertTrue(linked.unicodeScalars.starts(with: "xmpp:disc".unicodeScalars), text)
+            XCTAssertFalse(linked.contains(" "), text)
+        }
+    }
+
+    func testAnXmppLinkTouchingOtherTextIsFound() {
+        let link = "xmpp:room@conference.example.org?join"
+        XCTAssertEqual(addresses("Room:\(link)"), [link])
+        XCTAssertEqual(addresses("[room](\(link))"), [link])
+        XCTAssertEqual(addresses("(\(link))"), [link])
+        XCTAssertEqual(addresses("-\(link)"), [link])
+        XCTAssertEqual(addresses("\(link)."), [link])
+    }
+
+    func testAnXmppLinkAfterALetterOrInsideAWebAddressIsNotFound() {
+        XCTAssertTrue(addresses("fooxmpp:room@conference.example.org?join").isEmpty)
+        XCTAssertTrue(addresses("see 2xmpp:ana@example.org").isEmpty)
+        XCTAssertEqual(addresses("https://example.org/?u=xmpp:a@b.org"), ["https://example.org/?u=xmpp:a@b.org"])
+        XCTAssertTrue(addresses("https://nodot/?u=xmpp:a@b.org").isEmpty)
+        XCTAssertEqual(addresses("www.example.org/?u=xmpp:a@b.org"), ["www.example.org/?u=xmpp:a@b.org"])
+    }
+
+    func testAnXmppLinkWithoutALocalPartStaysPlainText() {
+        XCTAssertTrue(addresses("xmpp:chat.example.org?register;preauth=ABC123").isEmpty)
+        XCTAssertTrue(addresses("\u{200B}xmpp:chat.example.org?register;preauth=ABC123").isEmpty)
+    }
+
+    func testTheDiagnosisExplainsAMissedXmppLinkWithoutQuotingIt() throws {
+        XCTAssertNil(MessageText.xmppLinkDiagnosis(in: "nothing to see: here"))
+        XCTAssertNil(MessageText.xmppLinkDiagnosis(in: "xmpp:room@conference.example.org?join"))
+        XCTAssertNil(MessageText.xmppLinkDiagnosis(in: "xmpp:chat.example.org?register;preauth=ABC123"))
+        let glued = try XCTUnwrap(MessageText.xmppLinkDiagnosis(in: "see fooxmpp:room@conference.example.org?join"))
+        XCTAssertTrue(glued.contains("touchesLetter=true"), glued)
+        XCTAssertFalse(glued.contains("conference"), glued)
+        let odd = try XCTUnwrap(MessageText.xmppLinkDiagnosis(in: "xmpp:room@conferéncia.example.org\u{FFFC}?join"))
+        XCTAssertTrue(odd.contains("parsed=false"), odd)
+        XCTAssertTrue(odd.contains("U+00E9@"), odd)
+        XCTAssertTrue(odd.contains("U+FFFC@"), odd)
+        XCTAssertFalse(odd.contains("room"), odd)
+    }
+
+    func testHostileTextWithXmppIsRejectedQuickly() {
+        let started = Date()
+        XCTAssertTrue(MessageText.links(in: String(repeating: "xmpp:", count: 40_000)).isEmpty)
+        XCTAssertEqual(addresses(String(repeating: "\u{200B}", count: 200_000) + "xmpp:a@b.org"), ["xmpp:a@b.org"])
+        XCTAssertTrue(MessageText.links(in: Array(repeating: "x:xmpp:a@b", count: 20_000).joined(separator: " ")).count <= 20_000)
+        XCTAssertNil(MessageText.xmppLinkDiagnosis(in: String(repeating: "xmpp:", count: 40_000) + "é"))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    }
+
     func testAddressWithoutSchemeGetsHttps() {
         let links = MessageText.links(in: "go to WWW.Example.com/x")
         XCTAssertEqual(links.map(\.url.absoluteString), ["https://WWW.Example.com/x"])

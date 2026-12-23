@@ -34,7 +34,8 @@ struct MessageBody: View {
                                 Text(verbatim: authorName(author)).font(.caption.weight(.semibold))
                             }
                             if !value.isEmpty {
-                                Text(verbatim: value).font(.caption).lineLimit(8)
+                                LinkedText(text: value, tint: isOutgoing ? .white : .accentColor, styled: false)
+                                    .font(.caption).lineLimit(8)
                             }
                         }
                     }

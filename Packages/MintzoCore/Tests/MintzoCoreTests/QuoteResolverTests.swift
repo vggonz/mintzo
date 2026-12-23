@@ -74,46 +74,35 @@ final class FirstUnreadTests: XCTestCase {
             status: .delivered, isRetracted: retracted))
     }
 
-    private func entries(_ rows: [MessageRow], isGroup: Bool = false) -> [TimelineEntry] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        return MessageTimeline.build(rows: rows, isGroup: isGroup, calendar: calendar)
-    }
-
     func testNothingUnreadMeansNoTarget() {
-        XCTAssertNil(FirstUnread.entryId(in: entries([row(1, at: 0), row(2, at: 1)]), unreadCount: 0))
-        XCTAssertNil(FirstUnread.entryId(in: [], unreadCount: 3))
+        XCTAssertNil(FirstUnread.messageId(in: [row(1, at: 0), row(2, at: 1)], unreadCount: 0))
+        XCTAssertNil(FirstUnread.messageId(in: [], unreadCount: 3))
     }
 
     func testOneUnreadIsTheNewestIncomingMessage() {
-        let list = entries([row(1, at: 0), row(2, at: 1), row(3, at: 2)])
-        XCTAssertEqual(FirstUnread.entryId(in: list, unreadCount: 1), "msg-3")
+        let list = [row(1, at: 0), row(2, at: 1), row(3, at: 2)]
+        XCTAssertEqual(FirstUnread.messageId(in: list, unreadCount: 1), 3)
     }
 
     func testSeveralUnreadPointToTheOldestOfThem() {
-        let list = entries([row(1, at: 0), row(2, at: 1), row(3, at: 2), row(4, at: 3)])
-        XCTAssertEqual(FirstUnread.entryId(in: list, unreadCount: 3), "msg-2")
+        let list = [row(1, at: 0), row(2, at: 1), row(3, at: 2), row(4, at: 3)]
+        XCTAssertEqual(FirstUnread.messageId(in: list, unreadCount: 3), 2)
     }
 
     func testOutgoingAndTakenBackMessagesAreNotCounted() {
-        let list = entries([
+        let list = [
             row(1, at: 0), row(2, at: 1), row(3, at: 2, .outgoing), row(4, at: 3, retracted: true), row(5, at: 4),
-        ])
-        XCTAssertEqual(FirstUnread.entryId(in: list, unreadCount: 2), "msg-2")
+        ]
+        XCTAssertEqual(FirstUnread.messageId(in: list, unreadCount: 2), 2)
     }
 
     func testMoreUnreadThanLoadedLandsOnTheOldestIncomingMessage() {
-        let list = entries([row(1, at: 0, .outgoing), row(2, at: 1), row(3, at: 2)])
-        XCTAssertEqual(FirstUnread.entryId(in: list, unreadCount: 50), "msg-2")
+        let list = [row(1, at: 0, .outgoing), row(2, at: 1), row(3, at: 2)]
+        XCTAssertEqual(FirstUnread.messageId(in: list, unreadCount: 50), 2)
     }
 
     func testOnlyOutgoingMessagesLoadedMeansNoTarget() {
-        XCTAssertNil(FirstUnread.entryId(in: entries([row(1, at: 0, .outgoing)]), unreadCount: 2))
-    }
-
-    func testDaySeparatorsAreSkipped() {
-        let list = entries([row(1, at: 0), row(2, at: 60 * 24), row(3, at: 60 * 24 + 1)])
-        XCTAssertEqual(FirstUnread.entryId(in: list, unreadCount: 2), "msg-2")
+        XCTAssertNil(FirstUnread.messageId(in: [row(1, at: 0, .outgoing)], unreadCount: 2))
     }
 
     func testTheWindowGrowsToReachTheFirstUnreadMessageUpToACap() {

@@ -202,16 +202,11 @@ struct ChatListView: View {
                     Task { await model.setMuted(duration, conversationId: id) }
                 }
             }
-            .task(id: model.pendingChatJid) {
-                guard let jid = model.pendingChatJid else { return }
-                model.pendingChatJid = nil
-                open(jid)
-            }
-            .task(id: model.pendingLink?.id) {
-                guard let incoming = model.pendingLink else { return }
-                model.pendingLink = nil
-                handle(incoming)
-            }
+            // `onChange` rather than `task(id:)`: a task stops while a chat covers this list, and a link or a
+            // notification tapped from inside that chat would wait until the list came back. `initial` covers the list
+            // appearing after the request was made, as when it comes from another tab.
+            .onChange(of: model.pendingChatJid, initial: true) { consumePendingChat() }
+            .onChange(of: model.pendingLink?.id, initial: true) { consumePendingLink() }
         }
     }
 
@@ -325,6 +320,18 @@ struct ChatListView: View {
                 model.errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func consumePendingChat() {
+        guard let jid = model.pendingChatJid else { return }
+        model.pendingChatJid = nil
+        open(jid)
+    }
+
+    private func consumePendingLink() {
+        guard let incoming = model.pendingLink else { return }
+        model.pendingLink = nil
+        handle(incoming)
     }
 
     private func open(_ jid: String, kind: ConversationKind = .chat) {

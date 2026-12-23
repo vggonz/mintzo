@@ -33,7 +33,7 @@ struct ReplyQuoteView: View {
         if context.isRetracted {
             Text("This message was deleted").italic()
         } else if !context.text.isEmpty {
-            Text(verbatim: context.text)
+            LinkedText(text: context.text, tint: isOutgoing ? .white : .accentColor, styled: false)
         } else if context.hasAttachment {
             Label("Attachment", systemImage: "paperclip")
         } else {

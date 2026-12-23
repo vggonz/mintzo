@@ -28,10 +28,23 @@ struct ChatView: View {
 
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
+        var viewportHeight: CGFloat
         var distanceFromBottom: CGFloat
         /// What covers the end of the content: the composer, and the keyboard when it is up.
         var bottomInset: CGFloat
     }
+
+    /// What the logic that keeps the chat at its end reads. A class so that updating it on every scroll event doesn't
+    /// redraw the conversation.
+    @MainActor private final class ScrollTracker {
+        var latest: ScrollMetrics?
+        /// Where the reader was before the last change of layout; only a scroll moves it.
+        var isAtEnd = true
+        var isIdle = true
+        var correction: Task<Void, Never>?
+    }
+
+    @State private var tracker = ScrollTracker()
 
     private var lastEntryIsOutgoing: Bool {
         if case .message(let item) = viewModel.entries.last { return item.row.message.direction == .outgoing }
@@ -56,6 +69,8 @@ struct ChatView: View {
                         switch entry {
                         case .daySeparator(let day):
                             DaySeparatorView(day: day)
+                        case .unreadSeparator:
+                            UnreadSeparatorView()
                         case .message(let item):
                             bubble(for: item)
                         }
@@ -67,7 +82,10 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .scrollPosition($scrollPosition)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollPhaseChange { _, phase in isDragging = phase == .interacting }
+            .onScrollPhaseChange { _, phase in
+                isDragging = phase == .interacting
+                tracker.isIdle = phase == .idle
+            }
             // Tapping the conversation takes the keyboard away. Simultaneous, so links, buttons and the long press on
             // a bubble keep working.
             .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
@@ -77,19 +95,34 @@ struct ChatView: View {
             .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
                 ScrollMetrics(
                     contentHeight: geometry.contentSize.height,
+                    viewportHeight: geometry.visibleRect.height,
                     distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY,
                     bottomInset: geometry.contentInsets.bottom)
             } action: { old, new in
+                tracker.latest = new
+                let insetChanged = abs(old.bottomInset - new.bottomInset) >= 1
+                let contentChanged = abs(old.contentHeight - new.contentHeight) >= 1
+                let viewportChanged = abs(old.viewportHeight - new.viewportHeight) >= 1
                 // The composer grew or the keyboard moved: someone at the end of the chat stays at the end instead of
                 // finding the last message under the field.
-                if abs(old.bottomInset - new.bottomInset) >= 1, isNearBottom, !isDragging, !awaitsLanding,
-                    viewModel.scrollTarget == nil
-                {
+                if insetChanged, isNearBottom, !isDragging, !awaitsLanding, viewModel.scrollTarget == nil {
                     scrollToEnd(animated: true)
+                    keepAtEnd()
                     return
                 }
                 // Content growing (a new message, an image arriving) doesn't mean the reader moved away from the end.
-                if abs(old.contentHeight - new.contentHeight) < 1 { isNearBottom = new.distanceFromBottom < 200 }
+                if !contentChanged { isNearBottom = new.distanceFromBottom < 200 }
+                if contentChanged || insetChanged || viewportChanged {
+                    // The layout moved under the reader: whoever was at the end stays there.
+                    if tracker.isAtEnd { keepAtEnd() }
+                } else {
+                    tracker.isAtEnd = ScrollEnd.isAtEnd(distanceFromBottom: new.distanceFromBottom)
+                    // A scroll that came to rest past the end leaves empty space under the last message.
+                    let emptySpace = ScrollEnd.emptySpaceBelow(
+                        contentHeight: new.contentHeight, viewportHeight: new.viewportHeight,
+                        distanceFromBottom: new.distanceFromBottom)
+                    if tracker.correction == nil, tracker.isIdle, emptySpace > ScrollEnd.tolerance { keepAtEnd() }
+                }
             }
             .onChange(of: viewModel.entries.last?.id) { old, newValue in
                 // While a message is being brought into view, the end of the chat must not take the scroll back.
@@ -101,7 +134,7 @@ struct ChatView: View {
                         landOnFirstUnread(landing, proxy)
                     } else {
                         scrollToEnd(animated: false)
-                        settleAtEnd()
+                        keepAtEnd(after: [60, 140, 300])
                         awaitsLanding = false
                     }
                     return
@@ -294,15 +327,28 @@ struct ChatView: View {
         }
     }
 
-    /// Rows are measured as they come into view, so the first jump to the end can fall short; this corrects it unless
-    /// the reader has already moved.
-    private func settleAtEnd() {
-        Task { @MainActor in
-            for delay in [80, 250] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard viewModel.scrollTarget == nil, isNearBottom, !isDragging else { return }
-                scrollToEnd(animated: false)
+    /// Keeps the chat at its end: after a change of layout, whoever was at the end is put back there, and a scroll that
+    /// went past the end (empty space under the last message) is undone. Rows are measured as they come into view, so
+    /// the first jump to the end can fall short. Each pause is followed by a check, and nothing moves while the reader
+    /// is scrolling, a message is being brought into view or the chat is still being placed; a new request replaces
+    /// the one in progress.
+    private func keepAtEnd(after pauses: [Int] = [350, 450]) {
+        tracker.correction?.cancel()
+        tracker.correction = Task { @MainActor in
+            for pause in pauses {
+                try? await Task.sleep(for: .milliseconds(pause))
+                guard !Task.isCancelled else { return }
+                guard tracker.isIdle, !awaitsLanding, viewModel.scrollTarget == nil, let metrics = tracker.latest else {
+                    continue
+                }
+                if ScrollEnd.needsCorrection(
+                    contentHeight: metrics.contentHeight, viewportHeight: metrics.viewportHeight,
+                    distanceFromBottom: metrics.distanceFromBottom, wasAtEnd: tracker.isAtEnd)
+                {
+                    scrollToEnd(animated: false)
+                }
             }
+            tracker.correction = nil
         }
     }
 
@@ -310,6 +356,7 @@ struct ChatView: View {
     /// visible scroll. Rows are measured as they come into view, so the first jump can fall short; it is repeated unless
     /// the reader has already moved.
     private func landOnFirstUnread(_ id: String, _ proxy: ScrollViewProxy) {
+        tracker.isAtEnd = false
         Task { @MainActor in
             for (attempt, pause) in [0, 80, 170].enumerated() {
                 if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
@@ -318,6 +365,11 @@ struct ChatView: View {
                 if attempt == 1 { awaitsLanding = false }
             }
             awaitsLanding = false
+            // Once the last jump has been measured, close the space it left under the last message, if any. When the
+            // unread messages fill the screen, or the reader has moved, there is nothing to correct.
+            try? await Task.sleep(for: .milliseconds(80))
+            if let metrics = tracker.latest { tracker.isAtEnd = ScrollEnd.isAtEnd(distanceFromBottom: metrics.distanceFromBottom) }
+            keepAtEnd(after: [0, 200])
         }
     }
 
@@ -347,6 +399,8 @@ struct ChatView: View {
         Button {
             if let first = viewModel.entries.first?.id {
                 prependAnchor = (first: first, last: viewModel.entries.last?.id)
+                // The messages added above move the reader away from the end; the end must not pull them back.
+                tracker.isAtEnd = false
             }
             Task { await viewModel.loadEarlier() }
         } label: {
@@ -485,6 +539,29 @@ private struct DaySeparatorView: View {
             .background(.thinMaterial, in: Capsule())
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
+    }
+}
+
+/// Marks where the messages read for the first time begin.
+private struct UnreadSeparatorView: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            rule
+            Text("New messages")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .fixedSize()
+            rule
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var rule: some View {
+        Rectangle()
+            .fill(Color.accentColor.opacity(0.35))
+            .frame(height: 1)
     }
 }
 

@@ -34,11 +34,15 @@ final class ChatViewModel {
     var scrollTarget: Int64?
     /// How many messages were unread when the chat was opened; reading them clears the count, so it is kept here.
     let unreadAtOpen: Int
-    /// The entry the chat opens on, the oldest unread message. Fixed when the messages are first read.
+    /// The entry the chat opens on: the "new messages" separator. Fixed when the messages are first read.
     private(set) var landingEntryId: String?
     /// The only message that offers Edit: the last one we sent.
     private(set) var editableMessageId: Int64?
 
+    /// The oldest message that was unread when the chat was opened, the one the separator goes before. Messages that
+    /// arrive while the chat is open are being read as they come and get no separator.
+    @ObservationIgnored private var firstUnreadMessageId: Int64?
+    @ObservationIgnored private var hasResolvedUnread = false
     @ObservationIgnored private var lastMarkedReadMessageId: Int64?
     @ObservationIgnored private var stashedDraft = ""
     @ObservationIgnored private var loadedRows = 0
@@ -151,8 +155,12 @@ final class ChatViewModel {
                 conversationId: conversationId, limit: visibleLimit, myKey: model.myJid)
             {
                 loadedRows = rows.count
-                entries = MessageTimeline.build(rows: rows, isGroup: isGroup)
-                if !hasLoaded { landingEntryId = FirstUnread.entryId(in: entries, unreadCount: unreadAtOpen) }
+                if !hasResolvedUnread, !rows.isEmpty {
+                    hasResolvedUnread = true
+                    firstUnreadMessageId = FirstUnread.messageId(in: rows, unreadCount: unreadAtOpen)
+                }
+                entries = MessageTimeline.build(rows: rows, isGroup: isGroup, unreadFrom: firstUnreadMessageId)
+                if !hasLoaded, entries.contains(.unreadSeparator) { landingEntryId = TimelineEntry.unreadSeparatorId }
                 hasLoaded = true
                 editableMessageId = MessageRow.editableMessageId(in: rows)
                 if let editing, !rows.contains(where: { $0.id == editing.id && $0.canEdit }) { cancelEdit() }

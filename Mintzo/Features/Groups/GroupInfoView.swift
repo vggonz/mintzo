@@ -37,12 +37,12 @@ struct GroupInfoView: View {
             if let subject = conversation.subject, !subject.isEmpty {
                 Section("Subject") { LinkedText(text: subject) }
             }
+            if isLive { actionsSection }
+            notificationsSection
             if isLive {
-                actionsSection
+                leaveSection
                 membersSection
             }
-            notificationsSection
-            if isLive { leaveSection }
             if let errorText {
                 Section { Text(verbatim: errorText).foregroundStyle(.red) }
             }
