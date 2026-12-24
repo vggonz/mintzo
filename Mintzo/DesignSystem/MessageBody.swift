@@ -2,8 +2,8 @@ import MintzoCore
 import SwiftUI
 
 /// The text of a message. Lines that quote another message (they start with ">") are set apart from what the sender
-/// wrote, a fenced block ("```" lines) is shown as code, spans such as *strong* are styled, and web addresses in the
-/// rest open in the browser.
+/// wrote, a fenced block ("```" lines) is shown as code, spans such as *strong* are styled, and links (in the code too)
+/// open when tapped.
 struct MessageBody: View {
     let text: String
     let isOutgoing: Bool
@@ -19,9 +19,9 @@ struct MessageBody: View {
                 case .text(let value):
                     plainText(value)
                 case .preformatted(let code):
-                    Text(verbatim: code)
+                    // Only the links are applied: the code is shown as written, but an address in it can be opened.
+                    LinkedText(text: code, tint: isOutgoing ? .white : .accentColor, styled: false)
                         .font(.system(.callout, design: .monospaced))
-                        .multilineTextAlignment(.leading)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(

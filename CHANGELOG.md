@@ -80,6 +80,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- A chat that opens with a very long message showed a white window for about half a second: the tall message is measured
+  after the chat has been placed, which moves the content by thousands of points while the scroll stays put. The chat now
+  takes its end again in the same update (it also closes the empty space that could be left under the last message), and
+  the diagnostics log gets numbers-only `chat: jump` / `chat: placed` lines to follow up.
+- Opening an `xmpp:…?join` link showed the join window with nothing filled in. The window now starts with the address and
+  password of the link (and the suggested nickname) instead of filling them in after it appears; the diagnostics log
+  records, as lengths only, what the sheet was given and what it showed.
+- Links inside a fenced code block (```) were not clickable; they are now, and the code stays as written. Links inside
+  `` `monospace` `` spans are covered by tests.
 - A very long message could leave the chat blank until a scroll gesture. The message is still one bubble, but its text is
   laid out in bounded pieces (cut at line breaks, so nothing changes in the look), styling now covers all of a very long
   text, the work done on every redraw is cached, and the quoted text of a reply is bounded. Where a chat ends up when it

@@ -58,6 +58,34 @@ final class MessageTextTests: XCTestCase {
         XCTAssertTrue(addresses("xmpp: and xmpp:@example.org and xmpp:a b@c.org and xmpp://example.org").isEmpty)
     }
 
+    func testLinksInsideMarkedSpansAreFoundWithoutTheMarks() {
+        XCTAssertEqual(addresses("run `https://example.org/a` now"), ["https://example.org/a"])
+        XCTAssertEqual(addresses("`https://example.org/a`, `www.example.com`."), ["https://example.org/a", "www.example.com"])
+        XCTAssertEqual(addresses("`curl https://example.org/a`"), ["https://example.org/a"])
+        XCTAssertEqual(addresses("(`https://example.org/a`)"), ["https://example.org/a"])
+        XCTAssertEqual(
+            addresses("`xmpp:room@conference.example.org?join` and `mailto:ana@example.org`"),
+            ["xmpp:room@conference.example.org?join", "mailto:ana@example.org"])
+        XCTAssertEqual(
+            addresses("*https://example.org/a* ~https://example.org/b~ _https://example.org/c_"),
+            ["https://example.org/a", "https://example.org/b", "https://example.org/c"])
+    }
+
+    func testTheLinkInAMonospaceSpanLiesInsideTheStyledRun() {
+        let text = "run `https://example.org/a` now"
+        let runs = MessageStyling.runs(in: text)
+        XCTAssertEqual(runs.map(\.style), [.monospace])
+        guard let link = MessageText.links(in: text).first else { return XCTFail("no link") }
+        XCTAssertEqual(String(text[link.range]), "https://example.org/a")
+        XCTAssertTrue(runs[0].range.lowerBound <= link.range.lowerBound && link.range.upperBound <= runs[0].range.upperBound)
+    }
+
+    func testLinksInAFencedBlockAreFound() {
+        let blocks = MessageText.blocks(in: "see:\n```\ncurl https://example.org/a\nxmpp:room@conference.example.org?join\n```")
+        guard case .preformatted(let code)? = blocks.last else { return XCTFail("no code block: \(blocks)") }
+        XCTAssertEqual(addresses(code), ["https://example.org/a", "xmpp:room@conference.example.org?join"])
+    }
+
     func testAnXmppLinkInAMessageIsFoundAsTypedAndBehindAnEmojiOrADirectionMark() {
         let link = "xmpp:discuss@conference.sopranica.example?join"
         XCTAssertEqual(addresses("Hola, entra aquí:\n\n\(link)\n"), [link])

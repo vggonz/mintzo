@@ -12,21 +12,30 @@ struct ChatListView: View {
     @State private var busyInvitation: String?
     @State private var muteTargetId: Int64?
     @State private var filter = ConversationFilter.all
-    /// What a link filled in for the join sheet; empty when the sheet is opened from the menu.
-    @State private var joinPreset = JoinPreset()
     @State private var addRequest: AddContactRequest?
     @State private var fingerprintPrompt: FingerprintRequest?
     @State private var fingerprintCheck: FingerprintRequest?
     @State private var linkNotice: LinkRouter.Notice?
 
-    private enum ListSheet: Identifiable {
-        case newChat, newGroup, newChannel, joinGroup
-        var id: Self { self }
-    }
-
-    private struct JoinPreset {
+    /// What a link filled in for the join sheet; empty when the sheet is opened from the menu. It travels with the sheet
+    /// being shown, so the sheet can never be built with the data of another request.
+    private struct JoinPreset: Hashable {
         var address = ""
         var password = ""
+    }
+
+    private enum ListSheet: Identifiable {
+        case newChat, newGroup, newChannel
+        case joinGroup(JoinPreset)
+
+        var id: String {
+            switch self {
+            case .newChat: "newChat"
+            case .newGroup: "newGroup"
+            case .newChannel: "newChannel"
+            case .joinGroup(let preset): "joinGroup:\(preset.address)|\(preset.password)"
+            }
+        }
     }
 
     /// Opens a conversation scrolled to one of its messages.
@@ -155,9 +164,9 @@ struct ChatListView: View {
                     NewGroupSheet(model: model) { jid in open(jid, kind: .groupchat) }
                 case .newChannel:
                     NewGroupSheet(model: model, kind: .channel) { jid in open(jid, kind: .groupchat) }
-                case .joinGroup:
+                case .joinGroup(let preset):
                     JoinGroupSheet(
-                        model: model, initialAddress: joinPreset.address, initialPassword: joinPreset.password
+                        model: model, initialAddress: preset.address, initialPassword: preset.password
                     ) { jid in open(jid, kind: .groupchat) }
                 }
             }
@@ -230,10 +239,9 @@ struct ChatListView: View {
             if !model.isDemo {
                 Button { sheet = .newGroup } label: { Label("New group", systemImage: "person.3") }
                 Button { sheet = .newChannel } label: { Label("New channel", systemImage: "number") }
-                Button {
-                    joinPreset = JoinPreset()
-                    sheet = .joinGroup
-                } label: { Label("Join a group or channel", systemImage: "arrow.right.circle") }
+                Button { sheet = .joinGroup(JoinPreset()) } label: {
+                    Label("Join a group or channel", systemImage: "arrow.right.circle")
+                }
             }
         } label: {
             Image(systemName: "square.and.pencil")
@@ -361,8 +369,8 @@ struct ChatListView: View {
         case .openChat(let jid, let kind):
             open(jid, kind: kind)
         case .join(let address, let password):
-            joinPreset = JoinPreset(address: address, password: password)
-            sheet = .joinGroup
+            ExtensionLog.add("links: join preset address=\(address.count) password=\(password.count)")
+            sheet = .joinGroup(JoinPreset(address: address, password: password))
         case .confirmAdd(let jid, let name):
             addRequest = AddContactRequest(jid: jid, name: name)
         case .confirmFingerprints(let jid, let keys):

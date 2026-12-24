@@ -43,6 +43,8 @@ struct ChatView: View {
         var isAtEnd = true
         var isIdle = true
         var correction: Task<Void, Never>?
+        /// How many jumps of the content have been written to the diagnostics log since the app started.
+        var jumpsLogged = 0
     }
 
     @State private var tracker = ScrollTracker()
@@ -117,7 +119,10 @@ struct ChatView: View {
                 if !contentChanged { isNearBottom = new.distanceFromBottom < 200 }
                 if contentChanged || insetChanged || viewportChanged {
                     // The layout moved under the reader: whoever was at the end stays there.
-                    if tracker.isAtEnd { keepAtEnd() }
+                    if tracker.isAtEnd {
+                        retakeEndAtOnce(from: old, to: new)
+                        keepAtEnd()
+                    }
                 } else {
                     tracker.isAtEnd = ScrollEnd.isAtEnd(distanceFromBottom: new.distanceFromBottom)
                     // A scroll that came to rest past the end leaves empty space under the last message.
@@ -347,6 +352,28 @@ struct ChatView: View {
         }
     }
 
+    /// Takes the end again in the same update when the content has moved far under someone who was at the end. The rows
+    /// not yet drawn are guessed to be short, so a tall one that gets measured makes the content grow by thousands of
+    /// points while the scroll stays where it was: the window shows another part of that row until the end is taken
+    /// again. A shrink that leaves empty space under the last message is put right the same way. Anything smaller (a new
+    /// message, an image arriving) is left to `keepAtEnd` and to the animated scroll of a new message.
+    private func retakeEndAtOnce(from old: ScrollMetrics, to new: ScrollMetrics) {
+        let change = new.contentHeight - old.contentHeight
+        guard change > new.viewportHeight || change <= -1 else { return }
+        guard tracker.isIdle, !isDragging, !awaitsLanding, viewModel.scrollTarget == nil else { return }
+        guard ScrollEnd.needsCorrection(
+            contentHeight: new.contentHeight, viewportHeight: new.viewportHeight,
+            distanceFromBottom: new.distanceFromBottom, wasAtEnd: true)
+        else { return }
+        scrollToEnd(animated: false)
+        guard tracker.jumpsLogged < 10 else { return }
+        tracker.jumpsLogged += 1
+        ExtensionLog.add(
+            "chat: jump old=\(Int(old.contentHeight)) new=\(Int(new.contentHeight)) offset=\(Int(new.contentOffsetY)) "
+                + "viewport=\(Int(new.viewportHeight)) inset=\(Int(new.bottomInset)) fromBottom=\(Int(new.distanceFromBottom)) "
+                + "corrected=true")
+    }
+
     /// Keeps the chat at its end: after a change of layout, whoever was at the end is put back there, and a scroll that
     /// went past the end (empty space under the last message) is undone. Rows are measured as they come into view, so
     /// the first jump to the end can fall short. Each pause is followed by a check, and nothing moves while the reader
@@ -403,14 +430,14 @@ struct ChatView: View {
                 "chat: opened with a long message bytes=\(longest.bytes) segments=\(longest.segments) "
                     + "rows=\(viewModel.entries.count)")
             var elapsed = 0
-            for time in [300, 1_500] {
+            for time in [300, 700, 1_100, 1_500, 2_500] {
                 try? await Task.sleep(for: .milliseconds(time - elapsed))
                 elapsed = time
                 guard let metrics = tracker.latest else { continue }
                 ExtensionLog.add(
                     "chat: placed t=\(time) offset=\(Int(metrics.contentOffsetY)) content=\(Int(metrics.contentHeight)) "
                         + "viewport=\(Int(metrics.viewportHeight)) fromBottom=\(Int(metrics.distanceFromBottom)) "
-                        + "atEnd=\(tracker.isAtEnd) landing=\(awaitsLanding)")
+                        + "inset=\(Int(metrics.bottomInset)) atEnd=\(tracker.isAtEnd) landing=\(awaitsLanding)")
             }
         }
     }

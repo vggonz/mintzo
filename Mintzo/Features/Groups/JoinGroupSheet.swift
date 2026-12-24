@@ -5,19 +5,35 @@ import SwiftUI
 /// Joins a group by address (an `xmpp:` link works too), or by picking one from the list of a group service.
 struct JoinGroupSheet: View {
     let model: AppModel
-    var initialAddress = ""
-    var initialNickname: String?
-    var initialPassword = ""
+    let initialAddress: String
+    let initialNickname: String?
+    let initialPassword: String
     /// The address cannot be edited when the sheet changes how the user takes part in a group they already know.
-    var lockedAddress = false
+    let lockedAddress: Bool
     let onJoined: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var nickname = ""
-    @State private var password = ""
+    @State private var address: String
+    @State private var nickname: String
+    @State private var password: String
     @State private var isJoining = false
     @State private var errorText: String?
+
+    /// The fields start with what was given, so the first frame already has it instead of waiting for `onAppear`.
+    init(
+        model: AppModel, initialAddress: String = "", initialNickname: String? = nil, initialPassword: String = "",
+        lockedAddress: Bool = false, onJoined: @escaping (String) -> Void
+    ) {
+        self.model = model
+        self.initialAddress = initialAddress
+        self.initialNickname = initialNickname
+        self.initialPassword = initialPassword
+        self.lockedAddress = lockedAddress
+        self.onJoined = onJoined
+        _address = State(initialValue: initialAddress)
+        _nickname = State(initialValue: initialNickname ?? model.rooms?.suggestedNickname ?? "")
+        _password = State(initialValue: initialPassword)
+    }
 
     private var canJoin: Bool {
         !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -77,6 +93,7 @@ struct JoinGroupSheet: View {
                 if address.isEmpty { address = initialAddress }
                 if password.isEmpty { password = initialPassword }
                 if nickname.isEmpty { nickname = initialNickname ?? model.rooms?.suggestedNickname ?? "" }
+                ExtensionLog.add("links: join sheet shown address=\(address.count) nickname=\(nickname.count)")
             }
         }
         .interactiveDismissDisabled(isJoining)
