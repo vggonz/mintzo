@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "MintzoCore", targets: ["MintzoCore"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/groue/GRDB.swift", from: "7.12.1"),
+        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
     ],
     targets: [
         .target(

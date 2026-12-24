@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 25
     steps:
       # The build runs third-party package code, so the checkout keeps no token behind.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -43,10 +43,12 @@ jobs:
         run: xcodegen generate --spec project-extensions.yml
 
       - name: Cache Swift packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/SourcePackages
-          # The cache stores absolute checkout paths, so the key is versioned per project name.
+          # The cache stores absolute checkout paths, so the key is versioned per project name. restore-keys stays
+          # here: this job has no secrets and produces nothing that is shipped, and a cache written on a `check/**`
+          # branch is not visible to runs on the default branch, so a partial restore cannot reach a release.
           key: spm-mintzo-${{ runner.os }}-xcode-27-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
           restore-keys: spm-mintzo-${{ runner.os }}-xcode-27-
 
@@ -61,7 +63,6 @@ jobs:
             -configuration Debug \
             -destination 'generic/platform=iOS' \
             -clonedSourcePackagesDirPath .build/SourcePackages \
-            -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             2>&1 | tee build/xcodebuild.log
 
@@ -95,7 +96,7 @@ jobs:
 
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compile-result
           path: ${{ runner.temp }}/result

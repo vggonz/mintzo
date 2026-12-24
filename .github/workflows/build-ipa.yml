@@ -32,7 +32,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -53,12 +53,12 @@ jobs:
         run: xcodegen generate --spec project.yml
 
       - name: Cache Swift packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/SourcePackages
-          # The cache stores absolute checkout paths, so the key is versioned per project name.
+          # The cache stores absolute checkout paths, so the key is versioned per project name. The release workflow
+          # reads this cache, so it has no restore-keys either: only an exact match is ever reused.
           key: spm-mintzo-${{ runner.os }}-${{ inputs.runner }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
-          restore-keys: spm-mintzo-${{ runner.os }}-${{ inputs.runner }}-
 
       - name: Resolve packages
         run: |
@@ -78,7 +78,6 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath build/Mintzo.xcarchive \
             -clonedSourcePackagesDirPath .build/SourcePackages \
-            -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             2>&1 | tee build/xcodebuild.log
 
@@ -101,7 +100,7 @@ jobs:
           grep -E "error:|warning: unable to" build/xcodebuild.log | sort -u | head -60 || true
 
       - name: Upload IPA
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Mintzo-unsigned-ipa
           path: build/Mintzo-unsigned.ipa
@@ -110,7 +109,7 @@ jobs:
 
       - name: Upload build log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xcodebuild-log
           path: build/xcodebuild.log
