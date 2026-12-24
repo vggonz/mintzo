@@ -216,6 +216,25 @@ final class MessageTextTests: XCTestCase {
         XCTAssertEqual(segments.last?.separator, "")
     }
 
+    func testALongMessageIsShownInStretchesOfALimitedSizeAndAMediumOneWhole() {
+        let medium = (1...30).map { "line \($0) of a message that is long but not too long" }.joined(separator: "\n")
+        XCTAssertFalse(MessageText.isLong(medium))
+        XCTAssertEqual(MessageText.displaySegments(of: medium), [.init(text: medium)])
+
+        let log = (1...900).map {
+            $0 % 7 == 0 ? "12:09:\($0 % 60) chat: placed offset=31481 content=32233 viewport=844 fromBottom=-92" : "line \($0): ok"
+        }.joined(separator: "\n")
+        XCTAssertTrue(MessageText.isLong(log))
+        let stretches = MessageText.displaySegments(of: log)
+        XCTAssertEqual(rebuilt(stretches), log)
+        XCTAssertGreaterThan(stretches.count, MessageText.segments(of: log).count)
+        for stretch in stretches {
+            XCTAssertLessThanOrEqual(stretch.text.count, MessageText.displayLength)
+            XCTAssertLessThanOrEqual(
+                stretch.text.split(separator: "\n", omittingEmptySubsequences: false).count, MessageText.displayLines)
+        }
+    }
+
     func testABlankLineStartsTheNextSegmentInsteadOfEndingTheLast() {
         let segments = MessageText.segments(of: "a\nb\nc\n\nd\ne\nf", maxLength: 100, maxLines: 4)
         XCTAssertEqual(segments, [.init(text: "a\nb\nc", separator: "\n"), .init(text: "\nd\ne\nf")])

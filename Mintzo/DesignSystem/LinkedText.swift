@@ -72,7 +72,7 @@ private enum AttributedCache {
     static let minimumLength = 400
     nonisolated(unsafe) static let shared: NSCache<NSString, Box> = {
         let cache = NSCache<NSString, Box>()
-        cache.countLimit = 120
+        cache.countLimit = 400
         return cache
     }()
 }

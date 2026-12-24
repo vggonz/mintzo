@@ -193,15 +193,15 @@ final class ChatViewModel {
         }
     }
 
-    /// The longest message among those shown, as a body and the pieces a long one is laid in. A message this long is
-    /// what the chat leaves undrawn until it is scrolled.
+    /// The longest message among those shown, when it is long enough to be shown in pieces: its size and how many
+    /// pieces. A message this long is what the chat has left undrawn until it was scrolled.
     var longestMessage: (bytes: Int, segments: Int)? {
         var longest = ""
         for case .message(let item) in entries where item.row.message.body.utf8.count > longest.utf8.count {
             longest = item.row.message.body
         }
-        let segments = MessageText.segments(of: longest).count
-        return segments > 1 ? (longest.utf8.count, segments) : nil
+        guard MessageText.isLong(longest) else { return nil }
+        return (longest.utf8.count, MessageText.displaySegments(of: longest).count)
     }
 
     var isConnected: Bool { model.connectionStatus == .connected }

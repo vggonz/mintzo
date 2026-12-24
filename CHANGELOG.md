@@ -84,22 +84,19 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
-- A chat that opens with a very long message showed a white window for about half a second: the tall message is measured
-  after the chat has been placed, which moves the content by thousands of points while the scroll stays put. The chat now
-  takes its end again in the same update (it also closes the empty space that could be left under the last message), and
-  the diagnostics log gets numbers-only `chat: jump` / `chat: placed` lines to follow up.
 - Opening an `xmpp:…?join` link showed the join window with nothing filled in. The window now starts with the address and
   password of the link (and the suggested nickname) instead of filling them in after it appears; the diagnostics log
   records, as lengths only, what the sheet was given and what it showed.
 - Links inside a fenced code block (```) were not clickable; they are now, and the code stays as written. Links inside
   `` `monospace` `` spans are covered by tests.
-- A very long message could leave the chat blank until a scroll gesture. The message is still one bubble, but its text is
-  laid out in bounded pieces (cut at line breaks, so nothing changes in the look), styling now covers all of a very long
-  text, the work done on every redraw is cached, and the quoted text of a reply is bounded. Where a chat ends up when it
-  opens with a long message is written to the diagnostics log (numbers only) to follow up if it still shows blank.
-- Opening a chat with a long message threw the conversation to the start of that message and left the window blank, every
-  time. A one-point scroll added to make the message paint was restoring an offset worked out before the tall message was
-  measured; it is gone, and nothing scrolls the chat after it opens.
+- A chat that opens with a very long message could show a white window or stay blank until a scroll gesture. The message
+  is still one bubble, but its text is now laid out in small pieces (cut at line breaks, so nothing changes in the look)
+  that are built only as they come near the window, instead of one view thousands of points tall. After the chat opens,
+  nothing scrolls it except to keep it at its end: scrolling when the content moved, or by a point to make the text
+  paint, threw the conversation to the start of the message or left it undrawn. Styling now covers all of a very long
+  text, the work done on every redraw is cached, and the quoted text of a reply is bounded. Where a chat with a long
+  message ends up, how its content moves and how many pieces are on screen are written to the diagnostics log (numbers
+  only) to follow up if it still shows blank.
 - The chat header could end up aligned to the left. The title is no longer stretched to fill the bar; it keeps its own size
   (with a little room at each side to tap it), so the bar centres it.
 - In a reply, the text under the quote started half-way across the bubble when it was narrower than the quote (more so

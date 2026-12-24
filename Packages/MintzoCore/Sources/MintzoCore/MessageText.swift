@@ -57,16 +57,41 @@ public enum MessageText {
         }
     }
 
+    /// A text longer than this, or with this many lines or more, is cut into stretches to be shown.
+    public static let longTextLength = 2_000
+    public static let longTextLines = 40
+    /// The size of the stretches a long text is shown in: a few hundred points each, so that a message that fills
+    /// many screens is made of pieces far shorter than the window.
+    public static let displayLength = 600
+    public static let displayLines = 12
+
+    /// The stretches a message is shown in. A text that isn't long is returned whole, so it stays one view; a long
+    /// one is cut small enough for the chat to build only the stretches that are on screen.
+    public static func displaySegments(of text: String) -> [Segment] {
+        guard isLong(text) else { return [Segment(text: text)] }
+        return segments(of: text, maxLength: displayLength, maxLines: displayLines)
+    }
+
+    /// Whether `text` is long enough to be cut into stretches.
+    public static func isLong(_ text: String) -> Bool {
+        exceeds(text, maxLength: longTextLength, maxLines: longTextLines)
+    }
+
+    private static func exceeds(_ text: String, maxLength: Int, maxLines: Int) -> Bool {
+        text.utf8.count > maxLength || text.utf8.reduce(0) { $1 == 10 ? $0 + 1 : $0 } >= maxLines
+    }
+
     /// Cuts a long text into consecutive stretches of at most `maxLength` characters and `maxLines` lines, to be laid
     /// one below the other as if they were still one text. One `Text` as tall as thousands of points is slow to build
-    /// and is drawn late; stretches of about a screen are not. A cut falls, in this order, at a line break (the break
-    /// is the separator, and the line before it is not blank, so no stretch ends in an empty line), after a space, or
-    /// between two characters when a single word is longer than the limit. A short text is returned whole.
-    public static func segments(of text: String, maxLength: Int = 2_000, maxLines: Int = 40) -> [Segment] {
+    /// and is drawn late; stretches of less than a screen are not. A cut falls, in this order, at a line break (the
+    /// break is the separator, and the line before it is not blank, so no stretch ends in an empty line), after a
+    /// space, or between two characters when a single word is longer than the limit. A short text is returned whole.
+    public static func segments(
+        of text: String, maxLength: Int = longTextLength, maxLines: Int = longTextLines
+    ) -> [Segment] {
         let maxLength = max(maxLength, 1)
         let maxLines = max(maxLines, 2)
-        let newlines = text.utf8.reduce(0) { $1 == 10 ? $0 + 1 : $0 }
-        guard text.utf8.count > maxLength || newlines >= maxLines else { return [Segment(text: text)] }
+        guard exceeds(text, maxLength: maxLength, maxLines: maxLines) else { return [Segment(text: text)] }
 
         var segments: [Segment] = []
         var start = text.startIndex
