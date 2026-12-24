@@ -56,10 +56,13 @@ public final class MintzoDatabase: Sendable {
         return database
     }
 
-    /// iOS kills a suspended process that holds a lock on a database in a shared container (0xDEAD10CC). After this,
-    /// the databases of the process take no new locks and fail with an interruption until `resumeAll()`.
-    public static func suspendAll() {
+    /// iOS kills a suspended process that holds a lock on a database or any other file in a shared container
+    /// (0xDEAD10CC). After this, the databases of the process take no new locks and fail with an interruption until
+    /// `resumeAll()`, and the `ProcessLock`s still held are let go of. Returns how many of those there were.
+    @discardableResult
+    public static func suspendAll() -> Int {
         NotificationCenter.default.post(name: Database.suspendNotification, object: nil)
+        return ProcessLock.releaseAllHeld()
     }
 
     public static func resumeAll() {

@@ -399,6 +399,10 @@ final class ChatTransport {
         Task { [weak self] in await self?.runFlush() }
     }
 
+    /// False when the lock was let go of from outside, because the process was about to be suspended: the pass stops
+    /// there instead of sending on without it, and the next one starts afresh.
+    private var stillHoldsOutbox: Bool { outboxLock?.isHeld ?? true }
+
     private func runFlush() async {
         defer { isFlushing = false }
         guard flushRequested, isConnected else { return }
@@ -413,6 +417,7 @@ final class ChatTransport {
         while flushRequested {
             flushRequested = false
             guard isConnected else { return }
+            guard stillHoldsOutbox else { return scheduleFlushRetry(after: Self.outboxBusyRetry) }
             let items: [OutgoingItem]
             do {
                 items = try await store.pendingOutgoingItems(accountId: accountId)
@@ -422,6 +427,7 @@ final class ChatTransport {
             }
             for pending in items {
                 guard isConnected else { return }
+                guard stillHoldsOutbox else { return scheduleFlushRetry(after: Self.outboxBusyRetry) }
                 var item = pending
                 var members: [String] = []
                 if item.kind == .groupchat {

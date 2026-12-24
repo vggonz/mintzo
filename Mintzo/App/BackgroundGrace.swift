@@ -8,15 +8,19 @@ final class BackgroundGrace {
     private var identifier = UIBackgroundTaskIdentifier.invalid
     private var work: Task<Void, Never>?
     private var suspend: (@MainActor () async -> Void)?
+    private var onExpiry: (@MainActor () -> Void)?
     private var generation = 0
 
     init(duration: Duration = .seconds(20)) {
         self.duration = duration
     }
 
-    func begin(suspend: @escaping @MainActor () async -> Void) {
+    /// `onExpiry` runs the moment iOS says the time is up, before `suspend`: the process may be suspended within seconds,
+    /// and `suspend` has to wait for the connection to close.
+    func begin(onExpiry: (@MainActor () -> Void)? = nil, suspend: @escaping @MainActor () async -> Void) {
         cancel()
         self.suspend = suspend
+        self.onExpiry = onExpiry
         let token = generation
         identifier = UIApplication.shared.beginBackgroundTask(withName: "mintzo.grace") { [weak self] in
             MainActor.assumeIsolated { self?.expire() }
@@ -36,6 +40,7 @@ final class BackgroundGrace {
         work?.cancel()
         work = nil
         suspend = nil
+        onExpiry = nil
         finish()
     }
 
@@ -48,7 +53,9 @@ final class BackgroundGrace {
             finish()
             return
         }
+        onExpiry?()
         self.suspend = nil
+        onExpiry = nil
         let token = generation
         Task { [weak self] in
             guard self?.generation == token else { return }

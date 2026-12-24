@@ -278,17 +278,32 @@ final class AppLaunch {
             // taking over the calls a push announced.
             guard !isCallActive, !isWakingForCall else { return }
             session.setAppActive(false)
-            grace.begin { [weak self] in await self?.suspendConnection(session) }
+            beginGrace(for: session)
         default:
             break
         }
+    }
+
+    private func beginGrace(for session: XMPPAccountSession) {
+        grace.begin(
+            onExpiry: { [weak self] in self?.letGoBeforeSuspension("the time ran out") },
+            suspend: { [weak self] in await self?.suspendConnection(session) })
     }
 
     /// Drops the connection, then lets go of the database: a process suspended while it holds a lock on a database in
     /// the shared container is killed by iOS. Not when the app came back to the foreground in the meantime.
     private func suspendConnection(_ session: XMPPAccountSession) async {
         await session.suspend()
-        if isInBackground { MintzoDatabase.suspendAll() }
+        if isInBackground { letGoBeforeSuspension("the connection was dropped") }
+    }
+
+    /// Lets go of the database and of every file lock. What was still holding a lock is written to the log, so a
+    /// 0xDEAD10CC crash can be traced to it.
+    private func letGoBeforeSuspension(_ reason: String) {
+        guard !isCallActive, !isWakingForCall else { return }
+        let locks = ProcessLock.heldCount
+        MintzoDatabase.suspendAll()
+        if locks > 0 { ExtensionLog.add("suspend: let go of \(locks) file lock(s) still held (\(reason))") }
     }
 
     /// A call started or ended. When the last one ends while the app is in the background, the usual grace period starts.
@@ -301,7 +316,7 @@ final class AppLaunch {
         }
         guard isInBackground, !isWakingForCall else { return }
         session.setAppActive(false)
-        grace.begin { [weak self] in await self?.suspendConnection(session) }
+        beginGrace(for: session)
     }
 
     // MARK: Calls from a push
@@ -311,6 +326,7 @@ final class AppLaunch {
     func wakeForCall() {
         guard wakeTask == nil else { return }
         isWakingForCall = true
+        grace.cancel()
         wakeHold.begin {}
         wakeTask = Task { [self] in
             await takeOverPushedCalls()
@@ -319,7 +335,7 @@ final class AppLaunch {
             wakeHold.cancel()
             guard isInBackground, !isCallActive, case .ready(let model) = phase, let session = model.session else { return }
             session.setAppActive(false)
-            grace.begin { [weak self] in await self?.suspendConnection(session) }
+            beginGrace(for: session)
         }
     }
 
@@ -399,7 +415,7 @@ final class AppLaunch {
         // A call, a wake for one, or a connection in its grace period keep using the database; `suspendConnection`
         // lets go of it when they are over.
         guard UIApplication.shared.applicationState != .active, !liveSessionOwnsDatabase else { return }
-        MintzoDatabase.suspendAll()
+        letGoBeforeSuspension("the background work ended")
     }
 
     private var liveSessionOwnsDatabase: Bool {

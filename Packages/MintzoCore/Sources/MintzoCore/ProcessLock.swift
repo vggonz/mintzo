@@ -10,7 +10,19 @@ import Foundation
 ///
 /// The lock belongs to the open file, so two instances contend even inside one process, and the system drops it when
 /// the process dies: a killed extension can never leave the app waiting for ever.
+///
+/// The files live in the shared container, and iOS kills (0xDEAD10CC) a process it suspends while it holds a lock on one
+/// of them, so whatever is still held when the process is about to be suspended is let go of by `releaseAllHeld()`.
 public final class ProcessLock: @unchecked Sendable {
+    /// The locks held now. Weak, so a lock its owner dropped without releasing it still goes away with the object.
+    private final class Held: @unchecked Sendable {
+        struct Entry { weak var lock: ProcessLock? }
+        let state = NSLock()
+        var entries: [ObjectIdentifier: Entry] = [:]
+    }
+
+    private static let held = Held()
+
     private let path: String
     private let state = NSLock()
     private var descriptor: Int32 = -1
@@ -39,6 +51,7 @@ public final class ProcessLock: @unchecked Sendable {
             return false
         }
         descriptor = fd
+        Self.held.state.withLock { Self.held.entries[ObjectIdentifier(self)] = Held.Entry(lock: self) }
         return true
     }
 
@@ -69,5 +82,18 @@ public final class ProcessLock: @unchecked Sendable {
         flock(descriptor, LOCK_UN)
         close(descriptor)
         descriptor = -1
+        _ = Self.held.state.withLock { Self.held.entries.removeValue(forKey: ObjectIdentifier(self)) }
+    }
+
+    /// How many locks this process holds right now.
+    public static var heldCount: Int { held.state.withLock { held.entries.count } }
+
+    /// Lets go of every lock this process holds, whoever took it, and returns how many there were. For the moment the
+    /// process is about to be suspended: what the code that held them was waiting for will not happen before that.
+    @discardableResult
+    public static func releaseAllHeld() -> Int {
+        let locks = held.state.withLock { held.entries.values.compactMap(\.lock) }
+        for lock in locks { lock.release() }
+        return locks.count
     }
 }

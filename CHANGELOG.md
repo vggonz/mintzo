@@ -84,6 +84,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- iOS could end the app with a 0xDEAD10CC termination after it went to the background. Whatever file lock the process
+  still held in the shared container (the outbox and OMEMO locks) is now let go of when the grace period ends or the time
+  runs out, a flush of the outbox stops when its lock was taken away, and the extension log records when that happened
+  (`suspend:` line) so the cause can be confirmed.
 - The tab bar took about half a second to appear when going back from a chat. It is now drawn by Mintzo at the bottom
   of the main screen of each tab, as a floating capsule like the one iOS draws, instead of by the system: the chat opens
   over it and, going back (also with a slow swipe), the bar is already there, behind the chat. Every screen opened from

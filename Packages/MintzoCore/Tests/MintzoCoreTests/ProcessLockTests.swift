@@ -48,4 +48,37 @@ final class ProcessLockTests: XCTestCase {
         let lock = ProcessLock(url: URL(fileURLWithPath: "/nonexistent-dir/lock"))
         XCTAssertFalse(lock.tryAcquire())
     }
+
+    func testReleasingEverythingHeldFreesLocksThatWereNeverReleasedByTheirOwner() {
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent("lock-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: other) }
+        let before = ProcessLock.heldCount
+        let first = ProcessLock(url: url)
+        let second = ProcessLock(url: other)
+        XCTAssertTrue(first.tryAcquire())
+        XCTAssertTrue(second.tryAcquire())
+        XCTAssertEqual(ProcessLock.heldCount, before + 2)
+
+        XCTAssertEqual(MintzoDatabase.suspendAll(), before + 2)
+        XCTAssertFalse(first.isHeld)
+        XCTAssertFalse(second.isHeld)
+        XCTAssertEqual(ProcessLock.heldCount, 0)
+        XCTAssertTrue(ProcessLock(url: url).tryAcquire())
+        MintzoDatabase.resumeAll()
+    }
+
+    func testALockReleasedByItsOwnerOrDroppedIsNotCountedAsHeld() {
+        let before = ProcessLock.heldCount
+        let lock = ProcessLock(url: url)
+        XCTAssertTrue(lock.tryAcquire())
+        lock.release()
+        XCTAssertEqual(ProcessLock.heldCount, before)
+        do {
+            let dropped = ProcessLock(url: url)
+            XCTAssertTrue(dropped.tryAcquire())
+            XCTAssertEqual(ProcessLock.heldCount, before + 1)
+        }
+        XCTAssertEqual(ProcessLock.heldCount, before)
+        XCTAssertTrue(ProcessLock(url: url).tryAcquire())
+    }
 }
