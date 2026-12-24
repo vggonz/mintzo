@@ -98,6 +98,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .mintzoTabBar(model: model)
         }
     }
 

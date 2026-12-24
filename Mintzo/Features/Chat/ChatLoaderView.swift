@@ -23,7 +23,6 @@ struct ChatLoaderView: View {
                 ProgressView()
             }
         }
-        .toolbar(.hidden, for: .tabBar)
         .task {
             conversation = await model.openConversation(jid: jid, title: title, kind: kind)
         }

@@ -3,38 +3,40 @@ import MintzoCore
 import SwiftUI
 
 struct RootView: View {
-    private enum AppTab: Hashable {
-        case chats, calls, contacts, settings
-    }
-
     let model: AppModel
     let launch: AppLaunch
-    @State private var selection = AppTab.chats
+    @State private var selection = MintzoTabSelection()
 
+    /// The `TabView` only switches between the tabs: its own bar is hidden (outside each tab's navigation stack, so it
+    /// stays hidden on the screens pushed inside it) and every root screen draws `MintzoTabBar` instead.
     var body: some View {
-        TabView(selection: $selection) {
-            Tab("Chats", systemImage: "bubble.left.and.bubble.right.fill", value: AppTab.chats) {
+        TabView(selection: $selection.tab) {
+            Tab(MintzoTab.chats.title, systemImage: MintzoTab.chats.systemImage, value: MintzoTab.chats) {
                 ChatListView(model: model)
+                    .toolbarVisibility(.hidden, for: .tabBar)
             }
-            .badge(model.unreadTotal)
 
-            Tab("Calls", systemImage: "phone.fill", value: AppTab.calls) {
+            Tab(MintzoTab.calls.title, systemImage: MintzoTab.calls.systemImage, value: MintzoTab.calls) {
                 CallsView(model: model)
+                    .toolbarVisibility(.hidden, for: .tabBar)
             }
 
-            Tab("Contacts", systemImage: "person.2.fill", value: AppTab.contacts) {
+            Tab(MintzoTab.contacts.title, systemImage: MintzoTab.contacts.systemImage, value: MintzoTab.contacts) {
                 ContactsView(model: model)
+                    .toolbarVisibility(.hidden, for: .tabBar)
             }
 
-            Tab("Settings", systemImage: "gearshape.fill", value: AppTab.settings) {
+            Tab(MintzoTab.settings.title, systemImage: MintzoTab.settings.systemImage, value: MintzoTab.settings) {
                 SettingsView(model: model, launch: launch)
+                    .toolbarVisibility(.hidden, for: .tabBar)
             }
         }
+        .environment(selection)
         .onChange(of: model.pendingChatJid) { _, jid in
-            if jid != nil { selection = .chats }
+            if jid != nil { selection.tab = .chats }
         }
         .onChange(of: model.pendingLink) { _, link in
-            if link != nil { selection = .chats }
+            if link != nil { selection.tab = .chats }
         }
         .fullScreenCover(item: Binding(get: { model.calls?.current }, set: { _ in })) { session in
             if let calls = model.calls {

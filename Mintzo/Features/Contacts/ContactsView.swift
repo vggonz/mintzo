@@ -80,6 +80,7 @@ struct ContactsView: View {
             }
             .listStyle(.plain)
             .navigationTitle("Contacts")
+            .mintzoTabBar(model: model)
             .searchable(text: $searchText, prompt: Text("Search contacts"))
             .toolbar {
                 if !model.isDemo {

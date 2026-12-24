@@ -24,6 +24,7 @@ struct CallsView: View {
             }
             .listStyle(.plain)
             .connectionStatusBar(model: model, title: "Calls")
+            .mintzoTabBar(model: model)
             .toolbar {
                 if model.isDemo {
                     ToolbarItem(placement: .topBarLeading) { DemoBadge() }

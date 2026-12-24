@@ -105,6 +105,7 @@ struct ChatListView: View {
             }
             .listStyle(.plain)
             .connectionStatusBar(model: model, title: "Chats")
+            .mintzoTabBar(model: model)
             .searchable(text: $searchText, prompt: Text("Search chats and messages"))
             .task(id: query) {
                 guard !query.isEmpty else {

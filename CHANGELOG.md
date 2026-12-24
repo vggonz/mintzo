@@ -84,6 +84,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The tab bar took about half a second to appear when going back from a chat. It is now drawn by Mintzo at the bottom
+  of the main screen of each tab, as a floating capsule like the one iOS draws, instead of by the system: the chat opens
+  over it and, going back (also with a slow swipe), the bar is already there, behind the chat. Every screen opened from
+  a main screen (a chat, the pages of Settings) covers the bar, and the bar steps aside while the search field of Chats
+  or Contacts is in use.
 - Opening an `xmpp:…?join` link showed the join window with nothing filled in. The window now starts with the address and
   password of the link (and the suggested nickname) instead of filling them in after it appears; the diagnostics log
   records, as lengths only, what the sheet was given and what it showed.
