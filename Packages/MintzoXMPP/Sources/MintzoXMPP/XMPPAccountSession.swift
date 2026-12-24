@@ -7,11 +7,6 @@ import Observation
 import os
 import Security
 
-/// Runs on the main actor from callbacks already delivered on the main queue.
-private func onMain(_ work: @MainActor () -> Void) {
-    MainActor.assumeIsolated(work)
-}
-
 /// One XMPP account connection: owns the Martin client, keeps it alive (backoff, network changes,
 /// app lifecycle) and publishes what the UI needs. Single-use: after `stop()` create a new session.
 @MainActor

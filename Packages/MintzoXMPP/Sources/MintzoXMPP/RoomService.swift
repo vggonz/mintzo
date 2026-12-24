@@ -4,11 +4,6 @@ import Martin
 import MintzoCore
 import Observation
 
-/// Runs on the main actor from callbacks already delivered on the main queue.
-private func onMain(_ work: @MainActor () -> Void) {
-    MainActor.assumeIsolated(work)
-}
-
 /// What Martin tells us about a room's membership, reduced to plain values.
 private enum MembershipEvent: Sendable {
     case joined
@@ -220,7 +215,7 @@ public final class RoomService {
                 } else {
                     // A room object keeps its nickname and password for good, so a different pair needs a new one.
                     stopObserving(room)
-                    closeMartinRoom(existing)
+                    Self.closeMartinRoom(muc, existing)
                 }
             }
             if martinRoom == nil {
@@ -249,7 +244,7 @@ public final class RoomService {
             let failure = Self.failure(for: error)
             log("Could not join \(room): \(error.localizedDescription)")
             stopObserving(room)
-            if let martinRoom { closeMartinRoom(martinRoom) }
+            if let martinRoom { Self.closeMartinRoom(muc, martinRoom) }
             if known != nil {
                 if let previousNickname { transport.setRoomNickname(previousNickname, for: room) }
                 update(room) { $0.phase = .failed(failure) }
@@ -466,7 +461,7 @@ public final class RoomService {
     func leaveSilently(_ room: String) {
         stopObserving(room)
         if let martinRoom = client.module(.muc).roomManager.room(for: client, with: BareJID(room)) {
-            closeMartinRoom(martinRoom)
+            Self.closeMartinRoom(client.module(.muc), martinRoom)
         }
         transport.removeRoom(room)
         directory.forget(room: room)
@@ -476,9 +471,10 @@ public final class RoomService {
     }
 
     /// Sends our departure and closes Martin's room object. Kept synchronous: Martin also offers an `async` variant
-    /// that would wait on the stream, and nothing here should block on a connection that may be gone.
-    private func closeMartinRoom(_ room: RoomProtocol) {
-        client.module(.muc).leave(room: room)
+    /// that would wait on the stream, and nothing here should block on a connection that may be gone. A synchronous
+    /// function also makes sure an async caller gets the one that only sends our departure.
+    nonisolated static func closeMartinRoom(_ muc: MucModule, _ room: RoomProtocol) {
+        muc.leave(room: room)
     }
 
     // MARK: Creating and managing
@@ -718,17 +714,12 @@ extension RoomService {
     nonisolated static func listAffiliates(
         _ muc: MucModule, room: RoomProtocol, affiliation: MucAffiliation, timeout: TimeInterval
     ) async -> [String]? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<[String]?, Never>) in
-            let gate = OnceGate()
+        await awaitCallback(timeout, fallback: nil) { finish in
             muc.getRoomAffiliations(from: room, with: affiliation) { result in
-                guard gate.claim() else { return }
                 switch result {
-                case .success(let list): continuation.resume(returning: list.map { $0.jid.bareJid.description })
-                case .failure: continuation.resume(returning: nil)
+                case .success(let list): finish(list.map { $0.jid.bareJid.description })
+                case .failure: finish(nil)
                 }
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if gate.claim() { continuation.resume(returning: nil) }
             }
         }
     }

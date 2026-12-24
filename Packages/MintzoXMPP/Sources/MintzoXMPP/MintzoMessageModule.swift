@@ -409,8 +409,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
         fallback.setAttribute("for", value: Self.retractionNamespace)
         message.addChild(fallback)
         message.body = "/me retracted a previous message, but it's unsupported by your client."
-        message.hints = [.store]
-        try await write(stanza: message)
+        try await writeStored(message)
     }
 
     /// Asks a room to take down a message for everyone (XEP-0425). `stanzaId` is the id the room assigned to it.
@@ -439,39 +438,44 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
         reactions.setAttribute("id", value: targetId)
         for emoji in emojis { reactions.addChild(Element(name: "reaction", cdata: emoji)) }
         message.addChild(reactions)
-        message.hints = [.store]
-        try await write(stanza: message)
+        try await writeStored(message)
     }
 
     func sendReceipt(to peer: String, forMessage id: String) async throws {
-        let message = Martin.Message()
-        message.type = .chat
-        message.to = Martin.JID(peer)
+        let message = Self.chatMessage(to: peer)
         message.messageDelivery = .received(id: id)
-        message.hints = [.store]
-        try await write(stanza: message)
+        try await writeStored(message)
     }
 
     func sendMarker(_ kind: ChatMarkerKind, to peer: String, forMessage id: String) async throws {
-        let message = Martin.Message()
-        message.type = .chat
-        message.to = Martin.JID(peer)
+        let message = Self.chatMessage(to: peer)
         switch kind {
         case .received: message.chatMarkers = .received(id: id)
         case .displayed: message.chatMarkers = .displayed(id: id)
         case .acknowledged: message.chatMarkers = .acknowledged(id: id)
         }
-        message.hints = [.store]
-        try await write(stanza: message)
+        try await writeStored(message)
     }
 
     func sendChatState(_ state: ChatStateKind, to peer: String) async throws {
         guard let chatState = ChatState(rawValue: state.rawValue) else { return }
+        let message = Self.chatMessage(to: peer)
+        message.chatState = chatState
+        message.hints = [.noStore]
+        try await write(stanza: message)
+    }
+
+    /// An empty chat message to a person, for a receipt, a marker or a chat state to fill in.
+    private static func chatMessage(to peer: String) -> Martin.Message {
         let message = Martin.Message()
         message.type = .chat
         message.to = Martin.JID(peer)
-        message.chatState = chatState
-        message.hints = [.noStore]
+        return message
+    }
+
+    /// Writes a message with a `store` hint (XEP-0334), so the server archives it for a device that is offline.
+    private func writeStored(_ message: Martin.Message) async throws {
+        message.hints = [.store]
         try await write(stanza: message)
     }
 

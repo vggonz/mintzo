@@ -25,6 +25,24 @@ func accountErrorText(_ error: Error) -> String {
     (error as? AccountFailure)?.localizedText ?? error.localizedDescription
 }
 
+extension LoginAddressError {
+    /// What is wrong with an address that was typed, in words for the person who typed it.
+    var localizedText: String {
+        switch self {
+        case .empty: String(localized: "Enter your XMPP address.")
+        case .missingUser: String(localized: "The address must look like user@server.")
+        case .invalid: String(localized: "That doesn't look like a valid address.")
+        }
+    }
+}
+
+/// Text for an address that can't be used to start a chat or add a contact. Only a missing user part has its own
+/// sentence; anything else, including an address that is just a prefix, reads as invalid.
+func addressErrorText(_ error: Error) -> String {
+    let reason: LoginAddressError = (error as? LoginAddressError) == .missingUser ? .missingUser : .invalid
+    return reason.localizedText
+}
+
 extension Availability {
     var localizedText: String {
         switch self {

@@ -87,11 +87,8 @@ struct NewChatSheet: View {
         let jid: JID
         do {
             jid = try LoginAddress.parse(address)
-        } catch LoginAddressError.missingUser {
-            errorText = String(localized: "The address must look like user@server.")
-            return
         } catch {
-            errorText = String(localized: "That doesn't look like a valid address.")
+            errorText = addressErrorText(error)
             return
         }
         let isKnown = model.contacts.contains { $0.jid == jid.bareString } || model.isSelf(jid.bareString)

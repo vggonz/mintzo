@@ -497,15 +497,9 @@ public final class ShareSend {
             return JoinedRoom(room: martinRoom, muc: muc, support: support)
         } catch {
             log("The share could not join \(room): \(error.localizedDescription)")
-            Self.leave(muc, martinRoom)
+            RoomService.closeMartinRoom(muc, martinRoom)
             return nil
         }
-    }
-
-    /// Martin also has an `async` variant of `leave` that waits on the stream, which an async caller would pick; this
-    /// synchronous wrapper makes sure the one that only sends our departure is used.
-    private static func leave(_ muc: MucModule, _ room: RoomProtocol) {
-        muc.leave(room: room)
     }
 
     /// Everybody who should be able to read an encrypted message to the room: whoever is in it, and the members the

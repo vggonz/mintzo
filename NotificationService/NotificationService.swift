@@ -62,7 +62,7 @@ final class NotificationService: UNNotificationServiceExtension {
 
         let catchUp = PushCatchUp(
             accountId: accountId, jid: account.jid, password: password, store: store,
-            lockURL: SharedContainer.omemoLockURL, appInfo: appInfo, log: { ExtensionLog.add($0) })
+            lockURL: SharedContainer.omemoLockURL, appInfo: .forExtension, log: { ExtensionLog.add($0) })
         var outcome: PushCatchUp.Outcome?
         var fetched = true
         do {
@@ -126,14 +126,6 @@ final class NotificationService: UNNotificationServiceExtension {
             NoticePlans.apply(plan, to: content)
             try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
-    }
-
-    private static var appInfo: XMPPAccountSession.AppInfo {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        return XMPPAccountSession.AppInfo(
-            name: "Mintzo",
-            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
-            os: "iOS \(version.majorVersion).\(version.minorVersion)")
     }
 
     /// What goes into the log: the kind of failure, never a description that could carry message text.

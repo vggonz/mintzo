@@ -66,7 +66,7 @@ struct GroupInfoView: View {
         }
         .confirmationDialog(
             Text(verbatim: removalTitle(pendingRemoval)),
-            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            isPresented: .isPresent($pendingRemoval),
             titleVisibility: .visible, presenting: pendingRemoval
         ) { removal in
             Button(role: .destructive) {

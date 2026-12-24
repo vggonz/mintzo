@@ -3,11 +3,6 @@ import Foundation
 import Martin
 import MintzoCore
 
-/// Runs on the main actor from callbacks already delivered on the main queue.
-private func onMain(_ work: @MainActor () -> Void) {
-    MainActor.assumeIsolated(work)
-}
-
 /// A contact's nickname (XEP-0172), published over PEP. Only reads it: announcing interest makes servers send the
 /// current nickname of every contact who shares their presence with us, and each later change.
 final class MintzoNickModule: AbstractPEPModule, XmppModule {

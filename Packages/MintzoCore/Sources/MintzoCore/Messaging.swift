@@ -175,6 +175,16 @@ public enum MessageOrigin: Sendable, Equatable {
     /// A result of an archive query (XEP-0313). `isCatchUp` is true for messages that arrived while we were
     /// away; older history requested by the user or at first launch is not new.
     case archive(id: String, timestamp: Date?, isCatchUp: Bool)
+
+    var archiveId: String? {
+        if case .archive(let id, _, _) = self { return id }
+        return nil
+    }
+
+    var archiveTimestamp: Date? {
+        if case .archive(_, let timestamp, _) = self { return timestamp }
+        return nil
+    }
 }
 
 /// Answer owed to the sender of a message.
@@ -320,42 +330,50 @@ public struct MessageInterpreter: Sendable {
         let isTombstone = message.isTombstone
         let body = message.body ?? ""
         guard unreadable || isTombstone || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        let file = unreadable || isTombstone ? nil : Self.sharedFile(in: message)
+        let shown = ShownContent(of: message, hidden: unreadable || isTombstone)
 
-        let archiveId: String?
-        let archiveTimestamp: Date?
         let isNew: Bool
-        if case .archive(let id, let timestamp, let isCatchUp) = origin {
-            archiveId = id
-            archiveTimestamp = timestamp
-            isNew = isCatchUp
-        } else {
-            archiveId = nil
-            archiveTimestamp = nil
-            isNew = true
-        }
+        if case .archive(_, _, let isCatchUp) = origin { isNew = isCatchUp } else { isNew = true }
 
         events.append(.message(IncomingMessage(
             accountId: accountId,
             conversationJid: room,
             kind: .groupchat,
             stanzaId: (isMine ? message.originId ?? message.id : message.id ?? message.originId) ?? UUID().uuidString,
-            serverId: archiveId ?? message.stanzaIds[room],
+            serverId: origin.archiveId ?? message.stanzaIds[room],
             senderJid: isMine ? me.bareString : from.description,
             senderNick: nick,
             direction: isMine ? .outgoing : .incoming,
-            body: unreadable || isTombstone ? "" : file?.remainingBody ?? body,
-            sentAt: message.delay ?? archiveTimestamp ?? now,
+            body: shown.body,
+            sentAt: message.delay ?? origin.archiveTimestamp ?? now,
             isEncrypted: unreadable || message.isDecrypted,
-            replyToStanzaId: unreadable || isTombstone ? nil : message.reply?.id,
+            replyToStanzaId: shown.replyToStanzaId,
             countsAsUnread: !isMine && isNew && !isTombstone,
             isMarkable: false,
             decryptionFailed: unreadable,
-            attachments: file.map { [$0.draft] } ?? [],
+            attachments: shown.attachments,
             replaces: unreadable ? nil : message.replaceId,
             isRetracted: isTombstone,
-            replyQuote: unreadable || isTombstone ? nil : message.reply?.quote, occupantId: occupantId), acknowledgement: nil))
+            replyQuote: shown.replyQuote, occupantId: occupantId), acknowledgement: nil))
         return events
+    }
+
+    /// The parts of a message that may be shown. What could not be read (its body is only the fallback text for clients
+    /// without support) or was taken back shows nothing.
+    private struct ShownContent {
+        var body = ""
+        var attachments: [AttachmentDraft] = []
+        var replyToStanzaId: String?
+        var replyQuote: String?
+
+        init(of message: InboundMessage, hidden: Bool) {
+            guard !hidden else { return }
+            let file = MessageInterpreter.sharedFile(in: message)
+            body = file?.remainingBody ?? message.body ?? ""
+            attachments = file.map { [$0.draft] } ?? []
+            replyToStanzaId = message.reply?.id
+            replyQuote = message.reply?.quote
+        }
     }
 
     /// The file a message shares. The out-of-band URL sits outside the encrypted part of an end-to-end encrypted
@@ -366,9 +384,7 @@ public struct MessageInterpreter: Sendable {
 
     /// When the message was written: the time its sender or an archive gave, else now.
     private func timestamp(of message: InboundMessage, origin: MessageOrigin, now: Date) -> Date {
-        if let delay = message.delay { return delay }
-        if case .archive(_, let timestamp, _) = origin, let timestamp { return timestamp }
-        return now
+        message.delay ?? origin.archiveTimestamp ?? now
     }
 
     private func interpretError(_ message: InboundMessage, origin: MessageOrigin) -> [InboundEvent] {
@@ -420,25 +436,14 @@ public struct MessageInterpreter: Sendable {
         let hasContent = unreadable || isTombstone || (!message.isTombstone && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         if hasContent {
             let stanzaId = message.id ?? message.originId ?? UUID().uuidString
-            let file = unreadable || isTombstone ? nil : Self.sharedFile(in: message)
-            let archiveId: String?
-            let archiveTimestamp: Date?
-            let isCatchUp: Bool
-            if case .archive(let id, let timestamp, let catchUp) = origin {
-                archiveId = id
-                archiveTimestamp = timestamp
-                isCatchUp = catchUp
-            } else {
-                archiveId = nil
-                archiveTimestamp = nil
-                isCatchUp = false
-            }
+            let hidden = unreadable || isTombstone
+            let shown = ShownContent(of: message, hidden: hidden)
 
             let isNew: Bool
             switch origin {
             case .live, .carbonReceived: isNew = true
             case .carbonSent: isNew = false
-            case .archive: isNew = isCatchUp
+            case .archive(_, _, let isCatchUp): isNew = isCatchUp
             }
 
             let incoming = IncomingMessage(
@@ -446,24 +451,23 @@ public struct MessageInterpreter: Sendable {
                 conversationJid: peer.bareString,
                 kind: .chat,
                 stanzaId: stanzaId,
-                serverId: archiveId ?? message.stanzaIds[me.bareString],
+                serverId: origin.archiveId ?? message.stanzaIds[me.bareString],
                 senderJid: direction == .outgoing ? me.bareString : peer.bareString,
                 direction: direction,
-                body: unreadable || isTombstone ? "" : file?.remainingBody ?? body,
-                sentAt: message.delay ?? archiveTimestamp ?? now,
+                body: shown.body,
+                sentAt: message.delay ?? origin.archiveTimestamp ?? now,
                 isEncrypted: unreadable || message.isDecrypted,
-                replyToStanzaId: unreadable || isTombstone ? nil : message.reply?.id,
+                replyToStanzaId: shown.replyToStanzaId,
                 countsAsUnread: direction == .incoming && isNew && !isTombstone,
                 // Nothing was read, so nothing may be reported as read.
-                isMarkable: message.isMarkable && !unreadable && !isTombstone,
+                isMarkable: message.isMarkable && !hidden,
                 decryptionFailed: unreadable,
-                attachments: file.map { [$0.draft] } ?? [],
+                attachments: shown.attachments,
                 replaces: unreadable ? nil : message.replaceId,
                 isRetracted: isTombstone,
-                replyQuote: unreadable || isTombstone ? nil : message.reply?.quote)
+                replyQuote: shown.replyQuote)
             // Nor is it acknowledged as received: the sender would believe the message got through.
-            let ack = unreadable || isTombstone
-                ? nil : acknowledgement(for: message, peer: peer, direction: direction, origin: origin)
+            let ack = hidden ? nil : acknowledgement(for: message, peer: peer, direction: direction, origin: origin)
             events.append(.message(incoming, acknowledgement: ack))
         }
 

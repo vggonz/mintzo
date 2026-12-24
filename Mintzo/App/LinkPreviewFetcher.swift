@@ -125,15 +125,7 @@ final class LinkPreviewFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
             min(width, height) >= 100, width * height <= 64_000_000
         else { return nil }
         for maxPixel in [LinkPreviewPolicy.storedImageMaxPixel, 320, 200] {
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-            ]
-            guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                return nil
-            }
+            guard let thumbnail = Thumbnail.cgImage(from: source, maxPixel: maxPixel) else { return nil }
             let size = CGSize(width: thumbnail.width, height: thumbnail.height)
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1

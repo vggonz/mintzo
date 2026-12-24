@@ -29,13 +29,8 @@ struct FingerprintCheckSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        DoneSheet(onDone: { dismiss() }) {
             EncryptionDetailsView(model: model, jid: request.jid, linkedKeys: request.keys)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                    }
-                }
         }
     }
 }

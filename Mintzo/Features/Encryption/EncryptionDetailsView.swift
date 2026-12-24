@@ -53,7 +53,7 @@ struct EncryptionDetailsView: View {
         .sheet(isPresented: $showsScanner) { scannerSheet }
         .alert(
             "Verification",
-            isPresented: Binding(get: { scanOutcome != nil }, set: { if !$0 { scanOutcome = nil } })
+            isPresented: .isPresent($scanOutcome)
         ) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -61,7 +61,7 @@ struct EncryptionDetailsView: View {
         }
         .confirmationDialog(
             removalTitle,
-            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            isPresented: .isPresent($pendingRemoval),
             titleVisibility: .visible, presenting: pendingRemoval
         ) { device in
             Button(removal(of: device) == .forget ? forgetLabel : removeLabel, role: .destructive) {

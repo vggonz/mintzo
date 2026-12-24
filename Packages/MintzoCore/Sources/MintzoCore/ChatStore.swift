@@ -339,13 +339,7 @@ public struct ChatStore: Sendable {
                 occupantId: incoming.occupantId
             )
             try message.insert(db)
-            for draft in incoming.attachments {
-                var attachment = Attachment(
-                    messageId: message.id!, url: draft.url, localPath: draft.localPath, mimeType: draft.mimeType,
-                    fileName: draft.fileName, byteSize: draft.byteSize, width: draft.width, height: draft.height,
-                    durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
-                try attachment.insert(db)
-            }
+            try Self.insertAttachments(incoming.attachments, of: message, db)
             // A contact who writes with OMEMO gets OMEMO back, unless the user chose otherwise for this chat.
             if incoming.isEncrypted, incoming.kind == .chat, !conversation.omemoPinned, !conversation.omemoEnabled {
                 conversation.omemoEnabled = true
@@ -372,15 +366,19 @@ public struct ChatStore: Sendable {
                 isEncrypted: isEncrypted, replyToStanzaId: replyToStanzaId, replyToJid: replyToJid,
                 replyQuote: replyQuote)
             try message.insert(db)
-            for draft in attachments {
-                var attachment = Attachment(
-                    messageId: message.id!, url: draft.url, localPath: draft.localPath, mimeType: draft.mimeType,
-                    fileName: draft.fileName, byteSize: draft.byteSize, width: draft.width, height: draft.height,
-                    durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
-                try attachment.insert(db)
-            }
+            try Self.insertAttachments(attachments, of: message, db)
             try Self.touchConversation(db, conversation: conversation, message: message, incrementUnread: false)
             return message
+        }
+    }
+
+    private static func insertAttachments(_ drafts: [AttachmentDraft], of message: Message, _ db: Database) throws {
+        for draft in drafts {
+            var attachment = Attachment(
+                messageId: message.id!, url: draft.url, localPath: draft.localPath, mimeType: draft.mimeType,
+                fileName: draft.fileName, byteSize: draft.byteSize, width: draft.width, height: draft.height,
+                durationMs: draft.durationMs, encryptionSecret: draft.encryptionSecret)
+            try attachment.insert(db)
         }
     }
 
@@ -462,17 +460,23 @@ public struct ChatStore: Sendable {
     }
 
     /// Outgoing messages not yet confirmed, in send order, to retry after reconnecting.
-    /// The statement is pinned to the partial index of waiting messages and walks it first: left to itself, SQLite
-    /// starts from the conversations and reads each one's whole history.
     public func pendingOutgoing(accountId: Int64) async throws -> [Message] {
         try await database.writer.read { db in
-            try Message.fetchAll(db, sql: """
-                SELECT message.* FROM message INDEXED BY message_pending
-                CROSS JOIN conversation ON conversation.id = message.conversationId
-                WHERE conversation.accountId = ? AND message.direction = 'outgoing' AND message.status = 'pending'
-                ORDER BY message.sentAt, message.id
-                """, arguments: [accountId])
+            try Self.pendingOutgoingRows(db, accountId: accountId).map { try Message(row: $0) }
         }
+    }
+
+    /// The messages of `pendingOutgoing`, with the address and kind of their conversation as `conversationJid` and
+    /// `conversationKind`. The statement is pinned to the partial index of waiting messages and walks it first: left to
+    /// itself, SQLite starts from the conversations and reads each one's whole history.
+    static func pendingOutgoingRows(_ db: Database, accountId: Int64) throws -> [Row] {
+        try Row.fetchAll(db, sql: """
+            SELECT message.*, conversation.jid AS conversationJid, conversation.kind AS conversationKind
+            FROM message INDEXED BY message_pending
+            CROSS JOIN conversation ON conversation.id = message.conversationId
+            WHERE conversation.accountId = ? AND message.direction = 'outgoing' AND message.status = 'pending'
+            ORDER BY message.sentAt, message.id
+            """, arguments: [accountId])
     }
 
     public func messageRows(conversationId: Int64, limit: Int = 50, myKey: String) async throws -> [MessageRow] {

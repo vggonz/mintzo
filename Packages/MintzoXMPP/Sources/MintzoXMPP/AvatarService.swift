@@ -4,11 +4,6 @@ import Foundation
 import Martin
 import MintzoCore
 
-/// Runs on the main actor from callbacks already delivered on the main queue.
-private func onMain(_ work: @MainActor () -> Void) {
-    MainActor.assumeIsolated(work)
-}
-
 public enum AvatarPublishError: Error, Sendable, Equatable {
     /// The image is bigger than servers normally accept.
     case tooLarge

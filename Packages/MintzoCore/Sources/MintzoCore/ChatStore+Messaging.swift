@@ -33,13 +33,7 @@ extension ChatStore {
     /// Outgoing messages not yet handed to the server, in the order they were written.
     public func pendingOutgoingItems(accountId: Int64) async throws -> [OutgoingItem] {
         try await database.writer.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT message.*, conversation.jid AS conversationJid, conversation.kind AS conversationKind
-                FROM message INDEXED BY message_pending
-                CROSS JOIN conversation ON conversation.id = message.conversationId
-                WHERE conversation.accountId = ? AND message.direction = 'outgoing' AND message.status = 'pending'
-                ORDER BY message.sentAt, message.id
-                """, arguments: [accountId])
+            let rows = try Self.pendingOutgoingRows(db, accountId: accountId)
             return try rows.map { row in
                 let message = try Message(row: row)
                 let attachments = try Attachment.filter(Column("messageId") == message.id).fetchAll(db)

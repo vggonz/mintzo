@@ -4,7 +4,7 @@ import GRDB
 /// SQLite database access (GRDB). The file lives in the container the app shares with its notification extension
 /// when the app is signed with the App Group; both processes open it through a `DatabasePool` (WAL mode).
 public final class MintzoDatabase: Sendable {
-    public let writer: any DatabaseWriter
+    let writer: any DatabaseWriter
 
     /// Who opens the database: the app owns the schema; the extension only uses what the app has made.
     public enum Role: Sendable {

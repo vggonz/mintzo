@@ -1,4 +1,3 @@
-import ImageIO
 import Intents
 import UIKit
 import os
@@ -62,13 +61,7 @@ enum ConversationDonor {
     }
 
     private static func avatarData(at url: URL) -> Data? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: avatarPixels,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let image = Thumbnail.cgImage(at: url, maxPixel: avatarPixels, decodeImmediately: false) else { return nil }
         return UIImage(cgImage: image).pngData()
     }
 }

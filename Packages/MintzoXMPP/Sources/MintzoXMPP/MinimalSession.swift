@@ -65,21 +65,12 @@ enum MinimalSession {
     /// Whether the server answered a ping within `timeout`. An error reply counts: it proves the connection works.
     /// Martin's IQ continuation cannot be cancelled, so the ping and the timer race through a once-only gate.
     nonisolated static func ping(client: XMPPClient, domain: String, timeout: TimeInterval) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let gate = OnceGate()
-            Task {
-                let alive: Bool
-                do {
-                    try await client.module(.ping).ping(Martin.JID(domain))
-                    alive = true
-                } catch {
-                    alive = (error as? XMPPError) != .remote_server_timeout
-                }
-                if gate.claim() { continuation.resume(returning: alive) }
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(timeout))
-                if gate.claim() { continuation.resume(returning: false) }
+        await raceDeadline(timeout, fallback: false) {
+            do {
+                try await client.module(.ping).ping(Martin.JID(domain))
+                return true
+            } catch {
+                return (error as? XMPPError) != .remote_server_timeout
             }
         }
     }

@@ -176,22 +176,13 @@ extension XMPPAccountSession {
     private nonisolated static func sendDisable(
         client: XMPPClient, registration: PushRegistration, timeout: TimeInterval
     ) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let gate = OnceGate()
-            Task {
-                let answered: Bool
-                do {
-                    _ = try await client.module(.push).disable(
-                        serviceJid: Martin.JID(registration.serviceJid), node: registration.token)
-                    answered = true
-                } catch {
-                    answered = !isLost(error)
-                }
-                if gate.claim() { continuation.resume(returning: answered) }
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(timeout))
-                if gate.claim() { continuation.resume(returning: false) }
+        await raceDeadline(timeout, fallback: false) {
+            do {
+                _ = try await client.module(.push).disable(
+                    serviceJid: Martin.JID(registration.serviceJid), node: registration.token)
+                return true
+            } catch {
+                return !isLost(error)
             }
         }
     }

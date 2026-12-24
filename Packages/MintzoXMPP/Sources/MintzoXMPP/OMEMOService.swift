@@ -281,12 +281,7 @@ final class OMEMOService: @unchecked Sendable {
 
     /// Whether `node` holds a bundle; `nil` when the server did not say.
     private nonisolated static func bundleExists(pubsub: PubSubModule, jid: BareJID, node: String, timeout: TimeInterval) async -> Bool? {
-        await withCheckedContinuation { continuation in
-            let gate = OnceGate()
-            func finish(_ exists: Bool?) {
-                if gate.claim() { continuation.resume(returning: exists) }
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        await awaitCallback(timeout, fallback: nil) { finish in
             pubsub.retrieveItems(from: jid, for: node, limit: .lastItems(1)) { result in
                 switch result {
                 case .success(let items): finish(items.items.first?.payload != nil)
@@ -399,13 +394,8 @@ final class OMEMOService: @unchecked Sendable {
     }
 
     private nonisolated static func retrieveDeviceList(pubsub: PubSubModule, jid: BareJID, timeout: TimeInterval) async -> DeviceList {
-        await withCheckedContinuation { continuation in
-            // Whichever comes first, the answer or the deadline, resumes the continuation; the other is ignored.
-            let gate = OnceGate()
-            func finish(_ list: DeviceList) {
-                if gate.claim() { continuation.resume(returning: list) }
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(.failed) }
+        // Whichever comes first, the answer or the deadline, is used; the other is ignored.
+        await awaitCallback(timeout, fallback: .failed) { finish in
             pubsub.retrieveItems(from: jid, for: OMEMOModule.DEVICES_LIST_NODE, limit: .lastItems(1)) { result in
                 switch result {
                 case .success(let items):
@@ -495,15 +485,13 @@ final class OMEMOService: @unchecked Sendable {
     private func buildSessions(_ addresses: [SignalAddress], timeout: TimeInterval) async {
         guard !addresses.isEmpty else { return }
         let module = self.module
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let gate = OnceGate()
+        await awaitCallback(timeout, fallback: ()) { finish in
             let group = DispatchGroup()
             for address in addresses {
                 group.enter()
                 module.buildSession(forAddress: address) { group.leave() }
             }
-            group.notify(queue: .global()) { if gate.claim() { continuation.resume() } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if gate.claim() { continuation.resume() } }
+            group.notify(queue: .global()) { finish(()) }
         }
     }
 
@@ -535,10 +523,7 @@ final class OMEMOService: @unchecked Sendable {
         await prepareOwnDevices()
 
         let identities = keys.identities(name: peer)
-        let usable = ids.filter { id in
-            keys.containsSession(name: peer, deviceId: id)
-                && identities.first(where: { $0.deviceId == id })?.status.canReceiveMessages == true
-        }
+        let usable = usableDevices(of: peer, among: ids, identities: identities)
         guard !usable.isEmpty else {
             if peer == ownJid { reportNoteToSelf(published: ids, usable: usable, identities: identities, written: []) }
             // The note to ourselves has no other reader when this is our only device.
@@ -553,11 +538,25 @@ final class OMEMOService: @unchecked Sendable {
             throw OMEMOSendFailure.failed
         }
         if peer == ownJid { reportNoteToSelf(published: ids, usable: usable, identities: identities, written: Self.recipientDevices(of: encoded)) }
-        let hint = Element(name: "encryption", xmlns: Self.encryptionHintNamespace)
+        Self.addEncryptionHint(to: encoded)
+        return encoded
+    }
+
+    /// The devices of `name` among `ids` that a message can be written for: those with a session, and a trust that
+    /// allows sending.
+    private func usableDevices(of name: String, among ids: [Int32], identities: [OMEMOIdentity]) -> [Int32] {
+        ids.filter { id in
+            keys.containsSession(name: name, deviceId: id)
+                && identities.first(where: { $0.deviceId == id })?.status.canReceiveMessages == true
+        }
+    }
+
+    /// Tells clients that cannot read the payload which encryption the message uses (XEP-0380).
+    private static func addEncryptionHint(to message: Martin.Message) {
+        let hint = Element(name: "encryption", xmlns: encryptionHintNamespace)
         hint.setAttribute("namespace", value: OMEMOModule.XMLNS)
         hint.setAttribute("name", value: "OMEMO")
-        encoded.addChild(hint)
-        return encoded
+        message.addChild(hint)
     }
 
     /// Which of our other devices a note to ourselves was written for, and why the others were left out.
@@ -633,9 +632,7 @@ final class OMEMOService: @unchecked Sendable {
         var addresses: [SignalAddress] = []
         for (jid, ids) in devices {
             let identities = keys.identities(name: jid)
-            for id in ids where keys.containsSession(name: jid, deviceId: id)
-                && identities.first(where: { $0.deviceId == id })?.status.canReceiveMessages == true
-            {
+            for id in usableDevices(of: jid, among: ids, identities: identities) {
                 addresses.append(SignalAddress(name: jid, deviceId: id))
             }
         }
@@ -648,10 +645,7 @@ final class OMEMOService: @unchecked Sendable {
         let covered = Set(addresses.filter { written.contains(String($0.deviceId)) }.map(\.name))
         guard !covered.isEmpty else { throw OMEMOSendFailure.failed }
 
-        let hint = Element(name: "encryption", xmlns: Self.encryptionHintNamespace)
-        hint.setAttribute("namespace", value: OMEMOModule.XMLNS)
-        hint.setAttribute("name", value: "OMEMO")
-        encoded.addChild(hint)
+        Self.addEncryptionHint(to: encoded)
         return GroupEncryption(message: encoded, uncovered: others.filter { !covered.contains($0) })
     }
 

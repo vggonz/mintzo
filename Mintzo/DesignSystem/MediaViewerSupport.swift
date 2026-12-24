@@ -224,13 +224,8 @@ enum ViewerImages {
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
             let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? maxPixel
             let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? maxPixel
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: min(maxPixel, max(width, height, 1)),
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+            return Thumbnail.cgImage(from: source, maxPixel: min(maxPixel, max(width, height, 1)))
+                .map { UIImage(cgImage: $0) }
         }.value
     }
 }

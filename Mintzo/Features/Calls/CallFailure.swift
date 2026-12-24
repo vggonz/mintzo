@@ -34,7 +34,7 @@ extension View {
     func callFailureAlert(_ failure: Binding<CallManager.StartFailure?>) -> some View {
         alert(
             Text("Can't start the call"),
-            isPresented: Binding(get: { failure.wrappedValue != nil }, set: { if !$0 { failure.wrappedValue = nil } }),
+            isPresented: .isPresent(failure),
             presenting: failure.wrappedValue
         ) { reason in
             if reason.needsSettings {

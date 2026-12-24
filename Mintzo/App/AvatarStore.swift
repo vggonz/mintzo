@@ -81,15 +81,7 @@ final class AvatarStore {
     }
 
     private nonisolated static func thumbnail(at url: URL) -> UIImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: avatarThumbnailPixels,
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: cgImage)
+        Thumbnail.cgImage(at: url, maxPixel: avatarThumbnailPixels).map { UIImage(cgImage: $0) }
     }
 }
 
@@ -100,12 +92,7 @@ enum AvatarImageEncoder {
 
     static func encode(_ data: Data, maxBytes: Int) -> (png: Data, side: Int)? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1024,
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let cgImage = Thumbnail.cgImage(from: source, maxPixel: 1024, decodeImmediately: false) else { return nil }
         let image = UIImage(cgImage: cgImage)
         for side in sides {
             if let png = render(image, side: side), png.count <= maxBytes { return (png, side) }

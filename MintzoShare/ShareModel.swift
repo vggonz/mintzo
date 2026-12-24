@@ -152,7 +152,7 @@ final class ShareModel {
         let session = ShareSend(
             accountId: accountId, jid: account.jid, password: password, store: store, attachments: attachmentFiles,
             omemoLockURL: SharedContainer.omemoLockURL, outboxLockURL: SharedContainer.outboxLockURL,
-            appInfo: Self.appInfo, log: { ExtensionLog.add("share: \($0)") })
+            appInfo: .forExtension, log: { ExtensionLog.add("share: \($0)") })
         do {
             let outcome = try await session.run(
                 content, to: jid, kind: target.kind, usesOMEMOByDefault: SharedSettings.usesOMEMOByDefault,
@@ -204,13 +204,5 @@ final class ShareModel {
         content.userInfo = [NotificationKeys.jid: target.jid]
         try? await UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-    }
-
-    private static var appInfo: XMPPAccountSession.AppInfo {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        return XMPPAccountSession.AppInfo(
-            name: "Mintzo",
-            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
-            os: "iOS \(version.majorVersion).\(version.minorVersion)")
     }
 }

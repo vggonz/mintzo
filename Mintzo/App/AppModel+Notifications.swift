@@ -1,0 +1,42 @@
+import Foundation
+import MintzoCore
+import MintzoXMPP
+
+// What the app tells the system about incoming messages and calls: local alerts, and the registration that lets the
+// server wake this device through push.
+extension AppModel {
+    // MARK: Notifications
+
+    /// Tells the session whether the server should wake this device for new messages (Settings → Notifications).
+    func applyPush() {
+        session?.configurePush(RemotePush.shared.registration)
+    }
+
+    /// The Settings switch changed: ask iOS for a token if one is needed, and update the registration.
+    func pushSwitchChanged() {
+        RemotePush.shared.registerIfWanted()
+        applyPush()
+    }
+
+    func handleIncoming(_ notice: IncomingNotice) {
+        let item = conversations.first { $0.conversation.jid == notice.conversationJid }
+        if item?.conversation.isMuted() == true { return }
+        if isAppActive, activeChatJid == notice.conversationJid { return }
+        // The server wakes the phone for this message through push, so a local alert would be a second one.
+        if !isAppActive, session?.pushStatus == .active { return }
+        let title = item?.conversation.displayTitle
+            ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
+            ?? notice.conversationJid
+        let body = NotificationBody(
+            text: notice.body, isUnreadable: notice.isUnreadable, attachmentKind: notice.attachmentKind,
+            showsPreview: Preferences.showsNotificationPreviews)
+        notifications?.post(
+            title: title, body: PreviewText.notificationText(for: body, senderNick: notice.senderNick),
+            jid: notice.conversationJid)
+    }
+
+    func notifyMissedCall(_ record: CallRecord) {
+        let body = record.media == .video ? String(localized: "Missed video call") : String(localized: "Missed call")
+        notifications?.post(title: displayName(for: record.peerJid), body: body, jid: record.peerJid)
+    }
+}

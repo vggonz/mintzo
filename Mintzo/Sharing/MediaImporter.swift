@@ -87,12 +87,7 @@ struct MediaImporter: Sendable {
                 width: nil, height: nil, durationMs: nil)
         }
 
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Self.maxPhotoSide,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        guard let image = Thumbnail.cgImage(from: source, maxPixel: Self.maxPhotoSide, decodeImmediately: false) else {
             throw MediaImportError.unreadable
         }
         let keepsTransparency = sourceType == UTType.png.identifier

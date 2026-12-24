@@ -175,8 +175,7 @@ struct ChatListView: View {
                 FingerprintCheckSheet(model: model, request: request)
             }
             .alert(
-                "Add contact", isPresented: Binding(
-                    get: { addRequest != nil }, set: { if !$0 { addRequest = nil } }),
+                "Add contact", isPresented: .isPresent($addRequest),
                 presenting: addRequest
             ) { request in
                 Button("Add") { add(request) }
@@ -185,8 +184,7 @@ struct ChatListView: View {
                 Text("Add \(request.jid) to your contacts?")
             }
             .alert(
-                "Encryption keys", isPresented: Binding(
-                    get: { fingerprintPrompt != nil }, set: { if !$0 { fingerprintPrompt = nil } }),
+                "Encryption keys", isPresented: .isPresent($fingerprintPrompt),
                 presenting: fingerprintPrompt
             ) { request in
                 Button("Check") { fingerprintCheck = request }
@@ -195,8 +193,7 @@ struct ChatListView: View {
                 Text("Check fingerprints of \(request.jid)")
             }
             .alert(
-                "Can't open link", isPresented: Binding(
-                    get: { linkNotice != nil }, set: { if !$0 { linkNotice = nil } }),
+                "Can't open link", isPresented: .isPresent($linkNotice),
                 presenting: linkNotice
             ) { _ in
                 Button("OK", role: .cancel) {}
@@ -204,8 +201,7 @@ struct ChatListView: View {
                 Text(notice.text)
             }
             .confirmationDialog(
-                "Mute notifications", isPresented: Binding(
-                    get: { muteTargetId != nil }, set: { if !$0 { muteTargetId = nil } }),
+                "Mute notifications", isPresented: .isPresent($muteTargetId),
                 titleVisibility: .visible, presenting: muteTargetId
             ) { id in
                 MuteChoices(isMuted: false) { duration in

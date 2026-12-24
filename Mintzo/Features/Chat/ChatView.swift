@@ -215,7 +215,7 @@ struct ChatView: View {
             Text("The server stops delivering their messages and calls. They are not told.")
         }
         .confirmationDialog(
-            "Delete this message?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+            "Delete this message?", isPresented: .isPresent($deletion),
             titleVisibility: .visible, presenting: deletion
         ) { pending in
             Button("Delete", role: .destructive) {
@@ -283,33 +283,18 @@ struct ChatView: View {
         .task(id: viewModel.encryptionKey) { await viewModel.resolveEncryption() }
         .task(id: viewModel.isConnected) { await viewModel.syncWithArchive() }
         .sheet(isPresented: $showsEncryptionDetails) {
-            NavigationStack {
+            DoneSheet(onDone: { showsEncryptionDetails = false }) {
                 EncryptionDetailsView(model: viewModel.model, jid: viewModel.conversation.jid)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showsEncryptionDetails = false }
-                        }
-                    }
             }
         }
         .sheet(isPresented: $showsGroupInfo) {
-            NavigationStack {
+            DoneSheet(onDone: { showsGroupInfo = false }) {
                 GroupInfoView(model: viewModel.model, conversation: viewModel.conversation) { dismiss() }
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showsGroupInfo = false }
-                        }
-                    }
             }
         }
         .sheet(isPresented: $showsContactProfile) {
-            NavigationStack {
+            DoneSheet(onDone: { showsContactProfile = false }) {
                 ContactProfileView(model: viewModel.model, jid: viewModel.conversation.jid)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showsContactProfile = false }
-                        }
-                    }
             }
         }
         .onChange(of: viewModel.draft) { viewModel.draftChanged() }

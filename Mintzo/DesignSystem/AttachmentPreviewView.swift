@@ -1,5 +1,4 @@
 import AVFoundation
-import ImageIO
 import MintzoCore
 import MintzoXMPP
 import QuickLook
@@ -284,14 +283,7 @@ enum Thumbnails {
     static func image(at url: URL, maxPixel: Int) async -> UIImage? {
         if let cached = cache.object(forKey: url as NSURL) { return cached }
         let image = await Task.detached(priority: .utility) { () -> UIImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+            Thumbnail.cgImage(at: url, maxPixel: maxPixel).map { UIImage(cgImage: $0) }
         }.value
         if let image { cache.setObject(image, forKey: url as NSURL) }
         return image

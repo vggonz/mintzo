@@ -138,17 +138,8 @@ public final class CallSignaling: JingleSessionManager, @unchecked Sendable {
 
     private static func discover(with module: ExternalServiceDiscoveryModule) async -> [ExternalServiceDiscoveryModule.Service] {
         // The first of the answer and the deadline wins. A task group would wait for Martin's own (longer) timeout.
-        await withCheckedContinuation { continuation in
-            let gate = OnceGate()
-            let deadline = Task {
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
-                if gate.claim() { continuation.resume(returning: []) }
-            }
-            Task {
-                let services = (try? await module.discover(from: nil, type: nil)) ?? []
-                deadline.cancel()
-                if gate.claim() { continuation.resume(returning: services) }
-            }
+        await raceDeadline(6, fallback: []) {
+            (try? await module.discover(from: nil, type: nil)) ?? []
         }
     }
 

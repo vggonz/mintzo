@@ -1,4 +1,3 @@
-import ImageIO
 import MintzoCore
 import SwiftUI
 
@@ -230,14 +229,7 @@ private struct TargetAvatar: View {
     private static func thumbnail(at url: URL?) async -> UIImage? {
         guard let url else { return nil }
         return await Task.detached(priority: .utility) {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: 120,
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+            Thumbnail.cgImage(at: url, maxPixel: 120).map { UIImage(cgImage: $0) }
         }.value
     }
 }

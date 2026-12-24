@@ -97,21 +97,15 @@ struct ContactsView: View {
                 AddContactSheet(model: model)
             }
             .sheet(item: $contactToInspect) { contact in
-                NavigationStack {
+                DoneSheet(onDone: { contactToInspect = nil }) {
                     ContactProfileView(model: model, jid: contact.jid)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { contactToInspect = nil }
-                            }
-                        }
                 }
             }
             .sheet(item: $contactToRename) { contact in
                 RenameContactSheet(model: model, jid: contact.jid)
             }
             .confirmationDialog(
-                "Remove this contact?", isPresented: Binding(
-                    get: { contactToRemove != nil }, set: { if !$0 { contactToRemove = nil } }),
+                "Remove this contact?", isPresented: .isPresent($contactToRemove),
                 titleVisibility: .visible, presenting: contactToRemove
             ) { contact in
                 Button("Remove", role: .destructive) {
@@ -248,11 +242,8 @@ private struct AddContactSheet: View {
         let jid: JID
         do {
             jid = try LoginAddress.parse(address)
-        } catch LoginAddressError.missingUser {
-            errorText = String(localized: "The address must look like user@server.")
-            return
         } catch {
-            errorText = String(localized: "That doesn't look like a valid address.")
+            errorText = addressErrorText(error)
             return
         }
         guard jid.bareString != model.myJid else {

@@ -134,12 +134,8 @@ struct LoginView: View {
 
     private func message(for error: AppLaunch.SignInError) -> String {
         switch error {
-        case .address(.empty):
-            String(localized: "Enter your XMPP address.")
-        case .address(.missingUser):
-            String(localized: "The address must look like user@server.")
-        case .address(.invalid):
-            String(localized: "That doesn't look like a valid address.")
+        case .address(let problem):
+            problem.localizedText
         case .emptyPassword:
             String(localized: "Enter your password.")
         case .connection(let failure):

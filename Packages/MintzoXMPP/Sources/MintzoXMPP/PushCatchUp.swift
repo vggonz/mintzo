@@ -267,30 +267,13 @@ public final class PushCatchUp {
         form: MAMQueryForm, queryId: String, rsm: RSM.Query, deadline: Date
     ) async throws -> MessageArchiveManagementModule.QueryResult {
         try await withCheckedThrowingContinuation { continuation in
-            let pending = PendingQuery(continuation)
+            let gate = OnceGate()
             mam.queryItems(version: version, componentJid: component, query: form, queryId: queryId, rsm: rsm) { result in
-                pending.finish(result.mapError { $0 })
+                if gate.claim() { continuation.resume(with: result) }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow)) {
-                pending.finish(.failure(Failure.timedOut))
+                if gate.claim() { continuation.resume(throwing: Failure.timedOut) }
             }
-        }
-    }
-
-    private final class PendingQuery: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<MessageArchiveManagementModule.QueryResult, Error>?
-
-        init(_ continuation: CheckedContinuation<MessageArchiveManagementModule.QueryResult, Error>) {
-            self.continuation = continuation
-        }
-
-        func finish(_ result: Result<MessageArchiveManagementModule.QueryResult, Error>) {
-            let waiting = lock.withLock { () -> CheckedContinuation<MessageArchiveManagementModule.QueryResult, Error>? in
-                defer { continuation = nil }
-                return continuation
-            }
-            waiting?.resume(with: result)
         }
     }
 

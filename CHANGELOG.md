@@ -74,6 +74,9 @@ All notable changes to this project are documented in this file. The format foll
   look into layout and link problems; the logs shared from there have contact addresses and server names replaced by
   placeholders, and the screen says what the connection log contains.
 - In a conversation with encryption on, a message received in the clear is marked "Not encrypted".
+- Internal clean-up with no change in behaviour: `AppModel` is split by topic, and the repeated code for sheets with a
+  "Done" button, confirmation bindings, image thumbnails, address error texts, request timeouts and the main-actor
+  hop is written once.
 - A chat opens positioned on its oldest unread message, without a scroll animation, instead of at the end.
 - In the information of a group, "Mute" and "Leave group" come before the list of participants.
 - Tapping a quote goes to the original message. This covers replies and the quotes that other clients write as `>`
