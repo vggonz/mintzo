@@ -410,6 +410,31 @@ final class LinkPreviews {
         if history.count > Self.maxHistory { history.removeFirst(history.count - Self.maxHistory) }
     }
 
+    /// What a card settled on (a page to show, or one known to have nothing), kept in memory so that a row built again
+    /// draws it at once, with its final size, instead of after a lookup.
+    private var settled: [URL: LinkPreviewModel.Phase] = [:]
+
+    func settledPhase(_ url: URL) -> LinkPreviewModel.Phase? { settled[url] }
+
+    func settle(_ url: URL, _ phase: LinkPreviewModel.Phase) {
+        switch phase {
+        case .ready, .hidden: break
+        default: return
+        }
+        if settled.count > 120 { settled = [:] }
+        settled[url] = phase
+    }
+
+    /// Reads what the cache keeps about a link into memory, so that its card is drawn as soon as the row is.
+    func warm(_ url: URL) async {
+        guard settled[url] == nil else { return }
+        switch await cached(url) {
+        case .ready(let record): settle(url, .ready(LinkPreviewModel.loaded(record)))
+        case .failed: settle(url, .hidden)
+        case .missing: break
+        }
+    }
+
     /// What is already known about a link; nothing is requested from the network.
     func cached(_ url: URL) async -> LinkPreviewCache.Lookup {
         (try? await store.cachedLinkPreview(url: url)) ?? .missing
@@ -468,6 +493,7 @@ final class LinkPreviews {
     func clear() async {
         retryAfter = [:]
         privateUntil = [:]
+        settled = [:]
         history = []
         try? await store.clearLinkPreviews()
     }

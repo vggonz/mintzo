@@ -8,6 +8,9 @@ struct MessageBubbleView: View {
     let attachments: AttachmentCoordinator
     /// Present when previews of linked pages are switched on.
     var linkPreviews: LinkPreviews?
+    /// What the preview of this message is doing. It is kept by the chat, not by the row: a list that reuses its rows
+    /// would lose it.
+    let linkPreview: LinkPreviewModel
     /// The other side of a one-to-one chat, named in "/me" actions and in quotes.
     var peerName = ""
     var peerJid = ""
@@ -32,7 +35,6 @@ struct MessageBubbleView: View {
     var onShowQuote: ((String) -> Void)?
     let onReact: (String) -> Void
 
-    @State private var linkPreview = LinkPreviewModel()
     @State private var layoutProbe = ReplyLayoutProbe()
 
     private var row: MessageRow { item.row }
@@ -147,7 +149,7 @@ struct MessageBubbleView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     MessageBody(
                         text: message.body, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTapQuote: onShowQuote)
-                        .task(id: cardURL) { await startLinkPreview(cardURL) }
+                        .taskWhenVisible(id: cardURL) { await startLinkPreview(cardURL) }
                     if let cardURL, let linkPreviews {
                         LinkPreviewCard(url: cardURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
                     }

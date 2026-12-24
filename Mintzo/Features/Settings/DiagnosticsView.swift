@@ -14,6 +14,7 @@ struct DiagnosticsView: View {
     @State private var connectionLogFile: URL?
     @State private var notificationLogFile: URL?
     @AppStorage(ExtensionLog.detailedLoggingKey) private var detailedLogging = false
+    @AppStorage(Preferences.chatListModeKey) private var chatListMode = ChatListMode.full
 
     /// How many of the newest log entries the list shows; sharing includes the whole log.
     private static let shownEntries = 40
@@ -44,6 +45,20 @@ struct DiagnosticsView: View {
                 Toggle("Detailed logging", isOn: $detailedLogging)
             } footer: {
                 Text("Records extra technical detail, such as how messages are laid out and how links are handled, to help find a problem. It is off by default. Shared logs have addresses and server names replaced.")
+            }
+
+            if detailedLogging {
+                Section {
+                    Picker(selection: $chatListMode) {
+                        Text(verbatim: "Lazy (previous)").tag(ChatListMode.lazy)
+                        Text(verbatim: "Full").tag(ChatListMode.full)
+                        Text(verbatim: "UIKit list").tag(ChatListMode.uikit)
+                    } label: {
+                        Text(verbatim: "Chat list")
+                    }
+                } footer: {
+                    Text(verbatim: "Temporary, to compare how long messages and layout changes behave. Reopen the chat after changing it.")
+                }
             }
 
             if let session {

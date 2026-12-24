@@ -153,6 +153,29 @@ final class ChatViewModel {
         peerEncryption = await model.resolveEncryption(for: conversation)
     }
 
+    /// The preview of each message that has a link, kept here and not in its row so that a list that reuses its rows
+    /// doesn't lose it. Created as the rows are drawn, which is not a change the view has to react to.
+    @ObservationIgnored private var linkPreviewModels: [Int64: LinkPreviewModel] = [:]
+
+    func linkPreviewModel(for messageId: Int64) -> LinkPreviewModel {
+        if let model = linkPreviewModels[messageId] { return model }
+        let model = LinkPreviewModel()
+        linkPreviewModels[messageId] = model
+        return model
+    }
+
+    /// Reads into memory what the cache keeps about the links of the newest messages, so that the cards of the first
+    /// rows are drawn with the rows and the chat doesn't change size under the reader as they are looked up.
+    private func warmLinkPreviews(in rows: [MessageRow]) async {
+        guard Preferences.showsLinkPreviews else { return }
+        var seen = Set<URL>()
+        for row in rows.reversed() where row.attachments.isEmpty {
+            guard let url = LinkPreviewPolicy.eligibleURL(in: row.message.body), seen.insert(url).inserted else { continue }
+            await model.linkPreviews.warm(url)
+            if seen.count >= 40 { break }
+        }
+    }
+
     /// Follows the message stream until the view disappears or the limit changes (cancelled by `.task(id:)`).
     func observe() async {
         guard let conversationId = conversation.id else { return }
@@ -165,6 +188,7 @@ final class ChatViewModel {
                     hasResolvedUnread = true
                     firstUnreadMessageId = FirstUnread.messageId(in: rows, unreadCount: unreadAtOpen)
                 }
+                if !hasLoaded { await warmLinkPreviews(in: rows) }
                 entries = MessageTimeline.build(rows: rows, isGroup: isGroup, unreadFrom: firstUnreadMessageId)
                 if !hasLoaded, entries.contains(.unreadSeparator) { landingEntryId = TimelineEntry.unreadSeparatorId }
                 hasLoaded = true

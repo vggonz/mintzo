@@ -117,20 +117,23 @@ All notable changes to this project are documented in this file. The format foll
   of the main screen of each tab, as a floating capsule like the one iOS draws, instead of by the system: the chat opens
   over it and, going back (also with a slow swipe), the bar is already there, behind the chat. Every screen opened from
   a main screen (a chat, the pages of Settings) covers the bar, and the bar steps aside while the search field of Chats
-  or Contacts is in use.
+  or Contacts is in use. The bar reacts to the finger like the system one: a lens of glass follows it along the bar and
+  the tab it is on when the finger lifts is the one that opens.
 - Opening an `xmpp:…?join` link showed the join window with nothing filled in. The window now starts with the address and
   password of the link (and the suggested nickname) instead of filling them in after it appears; with Detailed logging
   on, the diagnostics log records, as lengths only, what the sheet was given and what it showed.
 - Links inside a fenced code block (```) were not clickable; they are now, and the code stays as written. Links inside
   `` `monospace` `` spans are covered by tests.
-- A chat that opens with a very long message could show a white window or stay blank until a scroll gesture. The message
-  is still one bubble, but its text is now laid out in small pieces (cut at line breaks, so nothing changes in the look)
-  that are built only as they come near the window, instead of one view thousands of points tall. After the chat opens,
-  nothing scrolls it except to keep it at its end: scrolling when the content moved, or by a point to make the text
-  paint, threw the conversation to the start of the message or left it undrawn. Styling now covers all of a very long
-  text, the work done on every redraw is cached, and the quoted text of a reply is bounded. With Detailed logging on,
-  where a chat with a long message ends up, how its content moves and how many pieces are on screen are written to the
-  diagnostics log (numbers only) to follow up if it still shows blank.
+- A chat that opens with a very long message could show a white window or stay blank until a scroll gesture, and a
+  chat could jump while a conversation synced or a link preview or a reaction arrived. The chat no longer estimates
+  the height of rows it has not drawn: the messages loaded are built with their real height from the start (a very
+  long text is laid out in small pieces, cut at line breaks, inside the same bubble), and work that a row used to
+  start when it was built (downloading a file, loading a thumbnail, asking for a link preview) now waits until the row
+  has been on screen. Link previews already known are drawn at their final size, and a preview still loading keeps the
+  room of a finished one when its picture is known. Settings → Diagnostics (with Detailed logging on) has a temporary
+  "Chat list" choice between the previous list, this one and a list that measures every row before showing it, to
+  compare them; where a chat with a long message ends up and how its content moves are written to the diagnostics log
+  (numbers only).
 - The scroll position of a chat was measured without the space the message field takes, so a chat at its end looked
   90 points past it, as if it had scrolled beyond the end, and the logic that keeps the end in view scrolled again after
   every layout change. That could leave empty space under the last message while rows were still being measured. Where

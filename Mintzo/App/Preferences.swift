@@ -13,6 +13,8 @@ enum Preferences {
     static let sharesLastSeenKey = "shareLastSeen"
     /// The reaction palette as saved by `ReactionPalette.encoded` (read with `ReactionPalette(encoded:)`).
     static let reactionPaletteKey = "reactionPalette"
+    /// How the chat lays out its messages (`ChatListMode`); a choice in Diagnostics while the ways are compared.
+    static let chatListModeKey = "chatListMode"
     private static let ownStatusKey = "ownStatus"
 
     static var sendsReadMarkers: Bool { bool(readMarkersKey) }
@@ -43,4 +45,16 @@ enum Preferences {
     private static func bool(_ key: String, fallback: Bool = true) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
     }
+}
+
+/// How a chat lays out its messages. A temporary choice in Diagnostics while the ways are compared on a device.
+enum ChatListMode: String, CaseIterable, Identifiable {
+    /// Rows are built as they come into view and their heights guessed until then (how the chat was).
+    case lazy
+    /// Every loaded row is built at once, so every height is exact.
+    case full
+    /// A list of UIKit that measures each row before showing it.
+    case uikit
+
+    var id: String { rawValue }
 }

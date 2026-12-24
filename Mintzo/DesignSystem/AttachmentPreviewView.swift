@@ -1,9 +1,26 @@
 import AVFoundation
 import MintzoCore
 import MintzoXMPP
-import QuickLook
 import SwiftUI
 import UIKit
+
+/// What a row does to show a file at full size. The screen owns the presentation (the document viewer and Mintzo's
+/// media viewer), because a row may be rebuilt or reused while it is open.
+struct AttachmentViewer {
+    var openFile: (URL) -> Void
+    var openMedia: (MediaViewerItem) -> Void
+}
+
+private struct AttachmentViewerKey: EnvironmentKey {
+    static let defaultValue: AttachmentViewer? = nil
+}
+
+extension EnvironmentValues {
+    var attachmentViewer: AttachmentViewer? {
+        get { self[AttachmentViewerKey.self] }
+        set { self[AttachmentViewerKey.self] = newValue }
+    }
+}
 
 /// A file shared in a message: a picture or video thumbnail, an audio player or a file card. Files that are not on
 /// this device yet show what they are and wait for a tap (or come by themselves when they are small and from the
@@ -14,10 +31,7 @@ struct AttachmentPreviewView: View {
     /// Our own file waiting to be uploaded.
     var isUploading = false
 
-    /// A document or other file, shown by the system's preview.
-    @State private var viewing: URL?
-    /// A picture or video, shown by Mintzo's own viewer.
-    @State private var viewingMedia: MediaViewerItem?
+    @Environment(\.attachmentViewer) private var viewer
 
     private var localURL: URL? { coordinator.localURL(for: attachment) }
 
@@ -34,9 +48,7 @@ struct AttachmentPreviewView: View {
 
     var body: some View {
         content
-            .quickLookPreview($viewing)
-            .fullScreenCover(item: $viewingMedia) { MediaViewer(item: $0) }
-            .task {
+            .taskWhenVisible {
                 if coordinator.shouldFetchAutomatically(attachment) {
                     coordinator.download(attachment, automatic: true)
                 }
@@ -48,13 +60,13 @@ struct AttachmentPreviewView: View {
         if let url = localURL {
             switch attachment.kind {
             case .image:
-                Button { viewingMedia = MediaViewerItem(url: url, isVideo: false) } label: {
+                Button { viewer?.openMedia(MediaViewerItem(url: url, isVideo: false)) } label: {
                     MediaThumbnail(source: .image(url), aspectRatio: aspectRatio, isUploading: isUploading)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Photo"))
             case .video:
-                Button { viewingMedia = MediaViewerItem(url: url, isVideo: true) } label: {
+                Button { viewer?.openMedia(MediaViewerItem(url: url, isVideo: true)) } label: {
                     MediaThumbnail(source: .video(url), aspectRatio: aspectRatio, isUploading: isUploading)
                 }
                 .buttonStyle(.plain)
@@ -62,7 +74,7 @@ struct AttachmentPreviewView: View {
             case .audio:
                 AudioAttachmentView(url: url, durationMs: attachment.durationMs, isUploading: isUploading)
             case .file:
-                Button { viewing = url } label: {
+                Button { viewer?.openFile(url) } label: {
                     FileCard(
                         symbol: "doc.fill", title: title, subtitle: sizeLabel, accessory: isUploading ? .progress : .none)
                 }
@@ -196,8 +208,19 @@ private struct MediaThumbnail: View {
 
     @State private var image: UIImage?
 
+    /// A thumbnail already made is there from the first frame, so that the row doesn't change size when it comes back
+    /// into view.
+    init(source: Source, aspectRatio: CGFloat?, isUploading: Bool) {
+        self.source = source
+        self.aspectRatio = aspectRatio
+        self.isUploading = isUploading
+        _image = State(initialValue: Thumbnails.cachedImage(for: source))
+    }
+
+    /// The size the sender gave is used before the picture is read, so the row doesn't change size when the thumbnail
+    /// arrives.
     private var ratio: CGFloat {
-        let natural = image.map { $0.size.width / max($0.size.height, 1) } ?? aspectRatio ?? 4.0 / 3.0
+        let natural = aspectRatio ?? image.map { $0.size.width / max($0.size.height, 1) } ?? 4.0 / 3.0
         return min(max(natural, 0.6), 1.8)
     }
 
@@ -227,7 +250,7 @@ private struct MediaThumbnail: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .task(id: source) {
+            .taskWhenVisible(id: source) {
                 switch source {
                 case .image(let url): image = await Thumbnails.image(at: url, maxPixel: 720)
                 case .video(let url): image = await Thumbnails.poster(forVideoAt: url)
@@ -279,6 +302,12 @@ private struct AudioAttachmentView: View {
 /// Small pictures made off the main thread and kept in memory while they fit.
 enum Thumbnails {
     private static let cache = NSCache<NSURL, UIImage>()
+
+    fileprivate static func cachedImage(for source: MediaThumbnail.Source) -> UIImage? {
+        switch source {
+        case .image(let url), .video(let url): cache.object(forKey: url as NSURL)
+        }
+    }
 
     static func image(at url: URL, maxPixel: Int) async -> UIImage? {
         if let cached = cache.object(forKey: url as NSURL) { return cached }

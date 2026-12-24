@@ -1,6 +1,7 @@
 import MintzoCalls
 import MintzoCore
 import MintzoXMPP
+import QuickLook
 import SwiftUI
 
 struct ChatView: View {
@@ -24,7 +25,16 @@ struct ChatView: View {
     @State private var composerFocused = false
     @AppStorage(Preferences.reactionPaletteKey) private var reactionPaletteData = Data()
     @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
+    @AppStorage(Preferences.chatListModeKey) private var listMode = ChatListMode.full
+    /// A document opened from a message, shown by the system's preview.
+    @State private var viewingFile: URL?
+    /// A picture or video opened from a message, shown by Mintzo's own viewer.
+    @State private var viewingMedia: MediaViewerItem?
+    @State private var timeline = ChatTimelineHandle()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
@@ -49,8 +59,8 @@ struct ChatView: View {
         var logged = 0
         /// The empty space under the last row when it was last written to the diagnostics log.
         var loggedGap: CGFloat = 0
-        /// Whether this chat opened with a long message, whose stretches on screen are counted in the log lines.
-        var hasLongMessage = false
+        /// When the chat appeared, to date the lines of the diagnostics log.
+        var began = Date()
     }
 
     @State private var tracker = ScrollTracker()
@@ -67,26 +77,13 @@ struct ChatView: View {
         self.focusMessageId = focusMessageId
     }
 
-    var body: some View {
+    /// The messages in the scroll view of SwiftUI, in a lazy stack or in one that builds every row.
+    private var classicList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 2) {
-                    if viewModel.canLoadEarlier {
-                        loadEarlierButton
-                    }
-                    ForEach(viewModel.entries) { entry in
-                        switch entry {
-                        case .daySeparator(let day):
-                            DaySeparatorView(day: day)
-                        case .unreadSeparator:
-                            UnreadSeparatorView()
-                        case .message(let item):
-                            bubble(for: item)
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                rowStack
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
             }
             .defaultScrollAnchor(.bottom)
             .scrollPosition($scrollPosition)
@@ -169,6 +166,44 @@ struct ChatView: View {
                 if viewModel.entries.last?.id == anchor.last { proxy.scrollTo(anchor.first, anchor: .top) }
             }
         }
+    }
+
+    /// The messages in the list of UIKit that measures every row before showing it.
+    private var timelineList: some View {
+        GeometryReader { proxy in
+            ChatTimeline(
+                rows: timelineRows, signature: timelineSignature, layoutSignature: timelineLayoutSignature,
+                topInset: proxy.safeAreaInsets.top, bottomInset: proxy.safeAreaInsets.bottom,
+                landingId: focusMessageId == nil ? viewModel.landingEntryId : nil,
+                handle: timeline,
+                onPlaced: {
+                    awaitsLanding = false
+                    logPlacement()
+                },
+                onTap: { composerFocused = false },
+                content: { timelineRowView($0) })
+        }
+        // The list scrolls under the bars and works out for itself what they cover.
+        .ignoresSafeArea(.container)
+        .opacity(viewModel.hasLoaded && !awaitsLanding ? 1 : 0)
+        .onChange(of: viewModel.scrollTarget) { scrollTimelineToTarget() }
+        .onChange(of: viewModel.entries.count) { scrollTimelineToTarget() }
+    }
+
+    @ViewBuilder
+    private var list: some View {
+        if listMode == .uikit {
+            timelineList
+        } else {
+            classicList
+        }
+    }
+
+    var body: some View {
+        list
+        .environment(\.attachmentViewer, attachmentViewer)
+        .quickLookPreview($viewingFile)
+        .fullScreenCover(item: $viewingMedia) { MediaViewer(item: $0) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if let notice = viewModel.encryptionNotice {
@@ -299,7 +334,7 @@ struct ChatView: View {
         }
         .onChange(of: viewModel.draft) { viewModel.draftChanged() }
         .onAppear {
-            LongMessageProbe.begin()
+            tracker.began = Date()
             tracker.logged = 0
             tracker.loggedGap = 0
             viewModel.model.chatDidAppear(jid: viewModel.conversation.jid)
@@ -326,6 +361,7 @@ struct ChatView: View {
         MessageBubbleView(
             item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
             linkPreviews: showsLinkPreviews ? viewModel.model.linkPreviews : nil,
+            linkPreview: viewModel.linkPreviewModel(for: row.id),
             peerName: conversation.displayTitle, peerJid: conversation.jid, myJid: viewModel.model.myJid,
             conversationIsEncrypted: conversation.omemoEnabled,
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
@@ -358,14 +394,14 @@ struct ChatView: View {
     private func trace(_ event: @autoclosure () -> String, _ metrics: ScrollMetrics? = nil) {
         guard ExtensionLog.isDetailed, tracker.logged < 40 else { return }
         tracker.logged += 1
-        var line = "chat: \(event()) ms=\(LongMessageProbe.elapsed) rows=\(viewModel.entries.count)"
+        let elapsed = Int(Date().timeIntervalSince(tracker.began) * 1000)
+        var line = "chat: \(event()) ms=\(elapsed) rows=\(viewModel.entries.count)"
         if let metrics {
             line += " offset=\(Int(metrics.contentOffsetY)) content=\(Int(metrics.contentHeight)) "
                 + "viewport=\(Int(metrics.viewportHeight)) fromBottom=\(Int(metrics.distanceFromBottom)) "
                 + "inset=\(Int(metrics.bottomInset))"
         }
         line += " idle=\(tracker.isIdle)"
-        if tracker.hasLongMessage { line += " onScreen=\(LongMessageProbe.stretchesOnScreen)" }
         ExtensionLog.detail(line)
     }
 
@@ -438,7 +474,6 @@ struct ChatView: View {
         guard ExtensionLog.isDetailed else { return }
         var opened = "opened group=\(viewModel.isGroup)"
         if let longest = viewModel.longestMessage {
-            tracker.hasLongMessage = true
             opened += " longest=\(longest.bytes) stretches=\(longest.segments)"
         }
         trace(opened)
@@ -475,16 +510,21 @@ struct ChatView: View {
         Task { callFailure = await calls.startCall(to: jid, media: media) }
     }
 
-    private var loadEarlierButton: some View {
+    private func loadEarlier() {
+        // The list of SwiftUI needs to be told where the reader was; the one of UIKit keeps it by itself.
+        if listMode != .uikit, let first = viewModel.entries.first?.id {
+            prependAnchor = (first: first, last: viewModel.entries.last?.id)
+            // The messages added above move the reader away from the end; the end must not pull them back.
+            tracker.isAtEnd = false
+        }
+        Task { await viewModel.loadEarlier() }
+    }
+
+    private func loadEarlierButton(isBusy: Bool) -> some View {
         Button {
-            if let first = viewModel.entries.first?.id {
-                prependAnchor = (first: first, last: viewModel.entries.last?.id)
-                // The messages added above move the reader away from the end; the end must not pull them back.
-                tracker.isAtEnd = false
-            }
-            Task { await viewModel.loadEarlier() }
+            loadEarlier()
         } label: {
-            if viewModel.isLoadingEarlier {
+            if isBusy {
                 ProgressView()
             } else {
                 Text("Load earlier messages")
@@ -492,9 +532,116 @@ struct ChatView: View {
         }
         .font(.footnote.weight(.medium))
         .buttonStyle(.bordered)
-        .disabled(viewModel.isLoadingEarlier)
+        .disabled(isBusy)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
+    }
+
+    // MARK: Rows
+
+    /// The rows in a lazy stack (what the chat used before) or in one that builds them all, so that every row has its
+    /// real height from the start and nothing is estimated.
+    @ViewBuilder
+    private var rowStack: some View {
+        if listMode == .lazy {
+            LazyVStack(spacing: 2) { stackRows }
+        } else {
+            VStack(spacing: 2) { stackRows }
+                .frame(maxWidth: .infinity)
+                .environment(\.defersRowWork, true)
+        }
+    }
+
+    @ViewBuilder
+    private var stackRows: some View {
+        if viewModel.canLoadEarlier {
+            loadEarlierButton(isBusy: viewModel.isLoadingEarlier)
+        }
+        ForEach(viewModel.entries) { entry in
+            entryRow(entry)
+        }
+    }
+
+    @ViewBuilder
+    private func entryRow(_ entry: TimelineEntry) -> some View {
+        switch entry {
+        case .daySeparator(let day):
+            DaySeparatorView(day: day)
+        case .unreadSeparator:
+            UnreadSeparatorView()
+        case .message(let item):
+            bubble(for: item)
+        }
+    }
+
+    private var attachmentViewer: AttachmentViewer {
+        AttachmentViewer(openFile: { viewingFile = $0 }, openMedia: { viewingMedia = $0 })
+    }
+
+    // MARK: Rows of the list of UIKit
+
+    private var timelineRows: [ChatTimelineRow] {
+        var rows: [ChatTimelineRow] = []
+        rows.reserveCapacity(viewModel.entries.count + 1)
+        if viewModel.canLoadEarlier {
+            rows.append(
+                ChatTimelineRow(id: "load-earlier", entry: nil, isOutgoing: false, isBusy: viewModel.isLoadingEarlier))
+        }
+        for entry in viewModel.entries {
+            var isOutgoing = false
+            if case .message(let item) = entry { isOutgoing = item.row.message.direction == .outgoing }
+            rows.append(ChatTimelineRow(id: entry.id, entry: entry, isOutgoing: isOutgoing))
+        }
+        return rows
+    }
+
+    /// What the rows depend on besides the entry itself: a change redraws the ones on screen.
+    private var timelineSignature: Int {
+        var hasher = Hasher()
+        hasher.combine(reactionPaletteData)
+        hasher.combine(showsLinkPreviews)
+        hasher.combine(viewModel.editableMessageId)
+        hasher.combine(viewModel.canCompose)
+        hasher.combine(viewModel.conversation.omemoEnabled)
+        hasher.combine(viewModel.isConnected)
+        hasher.combine(viewModel.isBlocked)
+        hasher.combine(viewModel.isEditing)
+        return hasher.finalize()
+    }
+
+    /// What changes how tall the rows are besides their content, as they are hosted outside this screen.
+    private var timelineLayoutSignature: Int {
+        var hasher = Hasher()
+        hasher.combine(dynamicTypeSize)
+        hasher.combine(legibilityWeight)
+        hasher.combine(layoutDirection)
+        return hasher.finalize()
+    }
+
+    /// A row of the list of UIKit is hosted outside this screen, so what it reads from the environment is given again.
+    private func timelineRowView(_ row: ChatTimelineRow) -> AnyView {
+        let content: AnyView
+        if let entry = row.entry {
+            content = AnyView(entryRow(entry))
+        } else {
+            content = AnyView(loadEarlierButton(isBusy: row.isBusy))
+        }
+        return AnyView(
+            content
+                .environment(viewModel.model.avatars)
+                .environment(\.attachmentViewer, attachmentViewer)
+                .environment(\.dynamicTypeSize, dynamicTypeSize)
+                .environment(\.legibilityWeight, legibilityWeight)
+                .environment(\.layoutDirection, layoutDirection))
+    }
+
+    /// Brings the message asked for into view, once it is among the rows.
+    private func scrollTimelineToTarget() {
+        guard let target = viewModel.scrollTarget, viewModel.entries.contains(where: { $0.id == "msg-\(target)" }) else {
+            return
+        }
+        viewModel.scrollTarget = nil
+        timeline.scroll(toRow: "msg-\(target)", animated: true)
     }
 
     /// One button for both kinds of call, so the title keeps the room it needs.

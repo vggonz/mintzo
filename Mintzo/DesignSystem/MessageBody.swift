@@ -52,20 +52,17 @@ struct MessageBody: View {
     }
 
     /// A long text is laid out as stretches one below the other, in the same bubble and with no seam, so that no single
-    /// `Text` is as tall as the whole message: a view that big is built slowly and may not be drawn until the list
-    /// scrolls. The stretches are built as they come near the window, so a message that fills many screens costs what
-    /// is on screen. Short texts are one view, as before.
+    /// `Text` is as tall as the whole message: a view that big may not be drawn until the list scrolls. The stretches
+    /// are a plain stack, not a lazy one: their heights are known when the row is built, so the chat never has to
+    /// guess how tall the message is. Short texts are one view, as before.
     @ViewBuilder
     private func plainText(_ value: String) -> some View {
         let tint: Color = isOutgoing ? .white : .accentColor
         let segments = MessageText.displaySegments(of: value)
         if segments.count > 1 {
-            // A lazy stack takes its width from the stretches built so far, which would change as it scrolls.
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                     LinkedText(text: segment.text, tint: tint)
-                        .onAppear { LongMessageProbe.note(index: index, of: segments.count, appeared: true) }
-                        .onDisappear { LongMessageProbe.note(index: index, of: segments.count, appeared: false) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

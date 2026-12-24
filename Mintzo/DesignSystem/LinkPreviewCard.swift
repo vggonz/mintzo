@@ -34,13 +34,19 @@ final class LinkPreviewModel {
     /// Works out what to show for `url`: a preview already kept, nothing for a page known to have none, the page
     /// itself when the sender is trusted, and otherwise a button that asks first.
     func start(url: URL, messageId: Int64, previews: LinkPreviews) async {
+        if let settled = previews.settledPhase(url) {
+            phase = settled
+            return
+        }
         let known = await previews.cached(url)
         if Task.isCancelled { return }
         switch known {
         case .ready(let record):
             phase = .ready(Self.loaded(record))
+            previews.settle(url, phase)
         case .failed:
             phase = .hidden
+            previews.settle(url, phase)
         case .missing:
             if await previews.isTrusted(messageId: messageId) {
                 await load(url: url, requested: false, previews: previews)
@@ -56,13 +62,15 @@ final class LinkPreviewModel {
     func load(url: URL, requested: Bool, previews: LinkPreviews) async {
         phase = .loading
         switch await previews.preview(for: url, allowPrivate: requested) {
-        case .ready(let record): phase = .ready(Self.loaded(record))
+        case .ready(let record):
+            phase = .ready(Self.loaded(record))
+            previews.settle(url, phase)
         case .nothing: phase = requested ? .unavailable : .hidden
         case .privateAddress: phase = .askToLoad(isPrivate: true)
         }
     }
 
-    private static func loaded(_ record: LinkPreviewRecord) -> Loaded {
+    static func loaded(_ record: LinkPreviewRecord) -> Loaded {
         Loaded(
             title: record.title, summary: record.summary, site: record.siteName,
             image: record.imageData.flatMap { UIImage(data: $0) })
@@ -83,13 +91,20 @@ struct LinkPreviewCard: View {
 
     private static let width: CGFloat = 260
 
+    /// What to draw: a card kept in memory is there from the first frame, before the model has looked it up, so the
+    /// row it belongs to doesn't grow once it is on screen.
+    private var phase: LinkPreviewModel.Phase {
+        if case .checking = model.phase, let settled = previews.settledPhase(url) { return settled }
+        return model.phase
+    }
+
     var body: some View {
         content
     }
 
     @ViewBuilder
     private var content: some View {
-        switch model.phase {
+        switch phase {
         case .checking, .hidden:
             EmptyView()
         case .askToLoad(let isPrivate):
