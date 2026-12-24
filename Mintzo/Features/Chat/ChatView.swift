@@ -25,16 +25,11 @@ struct ChatView: View {
     @State private var composerFocused = false
     @AppStorage(Preferences.reactionPaletteKey) private var reactionPaletteData = Data()
     @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
-    @AppStorage(Preferences.chatListModeKey) private var listMode = ChatListMode.full
     /// A document opened from a message, shown by the system's preview.
     @State private var viewingFile: URL?
     /// A picture or video opened from a message, shown by Mintzo's own viewer.
     @State private var viewingMedia: MediaViewerItem?
-    @State private var timeline = ChatTimelineHandle()
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.layoutDirection) private var layoutDirection
 
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
@@ -77,8 +72,8 @@ struct ChatView: View {
         self.focusMessageId = focusMessageId
     }
 
-    /// The messages in the scroll view of SwiftUI, in a lazy stack or in one that builds every row.
-    private var classicList: some View {
+    /// The messages in a scroll view. Every loaded row is built, so every row has its real height from the start.
+    private var list: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 rowStack
@@ -165,37 +160,6 @@ struct ChatView: View {
                 prependAnchor = nil
                 if viewModel.entries.last?.id == anchor.last { proxy.scrollTo(anchor.first, anchor: .top) }
             }
-        }
-    }
-
-    /// The messages in the list of UIKit that measures every row before showing it.
-    private var timelineList: some View {
-        GeometryReader { proxy in
-            ChatTimeline(
-                rows: timelineRows, signature: timelineSignature, layoutSignature: timelineLayoutSignature,
-                topInset: proxy.safeAreaInsets.top, bottomInset: proxy.safeAreaInsets.bottom,
-                landingId: focusMessageId == nil ? viewModel.landingEntryId : nil,
-                handle: timeline,
-                onPlaced: {
-                    awaitsLanding = false
-                    logPlacement()
-                },
-                onTap: { composerFocused = false },
-                content: { timelineRowView($0) })
-        }
-        // The list scrolls under the bars and works out for itself what they cover.
-        .ignoresSafeArea(.container)
-        .opacity(viewModel.hasLoaded && !awaitsLanding ? 1 : 0)
-        .onChange(of: viewModel.scrollTarget) { scrollTimelineToTarget() }
-        .onChange(of: viewModel.entries.count) { scrollTimelineToTarget() }
-    }
-
-    @ViewBuilder
-    private var list: some View {
-        if listMode == .uikit {
-            timelineList
-        } else {
-            classicList
         }
     }
 
@@ -511,8 +475,7 @@ struct ChatView: View {
     }
 
     private func loadEarlier() {
-        // The list of SwiftUI needs to be told where the reader was; the one of UIKit keeps it by itself.
-        if listMode != .uikit, let first = viewModel.entries.first?.id {
+        if let first = viewModel.entries.first?.id {
             prependAnchor = (first: first, last: viewModel.entries.last?.id)
             // The messages added above move the reader away from the end; the end must not pull them back.
             tracker.isAtEnd = false
@@ -539,17 +502,11 @@ struct ChatView: View {
 
     // MARK: Rows
 
-    /// The rows in a lazy stack (what the chat used before) or in one that builds them all, so that every row has its
-    /// real height from the start and nothing is estimated.
-    @ViewBuilder
+    /// Every loaded row is built at once, so every row has its real height from the start and nothing is estimated.
     private var rowStack: some View {
-        if listMode == .lazy {
-            LazyVStack(spacing: 2) { stackRows }
-        } else {
-            VStack(spacing: 2) { stackRows }
-                .frame(maxWidth: .infinity)
-                .environment(\.defersRowWork, true)
-        }
+        VStack(spacing: 2) { stackRows }
+            .frame(maxWidth: .infinity)
+            .environment(\.defersRowWork, true)
     }
 
     @ViewBuilder
@@ -576,72 +533,6 @@ struct ChatView: View {
 
     private var attachmentViewer: AttachmentViewer {
         AttachmentViewer(openFile: { viewingFile = $0 }, openMedia: { viewingMedia = $0 })
-    }
-
-    // MARK: Rows of the list of UIKit
-
-    private var timelineRows: [ChatTimelineRow] {
-        var rows: [ChatTimelineRow] = []
-        rows.reserveCapacity(viewModel.entries.count + 1)
-        if viewModel.canLoadEarlier {
-            rows.append(
-                ChatTimelineRow(id: "load-earlier", entry: nil, isOutgoing: false, isBusy: viewModel.isLoadingEarlier))
-        }
-        for entry in viewModel.entries {
-            var isOutgoing = false
-            if case .message(let item) = entry { isOutgoing = item.row.message.direction == .outgoing }
-            rows.append(ChatTimelineRow(id: entry.id, entry: entry, isOutgoing: isOutgoing))
-        }
-        return rows
-    }
-
-    /// What the rows depend on besides the entry itself: a change redraws the ones on screen.
-    private var timelineSignature: Int {
-        var hasher = Hasher()
-        hasher.combine(reactionPaletteData)
-        hasher.combine(showsLinkPreviews)
-        hasher.combine(viewModel.editableMessageId)
-        hasher.combine(viewModel.canCompose)
-        hasher.combine(viewModel.conversation.omemoEnabled)
-        hasher.combine(viewModel.isConnected)
-        hasher.combine(viewModel.isBlocked)
-        hasher.combine(viewModel.isEditing)
-        return hasher.finalize()
-    }
-
-    /// What changes how tall the rows are besides their content, as they are hosted outside this screen.
-    private var timelineLayoutSignature: Int {
-        var hasher = Hasher()
-        hasher.combine(dynamicTypeSize)
-        hasher.combine(legibilityWeight)
-        hasher.combine(layoutDirection)
-        return hasher.finalize()
-    }
-
-    /// A row of the list of UIKit is hosted outside this screen, so what it reads from the environment is given again.
-    private func timelineRowView(_ row: ChatTimelineRow) -> AnyView {
-        let content: AnyView
-        if let entry = row.entry {
-            content = AnyView(entryRow(entry))
-        } else {
-            content = AnyView(loadEarlierButton(isBusy: row.isBusy))
-        }
-        return AnyView(
-            content
-                .environment(viewModel.model.avatars)
-                .environment(\.attachmentViewer, attachmentViewer)
-                .environment(\.dynamicTypeSize, dynamicTypeSize)
-                .environment(\.legibilityWeight, legibilityWeight)
-                .environment(\.layoutDirection, layoutDirection))
-    }
-
-    /// Brings the message asked for into view, once it is among the rows.
-    private func scrollTimelineToTarget() {
-        guard let target = viewModel.scrollTarget, viewModel.entries.contains(where: { $0.id == "msg-\(target)" }) else {
-            return
-        }
-        viewModel.scrollTarget = nil
-        timeline.scroll(toRow: "msg-\(target)", animated: true)
     }
 
     /// One button for both kinds of call, so the title keeps the room it needs.

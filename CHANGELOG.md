@@ -130,10 +130,8 @@ All notable changes to this project are documented in this file. The format foll
   long text is laid out in small pieces, cut at line breaks, inside the same bubble), and work that a row used to
   start when it was built (downloading a file, loading a thumbnail, asking for a link preview) now waits until the row
   has been on screen. Link previews already known are drawn at their final size, and a preview still loading keeps the
-  room of a finished one when its picture is known. Settings → Diagnostics (with Detailed logging on) has a temporary
-  "Chat list" choice between the previous list, this one and a list that measures every row before showing it, to
-  compare them; where a chat with a long message ends up and how its content moves are written to the diagnostics log
-  (numbers only).
+  room of a finished one when its picture is known. Where a chat with a long message ends up and how its content moves
+  are written to the diagnostics log (numbers only).
 - The scroll position of a chat was measured without the space the message field takes, so a chat at its end looked
   90 points past it, as if it had scrolled beyond the end, and the logic that keeps the end in view scrolled again after
   every layout change. That could leave empty space under the last message while rows were still being measured. Where
