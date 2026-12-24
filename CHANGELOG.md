@@ -89,6 +89,10 @@ All notable changes to this project are documented in this file. The format foll
   measured; it is gone, and nothing scrolls the chat after it opens.
 - The chat header could end up aligned to the left. The title is no longer stretched to fill the bar; it keeps its own size
   (with a little room at each side to tap it), so the bar centres it.
+- In a reply, the text under the quote started half-way across the bubble when it was narrower than the quote (more so
+  when the quote was a long link). The content of a bubble that has a reply quote now lines up on the leading edge under
+  it, and only the time stays on the trailing one; the width of the bubble does not change. The widths of the quote, the
+  text and the bubble of a reply are written to the diagnostics log (numbers only) to follow up if it still looks off.
 - The share extension said "Nothing to share" for text it could not read. It now tries every representation the system
   offers (and the text the host app gives along with the item), and each failure is written to the extension log without
   the content.

@@ -31,9 +31,12 @@ struct MessageBubbleView: View {
     let onReact: (String) -> Void
 
     @State private var linkPreview = LinkPreviewModel()
+    @State private var layoutProbe = ReplyLayoutProbe()
 
     private var row: MessageRow { item.row }
     private var message: Message { row.message }
+    /// Whether the quote of the message it answers is shown above the text.
+    private var hasReplyQuote: Bool { row.replyTo != nil && !message.isRetracted }
     private var isOutgoing: Bool { message.direction == .outgoing }
     private var showsAvatar: Bool { item.position == .last || item.position == .single }
     /// Who performs a "/me" action (XEP-0245).
@@ -103,12 +106,16 @@ struct MessageBubbleView: View {
     }
 
     private var bubble: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        // The bubble aligns its content to the trailing edge so that the time sits there. Under a reply quote, which
+        // is as wide as the bubble, that would push every narrower line of text against the trailing edge too, so
+        // there the content lines up on the leading edge and only the time goes to the trailing one.
+        VStack(alignment: hasReplyQuote ? .leading : .trailing, spacing: 4) {
             if let context = row.replyTo, !message.isRetracted {
                 ReplyQuoteView(
                     context: context, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTap: onShowReplied,
                     onTapText: onShowRepliedText)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .probeWidth(if: hasReplyQuote) { layoutProbe.note(.quote, $0) }
             }
             ForEach(row.attachments) { attachment in
                 AttachmentPreviewView(
@@ -125,8 +132,7 @@ struct MessageBubbleView: View {
                 LinkedText(text: "* \(actionAuthor) \(action)", tint: isOutgoing ? .white : .accentColor, styled: false)
                     .italic()
             } else if !message.body.isEmpty {
-                // The bubble aligns its content to the trailing edge so that the time sits there; the text and the
-                // card under it, which is wider, line up on the leading edge instead.
+                // The text and the card under it, which is wider, line up on the leading edge of their own stack.
                 // Looking for the link goes through the whole text, so it is done once for the three uses.
                 let cardURL = previewURL
                 VStack(alignment: .leading, spacing: 4) {
@@ -137,9 +143,15 @@ struct MessageBubbleView: View {
                         LinkPreviewCard(url: cardURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
                     }
                 }
+                .probeWidth(if: hasReplyQuote) { layoutProbe.note(.body, $0, chars: message.body.utf8.count) }
             }
-            footer
+            if hasReplyQuote {
+                footer.frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                footer
+            }
         }
+        .probeWidth(if: hasReplyQuote) { layoutProbe.note(.bubble, $0) }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .foregroundStyle(isOutgoing ? Color.white : Color.primary)
@@ -241,5 +253,42 @@ struct MessageBubbleView: View {
         default:
             return "Not sent. Hold to try again."
         }
+    }
+}
+
+extension View {
+    /// Reports the width of this view when `enabled`; with it off the view is left alone.
+    @ViewBuilder
+    fileprivate func probeWidth(if enabled: Bool, _ report: @escaping (CGFloat) -> Void) -> some View {
+        if enabled {
+            onGeometryChange(for: CGFloat.self) { $0.size.width } action: { report($0) }
+        } else {
+            self
+        }
+    }
+}
+
+/// Collects the widths of the parts of a reply bubble (its quote, its text and the whole content) and writes them to
+/// Settings → Diagnostics once all three are known, to show why the text under a quote starts where it does. Numbers
+/// only, each distinct line once, up to a small number per run.
+private final class ReplyLayoutProbe {
+    enum Part: Int { case quote, body, bubble }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var reported: Set<String> = []
+    private static let limit = 20
+
+    private var widths: [Int?] = [nil, nil, nil]
+    private var characters = 0
+
+    func note(_ part: Part, _ width: CGFloat, chars: Int = 0) {
+        widths[part.rawValue] = Int(width.rounded())
+        if part == .body { characters = chars }
+        guard let quote = widths[Part.quote.rawValue], let body = widths[Part.body.rawValue],
+            let bubble = widths[Part.bubble.rawValue]
+        else { return }
+        let line = "layout: reply bubble=\(bubble) quote=\(quote) body=\(body) chars=\(characters)"
+        let isNew = Self.lock.withLock { Self.reported.count < Self.limit && Self.reported.insert(line).inserted }
+        if isNew { ExtensionLog.add(line) }
     }
 }
