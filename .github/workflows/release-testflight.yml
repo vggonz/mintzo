@@ -206,7 +206,7 @@ jobs:
           # Checks a provisioning profile against the certificate and the bundle ID it is for, installs it where
           # Xcode looks for profiles and leaves its name in PROFILE_NAME.
           install_profile() {
-            local label="$1" b64="$2" expected_bundle="$3" needs_push="$4" needs_group="$5"
+            local label="$1" b64="$2" expected_bundle="$3" needs_push="$4" needs_group="$5" needs_filtering="${6:-false}"
             local file="$RUNNER_TEMP/$label.mobileprovision" profile="$RUNNER_TEMP/$label-profile.plist"
             printf '%s' "$b64" | base64 -D > "$file"
             security cms -D -i "$file" > "$profile"
@@ -232,6 +232,11 @@ jobs:
             groups="$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.security.application-groups" "$profile" 2> /dev/null || true)"
             if [ "$needs_group" = "true" ] && [[ "$groups" != *"$APP_GROUP"* ]]; then
               echo "::error::The $label profile does not include the App Group $APP_GROUP. Add the group to the App ID, then recreate the profile."
+              exit 1
+            fi
+            if [ "$needs_filtering" = "true" ] \
+              && ! /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.usernotifications.filtering" "$profile" > /dev/null 2>&1; then
+              echo "::error::The $label profile does not include the notification filtering entitlement (com.apple.developer.usernotifications.filtering). Enable it on the App ID, then recreate the profile and update the secret."
               exit 1
             fi
             if /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$profile" > /dev/null 2>&1; then
@@ -269,7 +274,7 @@ jobs:
           app_profile_name="$PROFILE_NAME"
           if [ "$INPUT_EXTENSIONS" = "true" ]; then
             nse_bundle_id="$(bundle_id_of MintzoNotificationService)"
-            install_profile notification-extension "$DIST_PROFILE_NSE_B64" "$nse_bundle_id" false true
+            install_profile notification-extension "$DIST_PROFILE_NSE_B64" "$nse_bundle_id" false true true
             echo "DIST_NSE_BUNDLE_ID=$nse_bundle_id" >> "$GITHUB_ENV"
             echo "DIST_NSE_PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
             share_bundle_id="$(bundle_id_of MintzoShare)"

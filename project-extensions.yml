@@ -74,9 +74,10 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
-        # Whether the extension may drop an alert (empty content). Only true once Apple has granted the
-        # com.apple.developer.usernotifications.filtering entitlement and it is in NotificationService.entitlements.
-        MintzoCanSuppress: false
+        # Whether the extension may drop an alert (empty content) and hand a call to CallKit. It needs the
+        # com.apple.developer.usernotifications.filtering entitlement, which NotificationService.entitlements requests
+        # and the provisioning profile of the extension has to include.
+        MintzoCanSuppress: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.denibol.mintzo.NotificationService

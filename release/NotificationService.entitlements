@@ -12,8 +12,10 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.denibol.mintzo</string>
 	</array>
-	<!-- Once Apple grants the notification filtering entitlement, add it here (and to the extension's App ID):
-	     <key>com.apple.developer.usernotifications.filtering</key><true/>
-	     and set MintzoCanSuppress to true in project-extensions.yml. -->
+	<!-- Lets the extension drop an alert and hand a call to CallKit. Granted by Apple for this App ID, so the
+	     provisioning profile used to sign the extension has to include it (the release workflow checks that).
+	     MintzoCanSuppress in project-extensions.yml turns the behavior on. -->
+	<key>com.apple.developer.usernotifications.filtering</key>
+	<true/>
 </dict>
 </plist>

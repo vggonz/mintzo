@@ -619,9 +619,12 @@ The extension is given about 30 seconds in a separate process with a small memor
 3. Sets the app icon badge from the shared database: unread incoming messages in conversations that are not muted. The
    app keeps the same number up to date while it runs.
 
-Dropping an alert requires the `com.apple.developer.usernotifications.filtering` entitlement on the extension, which
-Apple grants on request. The Info.plist key `MintzoCanSuppress` of the extension enables the behavior; without the
-entitlement an extension can rewrite an alert but not drop it, and the generic alert is the worst case.
+Dropping an alert and handing a call to the system require the `com.apple.developer.usernotifications.filtering`
+entitlement on the extension, which Apple grants on request for an App ID. It is requested in
+`release/NotificationService.entitlements` and enabled by the Info.plist key `MintzoCanSuppress` of the extension
+(`project-extensions.yml`). Without the entitlement an extension can rewrite an alert but not drop it, and the generic
+alert is the worst case; a fork whose App ID does not have it must set `MintzoCanSuppress` to `false` and remove it from
+the entitlements file, or its builds will not sign.
 
 The app and the extension can be alive at the same time (the app in the foreground when a push arrives). A file lock
 orders the OMEMO decryption between them so a message is decrypted once, the app waits at most 8 seconds for it, and
@@ -816,7 +819,7 @@ Repository secrets:
 | `APPSTORE_KEY_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_API_KEY` | App Store Connect API key used for signing and upload; the key is written to disk only for the upload step |
 | `APPLE_TEAM_ID` | Developer team |
 | `DIST_CERT_P12`, `DIST_CERT_PASSWORD`, `DIST_PROFILE` | Optional distribution certificate and provisioning profile for manual signing |
-| `DIST_PROFILE_NSE`, `DIST_PROFILE_SHARE` | Provisioning profiles of the notification service extension and of the share extension (with `extensions`) |
+| `DIST_PROFILE_NSE`, `DIST_PROFILE_SHARE` | Provisioning profiles of the notification service extension and of the share extension (with `extensions`). The first has to include the notification filtering entitlement, and the workflow stops early when it does not |
 
 Without the `DIST_*` secrets, signing is managed in the cloud through the API key. Manual signing is the alternative
 when the certificate's common name contains accented characters, because Xcode's cloud signing then produces a

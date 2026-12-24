@@ -77,6 +77,10 @@ All notable changes to this project are documented in this file. The format foll
   when the connection started.
 - The logs of Settings → Diagnostics are shared as `.txt` files instead of as text, so the share sheet (and Mintzo's own
   share extension) can take them whatever their length.
+- The notification service extension now has the notification filtering entitlement. A push that brings nothing to tell
+  (a message already read, a muted conversation) is dropped instead of leaving the generic alert, and a call proposal
+  found while the app is closed is handed to the system's call screen so the phone rings. Builds with the extensions need
+  an extension provisioning profile that includes the entitlement; the release workflow checks that before building.
 
 ### Fixed
 
