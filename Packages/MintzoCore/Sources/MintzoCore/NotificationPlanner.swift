@@ -73,16 +73,27 @@ public enum PushPlanner {
 
     /// - Parameters:
     ///   - news: alerts for the messages found new, oldest first (muted conversations left out).
+    ///   - found: whether the catch-up came across anything that explains the push, before the mute filter: a message
+    ///     it stored (muted or not), a correction, a call. Nothing to alert about, but not a push to be lost either.
+    ///   - handledByApp: whether the app stored a message live a moment ago (`AlertLedger`) and so had it, and its
+    ///     alert, before the extension looked.
     ///   - fetched: whether the archive could be read; when it could not, nothing is known about the push.
     ///   - canSuppress: whether the app may drop an alert (the notification filtering entitlement).
     ///   - badge: the unread count to show on the icon.
-    public static func decide(news: [NotificationPlan], fetched: Bool, canSuppress: Bool, badge: Int) -> PushDecision {
+    public static func decide(
+        news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool, canSuppress: Bool, badge: Int
+    ) -> PushDecision {
         guard fetched else { return .generic(badge: nil) }
-        guard let latest = news.last else {
+        if let latest = news.last {
+            let earlier = Array(news.dropLast().suffix(maxEarlier))
+            return .show(latest: latest, earlier: earlier, badge: badge)
+        }
+        if found || handledByApp {
             return canSuppress ? .suppress(badge: badge) : .generic(badge: badge)
         }
-        let earlier = Array(news.dropLast().suffix(maxEarlier))
-        return .show(latest: latest, earlier: earlier, badge: badge)
+        // Nothing explains the push. A dropped alert cannot be taken back, so the server's alert stays, and the badge
+        // admits that something is there.
+        return .generic(badge: max(badge, 1))
     }
 
     /// What a background refresh shows. No push is there to be rewritten, so each new message is an alert of its own;

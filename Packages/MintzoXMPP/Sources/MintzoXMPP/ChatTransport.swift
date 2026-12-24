@@ -78,6 +78,9 @@ final class ChatTransport {
     private(set) var typingJids: Set<String> = []
     var privacy = ChatPrivacy()
     @ObservationIgnored var onIncomingMessage: (@MainActor (IncomingNotice) -> Void)?
+    /// An incoming message (or the correction of one) arrived live and was stored, whether or not it is worth an alert.
+    /// Called once its alert, if any, has been posted.
+    @ObservationIgnored var onLiveMessageStored: (@MainActor () -> Void)?
     /// Who should be able to read an encrypted message to a group (their bare addresses). Set once rooms exist.
     @ObservationIgnored var groupRecipients: (@MainActor (String) async throws -> [String])?
     /// Reports the members an encrypted group message could not be written for (empty when everyone is covered).
@@ -291,6 +294,13 @@ final class ChatTransport {
                 let result = try await store.ingest(incoming)
                 var isNew = false
                 if case .inserted = result { isNew = true }
+                var stored = false
+                if origin == .live, incoming.direction == .incoming {
+                    switch result {
+                    case .inserted, .corrected: stored = true
+                    case .merged, .duplicate: break
+                    }
+                }
                 // Catch-up copies are acknowledged only once, when they are new; live ones always, as the sender may be retrying.
                 if let acknowledgement, isNew || origin == .live { await acknowledge(acknowledgement) }
                 // The history a room replays on joining arrives as live messages, but is not news.
@@ -303,6 +313,8 @@ final class ChatTransport {
                             AttachmentKind(mimeType: $0.mimeType, fileName: $0.fileName)
                         }))
                 }
+                // After the alert, in the same turn: the extension takes this as "the app has alerted it".
+                if stored { onLiveMessageStored?() }
             case .roomSubject(let room, let subject):
                 try await store.setRoomSubject(accountId: accountId, jid: room, subject)
             case .invitation(let invitation):

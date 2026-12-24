@@ -34,6 +34,8 @@ enum SharedContainer {
     static var outboxLockURL: URL { directory.appending(path: "outbox.lock") }
     /// What the extension reports about its runs, for Settings → Diagnostics.
     static var extensionLogURL: URL { directory.appending(path: "extension.log") }
+    /// The lines of Diagnostics' detailed logging, kept apart so they cannot push the extensions' lines out.
+    static var detailLogURL: URL { directory.appending(path: "detail.log") }
 
     /// Creates the directory that holds everything the app stores, moving the data there from the app's own container
     /// when the group has just been enabled. It is left out of iCloud and Finder backups, because a restore on another
@@ -88,5 +90,32 @@ enum SharedSettings {
     /// the extension is not installed then, so nobody else needs to see it.
     static var callLedger: CallLedger {
         CallLedger(defaults: suite ?? .standard)
+    }
+
+    /// When the app last stored a message live in the background (see `AlertLedger`).
+    static var alertLedger: AlertLedger {
+        AlertLedger(defaults: suite ?? .standard)
+    }
+
+    /// When a run of the notification extension last stored a message.
+    static var pushRunLedger: AlertLedger {
+        AlertLedger(defaults: suite ?? .standard, key: AlertLedger.extensionKey)
+    }
+
+    /// The key the extension reports its `MintzoCanSuppress` setting under.
+    static let extensionCanSuppressKey = "extensionCanSuppress"
+
+    /// The extension says on every run whether it may drop an alert.
+    static func noteExtension(canSuppress: Bool) {
+        suite?.set(canSuppress, forKey: extensionCanSuppressKey)
+    }
+
+    /// Whether the extension drops the server's alert of a push once what there is to show has been shown (by the app
+    /// or by the extension itself). When it cannot (no extension, or no right to drop an alert), the server's alert is
+    /// the one that appears and the app must not add a second. Before the extension has run it is assumed able: the
+    /// builds that have the shared group have the extension, and they enable dropping.
+    static var extensionDropsPushAlerts: Bool {
+        guard let suite else { return false }
+        return suite.object(forKey: extensionCanSuppressKey) as? Bool ?? true
     }
 }

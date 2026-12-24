@@ -613,10 +613,19 @@ The extension is given about 30 seconds in a separate process with a small memor
      grouped by `threadIdentifier` per conversation and
      carrying the conversation address so a tap opens that chat. Up to five earlier items from other conversations are
      posted as local notifications with their own threads.
-   - **suppress**: there is nothing new to show (a typing state, a receipt, a message already seen, a muted
-     conversation), so the alert is dropped.
-   - **generic**: the catch-up could not finish (no network, the app is synchronizing, a decryption failure), so the
-     generic alert stays.
+   - **suppress**: the extension knows why there is nothing to show: it found messages that need no alert (a muted
+     conversation, a correction), or a call, or a message was stored a moment ago in the background, by the app or by
+     the run of an earlier push (`AlertLedger`, about 15 seconds), and was alerted by whoever stored it. The server's
+     alert is dropped.
+   - **generic**: the catch-up could not finish (no network, the app is synchronizing, a decryption failure), or it
+     found nothing that explains the push. The generic alert stays (with the badge at least 1 in the second case): an
+     alert that is dropped cannot be taken back, so it is never dropped without a reason.
+
+   When nothing is found and the app has not stored anything recently, the archive is asked again on the same
+   connection about 2 and about 5 seconds after the first query, because a push can arrive before its message is in
+   the archive. Whoever stores a message is the one that alerts it: the app alerts what it receives while it is in the
+   background, and the extension finds those messages stored. The extension reports whether it may drop alerts, so a
+   build without the entitlement leaves the server's alert to the system and the app does not add a second one.
 3. Sets the app icon badge from the shared database: unread incoming messages in conversations that are not muted. The
    app keeps the same number up to date while it runs.
 
@@ -628,8 +637,9 @@ alert is the worst case; a fork whose App ID does not have it must set `MintzoCa
 the entitlements file, or its builds will not sign.
 
 The app and the extension can be alive at the same time (the app in the foreground when a push arrives). A file lock
-orders the OMEMO decryption between them so a message is decrypted once, the app waits at most 8 seconds for it, and
-alerts that arrive through push while the app is active are not shown.
+orders the OMEMO decryption between them so a message is decrypted once, and the app waits at most 8 seconds for it.
+Only one of them stores a given message, and that one alerts it. The notification log (Settings → Diagnostics) shows
+for each push what was looked at, as counts only, and why the alert was shown, replaced or dropped.
 
 ### Group chats
 

@@ -13,6 +13,9 @@ final class NotificationService: UNNotificationServiceExtension {
     /// finish its work; the watchdog hands the alert over before the system takes the extension away.
     private static let catchUpTimeout: TimeInterval = 17
     private static let watchdogDelay: TimeInterval = 24
+    /// A push can come ahead of its message in the archive: when nothing is found the archive is asked again, about
+    /// two and about five seconds after the first query.
+    private static let archiveRetryDelays: [TimeInterval] = [2, 3]
 
     private let pending = PendingPush()
 
@@ -43,6 +46,8 @@ final class NotificationService: UNNotificationServiceExtension {
     @MainActor
     private static func decide() async -> PushDecision {
         let canSuppress = Bundle.main.object(forInfoDictionaryKey: "MintzoCanSuppress") as? Bool ?? false
+        // The app needs to know whether it may count on this extension to drop the server's alert.
+        SharedSettings.noteExtension(canSuppress: canSuppress)
         let store: MintzoCore.ChatStore
         do {
             store = MintzoCore.ChatStore(
@@ -63,19 +68,31 @@ final class NotificationService: UNNotificationServiceExtension {
         let catchUp = PushCatchUp(
             accountId: accountId, jid: account.jid, password: password, store: store,
             lockURL: SharedContainer.omemoLockURL, appInfo: .forExtension, log: { ExtensionLog.add($0) })
+        let appLedger = SharedSettings.alertLedger
+        let runLedger = SharedSettings.pushRunLedger
+        // The app is the one holding the keys while it is alive, and it is not waited for: only when it has not been
+        // seen a moment ago is the archive asked again for a message that may still be on its way there. What an
+        // earlier push run stored does not stop the retry: the message of this push may be behind it.
+        let retryDelays: [TimeInterval] = appLedger.hasRecent() ? [] : archiveRetryDelays
         var outcome: PushCatchUp.Outcome?
         var fetched = true
         do {
-            outcome = try await catchUp.run(timeout: catchUpTimeout) { call in
+            outcome = try await catchUp.run(timeout: catchUpTimeout, retryDelays: retryDelays) { call in
                 await ring(call, canSuppress: canSuppress, store: store, accountId: accountId)
             }
-            ExtensionLog.add("caught up: \(outcome?.notices.count ?? 0) new message(s)")
+            ExtensionLog.add("caught up: \(outcome?.notices.count ?? 0) new message(s); \(outcome?.stats.description ?? "")")
         } catch {
             fetched = false
             ExtensionLog.add("catch-up failed: \(describe(error))")
         }
         let notices = outcome?.notices ?? []
         if !notices.isEmpty { DatabaseChangeSignal.post() }
+        // Asked after the run, as the app may have stored a message while it went on; and before this run is noted.
+        let appHadIt = appLedger.hasRecent()
+        let earlierRunHadIt = runLedger.hasRecent()
+        // A push that follows right behind this one (a burst) finds what was stored here already, and must be able to
+        // tell that it was dealt with.
+        if let outcome, outcome.stats.stored > 0 || !notices.isEmpty { runLedger.record() }
 
         var plans = await NoticePlans.make(
             from: notices, store: store, accountId: accountId, showsPreview: SharedSettings.showsNotificationPreviews)
@@ -87,7 +104,14 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         // Without the count, the icon keeps what it shows rather than a wrong number.
         guard let badge = try? await store.unreadBadgeCount(accountId: accountId) else { return .generic(badge: nil) }
-        return PushPlanner.decide(news: plans, fetched: fetched, canSuppress: canSuppress, badge: badge)
+        let found = outcome?.explainsPush ?? false
+        let handled = appHadIt || earlierRunHadIt
+        let decision = PushPlanner.decide(
+            news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge)
+        ExtensionLog.add(
+            "planned: \(plans.count) alert(s) of \(notices.count) new, found \(found), app \(appHadIt), "
+                + "earlier run \(earlierRunHadIt), unread \(badge)")
+        return decision
     }
 
     /// Hands a call to the system's call screen: it starts the app, which reports the call to CallKit and rings.

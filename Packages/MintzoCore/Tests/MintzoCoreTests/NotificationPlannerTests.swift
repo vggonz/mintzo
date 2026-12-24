@@ -47,24 +47,44 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(plan("x", jid: "room@muc.example.org").threadIdentifier, "room@muc.example.org")
     }
 
+    private func decide(
+        _ news: [NotificationPlan] = [], found: Bool = false, handledByApp: Bool = false, fetched: Bool = true,
+        canSuppress: Bool = true, badge: Int = 2
+    ) -> PushDecision {
+        PushPlanner.decide(
+            news: news, found: found, handledByApp: handledByApp, fetched: fetched, canSuppress: canSuppress, badge: badge)
+    }
+
     func testNewestMessageIsShownAndOlderOnesAreKeptInOrder() {
         let news = [plan("1"), plan("2"), plan("3")]
         XCTAssertEqual(
-            PushPlanner.decide(news: news, fetched: true, canSuppress: false, badge: 3),
+            decide(news, found: true, canSuppress: false, badge: 3),
             .show(latest: plan("3"), earlier: [plan("1"), plan("2")], badge: 3))
     }
 
     func testOnlyTheNewestEarlierAlertsAreKept() {
         let news = (1...10).map { plan("\($0)") }
-        guard case .show(let latest, let earlier, _) = PushPlanner.decide(news: news, fetched: true, canSuppress: true, badge: 10)
+        guard case .show(let latest, let earlier, _) = decide(news, found: true, badge: 10)
         else { return XCTFail("expected show") }
         XCTAssertEqual(latest, plan("10"))
         XCTAssertEqual(earlier, (4...9).suffix(PushPlanner.maxEarlier).map { plan("\($0)") })
     }
 
-    func testNothingNewIsDroppedOnlyWhenAllowed() {
-        XCTAssertEqual(PushPlanner.decide(news: [], fetched: true, canSuppress: true, badge: 2), .suppress(badge: 2))
-        XCTAssertEqual(PushPlanner.decide(news: [], fetched: true, canSuppress: false, badge: 2), .generic(badge: 2))
+    func testFoundButNothingToAlertAboutIsDroppedOnlyWhenAllowed() {
+        // A message of a muted conversation, a correction, a call the phone rings for.
+        XCTAssertEqual(decide(found: true), .suppress(badge: 2))
+        XCTAssertEqual(decide(found: true, canSuppress: false), .generic(badge: 2))
+    }
+
+    func testAPushForAMessageTheAppHadIsDroppedOnlyWhenAllowed() {
+        XCTAssertEqual(decide(handledByApp: true), .suppress(badge: 2))
+        XCTAssertEqual(decide(handledByApp: true, canSuppress: false), .generic(badge: 2))
+    }
+
+    func testAPushNothingExplainsKeepsTheServersAlertAndRaisesTheBadge() {
+        XCTAssertEqual(decide(badge: 0), .generic(badge: 1))
+        XCTAssertEqual(decide(canSuppress: false, badge: 0), .generic(badge: 1))
+        XCTAssertEqual(decide(badge: 4), .generic(badge: 4))
     }
 
     func testBackgroundRefreshShowsTheNewestAlertsInOrder() {
@@ -78,8 +98,25 @@ final class NotificationPlannerTests: XCTestCase {
     }
 
     func testFailedFetchLeavesTheServersAlertAndTheBadgeAlone() {
-        XCTAssertEqual(PushPlanner.decide(news: [], fetched: false, canSuppress: true, badge: 2), .generic(badge: nil))
-        XCTAssertEqual(PushPlanner.decide(news: [plan("1")], fetched: false, canSuppress: false, badge: 2), .generic(badge: nil))
+        XCTAssertEqual(decide(handledByApp: true, fetched: false), .generic(badge: nil))
+        XCTAssertEqual(decide([plan("1")], found: true, fetched: false, canSuppress: false), .generic(badge: nil))
+    }
+
+    func testTheAppsLastLiveMessageExplainsPushesForAWhile() {
+        let suite = "AlertLedgerTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let ledger = AlertLedger(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertFalse(ledger.hasRecent(now: now))
+        ledger.record(now: now)
+        XCTAssertTrue(ledger.hasRecent(now: now.addingTimeInterval(AlertLedger.window)))
+        XCTAssertFalse(ledger.hasRecent(now: now.addingTimeInterval(AlertLedger.window + 1)))
+        XCTAssertTrue(AlertLedger(defaults: defaults).hasRecent(now: now))
+        // The extension's entry is separate from the app's.
+        XCTAssertFalse(AlertLedger(defaults: defaults, key: AlertLedger.extensionKey).hasRecent(now: now))
+        AlertLedger(defaults: defaults, key: AlertLedger.extensionKey).record(now: now)
+        XCTAssertTrue(AlertLedger(defaults: defaults, key: AlertLedger.extensionKey).hasRecent(now: now))
     }
 }
 

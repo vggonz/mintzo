@@ -94,6 +94,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Text messages did not raise any notification when the phone was locked soon after using the app or finishing a call,
+  although the icon badge was right. The extension dropped the alert whenever its catch-up found nothing newly stored,
+  and the app, which had stored the message itself, did not alert because push is on. Now whoever stores a message
+  alerts it: the app alerts what it receives while inactive (and records it), the extension drops the server's alert
+  only when it knows why (a message it found, however muted, a call, or something the app stored a moment ago), asks the
+  archive again after two and after five seconds on the same connection when it found nothing, and otherwise lets the
+  alert through with the badge raised to at least one.
+- The notification log counts what each run looked at (archive items, messages stored or already known, calls, groups,
+  retries) and why the alert was shown or dropped, and the lines of detailed logging no longer push the push and refresh
+  lines out of it.
 - iOS could end the app with a 0xDEAD10CC termination after it went to the background. Whatever file lock the process
   still held in the shared container (the outbox and OMEMO locks) is now let go of when the grace period ends or the time
   runs out, a flush of the outbox stops when its lock was taken away, and the extension log records when that happened

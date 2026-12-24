@@ -126,6 +126,10 @@ final class AppModel {
         avatars.start(store: store, accountId: accountId)
         guard let session, let notifications else { return }
         session.onIncomingMessage = { [weak self] in self?.handleIncoming($0) }
+        // No push comes while the app is in use, so only what is stored in the background can be what a push is about.
+        session.onLiveMessageStored = { [weak self] in
+            if self?.isAppActive == false { SharedSettings.alertLedger.record() }
+        }
         calls?.onMissedCall = { [weak self] in self?.notifyMissedCall($0) }
         calls?.onFailedCall = { [weak self] record in
             // Wait for the call screen to go away; an alert can't be shown over it.
@@ -148,6 +152,7 @@ final class AppModel {
         observationTasks = []
         avatars.stop()
         session?.onIncomingMessage = nil
+        session?.onLiveMessageStored = nil
         calls?.onMissedCall = nil
         calls?.onFailedCall = nil
         calls?.onActivityChange = nil

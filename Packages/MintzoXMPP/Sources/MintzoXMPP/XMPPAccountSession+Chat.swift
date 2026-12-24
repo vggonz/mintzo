@@ -39,6 +39,12 @@ extension XMPPAccountSession {
         set { transport.onIncomingMessage = newValue }
     }
 
+    /// Called for each incoming message that arrives live and is stored, before the decision to show an alert.
+    public var onLiveMessageStored: (@MainActor () -> Void)? {
+        get { transport.onLiveMessageStored }
+        set { transport.onLiveMessageStored = newValue }
+    }
+
     /// Sends the messages the user wrote while offline, plus the one just queued.
     public func sendQueuedMessages() {
         transport.flushOutbox()

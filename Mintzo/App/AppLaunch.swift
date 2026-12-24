@@ -402,13 +402,15 @@ final class AppLaunch {
                 lockURL: SharedContainer.omemoLockURL, appInfo: Self.appInfo, log: { ExtensionLog.add("refresh: \($0)") })
             // A call found minutes or hours late would not ring any more, so none is handed over.
             let outcome = try await catchUp.run(timeout: 20)
-            ExtensionLog.add("refresh: \(outcome.notices.count) new message(s)")
+            ExtensionLog.add("refresh: \(outcome.notices.count) new message(s); \(outcome.stats.description)")
             // The app's own setting: the notification extension's copy is empty in builds without the App Group.
             let plans = await NoticePlans.make(
                 from: outcome.notices, store: store, accountId: accountId,
                 showsPreview: Preferences.showsNotificationPreviews)
             let badge = try? await store.unreadBadgeCount(accountId: accountId)
             await notifications.announce(PushPlanner.backgroundAlerts(news: plans), badge: badge)
+            // A push for what was found here may still be on its way: the extension must see it was dealt with.
+            if outcome.stats.stored > 0 || !outcome.notices.isEmpty { SharedSettings.alertLedger.record() }
             return true
         } catch {
             let reason = (error as? PushCatchUp.Failure)?.description ?? String(describing: type(of: error))

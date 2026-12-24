@@ -1,7 +1,8 @@
 import Foundation
 
-/// What the app's extensions report about their runs, one line per event, for Settings → Diagnostics. The file
-/// is capped so it never grows without bound; it never holds message text.
+/// What the app's extensions report about their runs, one line per event, for Settings → Diagnostics. The files
+/// are capped so they never grow without bound; they never hold message text. The detailed lines have a file of their
+/// own, so a long trace cannot push the push and refresh lines out.
 enum ExtensionLog {
     /// The Diagnostics switch for `detail` lines.
     static let detailedLoggingKey = "detailedLogging"
@@ -16,12 +17,15 @@ enum ExtensionLog {
     /// not even built otherwise.
     static func detail(_ line: @autoclosure () -> String) {
         guard isDetailed else { return }
-        add(line())
+        append(line(), to: SharedContainer.detailLogURL)
     }
 
     static func add(_ line: String) {
+        append(line, to: SharedContainer.extensionLogURL)
+    }
+
+    private static func append(_ line: String, to url: URL) {
         lock.withLock {
-            let url = SharedContainer.extensionLogURL
             let manager = FileManager.default
             // The folder belongs to the app; an extension that finds it missing has nothing to report to.
             guard manager.fileExists(atPath: url.deletingLastPathComponent().path) else { return }
@@ -39,12 +43,22 @@ enum ExtensionLog {
         }
     }
 
+    /// Both files as one log, oldest line first (the time stamps sort as text).
     static func read() -> String {
-        (try? String(contentsOf: SharedContainer.extensionLogURL, encoding: .utf8)) ?? ""
+        let lines = [SharedContainer.extensionLogURL, SharedContainer.detailLogURL].flatMap { url in
+            ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        return lines.enumerated()
+            .sorted { ($0.element.prefix(20), $0.offset) < ($1.element.prefix(20), $1.offset) }
+            .map(\.element)
+            .joined(separator: "\n")
     }
 
     static func clear() {
-        lock.withLock { try? FileManager.default.removeItem(at: SharedContainer.extensionLogURL) }
+        lock.withLock {
+            try? FileManager.default.removeItem(at: SharedContainer.extensionLogURL)
+            try? FileManager.default.removeItem(at: SharedContainer.detailLogURL)
+        }
     }
 
     /// Keeps the newest half once the file passes the cap, starting at a line boundary.

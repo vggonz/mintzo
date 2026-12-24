@@ -22,8 +22,8 @@ extension AppModel {
         let item = conversations.first { $0.conversation.jid == notice.conversationJid }
         if item?.conversation.isMuted() == true { return }
         if isAppActive, activeChatJid == notice.conversationJid { return }
-        // The server wakes the phone for this message through push, so a local alert would be a second one.
-        if !isAppActive, session?.pushStatus == .active { return }
+        // Without the extension dropping the server's alert, that alert is the one the user gets: a local one would be a second.
+        if !isAppActive, session?.pushStatus == .active, !SharedSettings.extensionDropsPushAlerts { return }
         let title = item?.conversation.displayTitle
             ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
             ?? notice.conversationJid

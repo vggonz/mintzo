@@ -42,6 +42,32 @@ public final class PushCatchUp {
         public var call: PushCall?
         /// Whether `onCall` took the call on (the phone will ring), so no alert is needed for it.
         public var callHandled: Bool
+        public var stats: Stats
+
+        /// Whether the run came across something a push is about, even if there is nothing to alert: a message of a
+        /// muted chat, a correction, a call. A push for which it finds none may be ahead of the archive.
+        public var explainsPush: Bool {
+            !notices.isEmpty || call != nil || stats.stored > 0 || stats.recentCallSignals > 0
+        }
+    }
+
+    /// What a run looked at, as counts only (it goes into the log; nothing here is text of a message).
+    public struct Stats: Sendable, Equatable, CustomStringConvertible {
+        /// Items of the account archive the last query handed over.
+        public var archiveItems = 0
+        /// Incoming messages this run stored or corrected, whether they are worth an alert or not.
+        public var stored = 0
+        /// Incoming messages that were stored already (by the app, or an earlier run); a retry counts them again.
+        public var known = 0
+        /// Call messages from the last minutes among the archive items.
+        public var recentCallSignals = 0
+        public var rooms = 0
+        /// How many times the archive was asked again, on the same connection, for lack of an explanation.
+        public var retries = 0
+
+        public var description: String {
+            "archive \(archiveItems), stored \(stored), known \(known), calls \(recentCallSignals), groups \(rooms), retries \(retries)"
+        }
     }
 
     private struct Item: Sendable {
@@ -49,18 +75,40 @@ public final class PushCatchUp {
         let origin: MessageOrigin
     }
 
-    /// The call messages of the archive, in the order they were archived. They are read on Martin's queue.
+    /// The call messages of the archive, in the order they were archived, and how many of them are recent. They are
+    /// read on Martin's queue.
     private final class CallWatch: @unchecked Sendable {
         private let lock = NSLock()
         private var tracker: CallProposalTracker
+        private var recent = 0
+        /// A call push comes within seconds of the proposal; older call messages explain nothing.
+        private static let recentWindow: TimeInterval = 30
 
         init(me: MintzoCore.JID) { tracker = CallProposalTracker(me: me) }
 
         func record(_ signal: CallSignal, from: MintzoCore.JID?, at: Date) {
-            lock.withLock { tracker.record(signal, from: from, at: at) }
+            lock.withLock {
+                tracker.record(signal, from: from, at: at)
+                if abs(at.timeIntervalSinceNow) < Self.recentWindow { recent += 1 }
+            }
         }
 
         func open() -> [CallProposalTracker.Proposal] { lock.withLock { tracker.open() } }
+
+        /// Starts counting anew: every query hands over the same recent items again.
+        func beginPass() { lock.withLock { recent = 0 } }
+
+        var recentCount: Int { lock.withLock { recent } }
+    }
+
+    /// The items of the account archive one query handed over. Counted on Martin's queue.
+    private final class ArchiveTally: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items = 0
+
+        func beginPass() { lock.withLock { items = 0 } }
+        func note() { lock.withLock { items += 1 } }
+        var count: Int { lock.withLock { items } }
     }
 
     /// The newest items asked from the archive. Receipts and markers are archived too, so it is more than the
@@ -96,6 +144,11 @@ public final class PushCatchUp {
     private var sawEncryptedContent = false
     /// Some room could not be read to the end.
     private var isIncomplete = false
+    /// Incoming messages this run stored or corrected, and those that were stored already.
+    private var stored = 0
+    private var known = 0
+    private var roomsRead = 0
+    private var retries = 0
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, lockURL: URL,
@@ -115,7 +168,12 @@ public final class PushCatchUp {
     ///
     /// A call proposal that is still ringing is handed to `onCall` as soon as it is found, before anything else is
     /// read: the phone should ring while the caller is still waiting. `onCall` says whether it took the call on.
-    public func run(timeout: TimeInterval = 20, onCall: (@Sendable (PushCall) async -> Bool)? = nil) async throws -> Outcome {
+    ///
+    /// A push can come ahead of the archive. While the run has found nothing that explains it, the archive is asked
+    /// again on the same connection after each of `retryDelays` seconds (as long as the deadline leaves room).
+    public func run(
+        timeout: TimeInterval = 20, retryDelays: [TimeInterval] = [], onCall: (@Sendable (PushCall) async -> Bool)? = nil
+    ) async throws -> Outcome {
         let deadline = Date().addingTimeInterval(timeout)
         guard try await store.archiveAnchor(accountId: accountId) != nil else { throw Failure.notSynced }
         let lock = ProcessLock(url: lockURL)
@@ -142,19 +200,41 @@ public final class PushCatchUp {
         let interpreter = MessageInterpreter(accountId: accountId, me: me)
         let consumer = Task { await self.consume(stream, interpreter: interpreter, messages: messageModule) }
         let callWatch = CallWatch(me: me)
+        let archiveTally = ArchiveTally()
 
         var failure: Error?
         var call: PushCall?
         var callHandled = false
+        // Nothing found yet that a push could be about.
+        func isUnexplained() -> Bool {
+            news.isEmpty && stored == 0 && call == nil && callWatch.recentCount == 0
+        }
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
-            try await fetchNewest(
-                client, me: me.bareString, omemo: omemo, continuation: continuation, calls: callWatch, deadline: deadline)
-            call = await ringingCall(callWatch)
-            if let call, let onCall { callHandled = await onCall(call) }
-            // A phone that is ringing leaves the rooms to the app, which is about to start.
-            if !callHandled {
-                await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline)
+            var firstPass = true
+            var pendingDelays = retryDelays[...]
+            while true {
+                callWatch.beginPass()
+                archiveTally.beginPass()
+                try await fetchNewest(
+                    client, me: me.bareString, omemo: omemo, continuation: continuation, calls: callWatch,
+                    tally: archiveTally, announcesSync: firstPass, deadline: deadline)
+                firstPass = false
+                if call == nil {
+                    call = await ringingCall(callWatch)
+                    if let call, let onCall { callHandled = await onCall(call) }
+                }
+                // A phone that is ringing leaves the rooms to the app, which is about to start.
+                if !callHandled {
+                    await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline)
+                }
+                // What was just read may still be decrypted or stored, so the wait comes before the check.
+                guard let delay = pendingDelays.first, isUnexplained(), Date().addingTimeInterval(delay + 3) < deadline
+                else { break }
+                pendingDelays = pendingDelays.dropFirst()
+                try await Task.sleep(for: .seconds(delay))
+                guard isUnexplained() else { break }
+                retries += 1
             }
         } catch {
             failure = error
@@ -179,7 +259,10 @@ public final class PushCatchUp {
         let notices = news.enumerated()
             .sorted { ($0.element.sentAt, $0.offset) < ($1.element.sentAt, $1.offset) }
             .map { $0.element.notice }
-        return Outcome(notices: notices, call: call, callHandled: callHandled)
+        let stats = Stats(
+            archiveItems: archiveTally.count, stored: stored, known: known, recentCallSignals: callWatch.recentCount,
+            rooms: roomsRead, retries: retries)
+        return Outcome(notices: notices, call: call, callHandled: callHandled, stats: stats)
     }
 
     /// The newest proposal that is still open and comes from someone the user has a contact with. Anyone else can
@@ -219,7 +302,7 @@ public final class PushCatchUp {
 
     private func fetchNewest(
         _ client: XMPPClient, me: String, omemo: OMEMOService?, continuation: AsyncStream<Item>.Continuation,
-        calls: CallWatch, deadline: Date
+        calls: CallWatch, tally: ArchiveTally, announcesSync: Bool, deadline: Date
     ) async throws {
         let mam = client.module(.mam)
         // Service discovery runs right after the stream is ready.
@@ -231,10 +314,12 @@ public final class PushCatchUp {
 
         let queryId = UUID().uuidString
         let subscription = Self.subscribe(
-            mam: mam, queryId: queryId, source: me.lowercased(), omemo: omemo, calls: calls, continuation: continuation)
+            mam: mam, queryId: queryId, source: me.lowercased(), omemo: omemo, calls: calls, tally: tally,
+            continuation: continuation)
         defer { subscription.cancel() }
-        // While history is replayed OMEMO postpones key replacement and session repair until the end.
-        omemo?.archiveSyncStarted()
+        // While history is replayed OMEMO postpones key replacement and session repair until the end (asking again
+        // does not restart that, as it would forget what was postponed).
+        if announcesSync { omemo?.archiveSyncStarted() }
         // No cursor: the app's own position in the archive stays where it is, so it still reads all of it.
         _ = try await Self.runQuery(
             mam: mam, version: version, form: MAMQueryForm(version: version), queryId: queryId,
@@ -244,10 +329,11 @@ public final class PushCatchUp {
     /// Runs on Martin's queue, hence not tied to the main actor.
     private nonisolated static func subscribe(
         mam: MessageArchiveManagementModule, queryId: String, source: String, omemo: OMEMOService?, calls: CallWatch,
-        continuation: AsyncStream<Item>.Continuation
+        tally: ArchiveTally, continuation: AsyncStream<Item>.Continuation
     ) -> AnyCancellable {
         mam.archivedMessagesPublisher.sink { received in
             guard received.query.id == queryId, received.source.description.lowercased() == source else { return }
+            tally.note()
             // Room messages are read from the room's own archive (below); decrypting one here would use up its key.
             guard received.message.type != .groupchat else { return }
             if let signal = MintzoMessageModule.callSignal(in: received.message) {
@@ -327,6 +413,7 @@ public final class PushCatchUp {
             rooms.removeLast()
         }
         guard !rooms.isEmpty else { return }
+        roomsRead = rooms.count
         let mam = client.module(.mam)
         guard let version = mam.availableVersions.first else { return }
 
@@ -447,7 +534,15 @@ public final class PushCatchUp {
         }
         do {
             let result = try await store.ingest(incoming)
-            if case .inserted = result, incoming.direction == .incoming, incoming.countsAsUnread, isFresh { report(incoming) }
+            switch result {
+            case .inserted:
+                if incoming.direction == .incoming { stored += 1 }
+                if incoming.direction == .incoming, incoming.countsAsUnread, isFresh { report(incoming) }
+            case .corrected:
+                if incoming.direction == .incoming { stored += 1 }
+            case .merged, .duplicate:
+                if incoming.direction == .incoming { known += 1 }
+            }
             return true
         } catch {
             log("Could not store a message: \(error.localizedDescription)")
@@ -488,15 +583,29 @@ public final class PushCatchUp {
             // copy would block the app from ever showing the text, so a real failure is only reported.
             if store.hasMessage(
                 accountId: accountId, serverId: incoming.serverId, stanzaId: incoming.stanzaId, senderJid: incoming.senderJid)
-            { return }
+            {
+                known += 1
+                return
+            }
             if abs(incoming.sentAt.timeIntervalSinceNow) < Self.unreadableFreshness { report(incoming) }
             return
         }
+        let result: IngestResult
         do {
-            guard case .inserted = try await store.ingest(incoming) else { return }
+            result = try await store.ingest(incoming)
         } catch {
             log("Could not store a message: \(error.localizedDescription)")
             return
+        }
+        switch result {
+        case .corrected:
+            stored += 1
+            return
+        case .merged, .duplicate:
+            known += 1
+            return
+        case .inserted:
+            stored += 1
         }
         // The app finds these stored when it catches up, so it will not acknowledge them: that is up to this run.
         if let acknowledgement { await acknowledge(acknowledgement, with: messages) }
