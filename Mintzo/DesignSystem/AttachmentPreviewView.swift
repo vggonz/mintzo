@@ -220,7 +220,12 @@ private struct MediaThumbnail: View {
     /// The size the sender gave is used before the picture is read, so the row doesn't change size when the thumbnail
     /// arrives.
     private var ratio: CGFloat {
-        let natural = aspectRatio ?? image.map { $0.size.width / max($0.size.height, 1) } ?? 4.0 / 3.0
+        var natural: CGFloat = 4.0 / 3.0
+        if let aspectRatio {
+            natural = aspectRatio
+        } else if let image {
+            natural = image.size.width / max(image.size.height, 1)
+        }
         return min(max(natural, 0.6), 1.8)
     }
 
