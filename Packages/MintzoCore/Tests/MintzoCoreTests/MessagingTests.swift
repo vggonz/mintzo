@@ -456,6 +456,31 @@ final class MessageInterpreterTests: XCTestCase {
         XCTAssertTrue(interpreter.interpret(stanza, origin: .archive(id: "A1", timestamp: now, isCatchUp: false), now: now).isEmpty)
     }
 
+    func testAGroupRetractionNamesTheOccupantIdWhenTheRoomGivesOne() throws {
+        var retraction = groupMessage("alice", body: nil, id: "r1")
+        retraction.retraction = InboundRetraction(targetId: "S9")
+        retraction.occupantId = "occ-A"
+        XCTAssertEqual(
+            interpreter.interpret(retraction, origin: .live, now: now, roomNicknames: [room.bareString: "me"]),
+            [.retraction(conversationJid: "team@rooms.example.org", targetId: "S9", senderJid: "occupant:occ-A")])
+
+        retraction.occupantId = ""
+        XCTAssertEqual(
+            interpreter.interpret(retraction, origin: .live, now: now, roomNicknames: [room.bareString: "me"]),
+            [.retraction(conversationJid: "team@rooms.example.org", targetId: "S9", senderJid: "team@rooms.example.org/alice")],
+            "an empty id says nothing")
+
+        var message = groupMessage("alice")
+        message.occupantId = "occ-A"
+        let events = interpreter.interpret(message, origin: .live, now: now, roomNicknames: [room.bareString: "me"])
+        XCTAssertEqual(try XCTUnwrap(incomingMessage(events)).0.occupantId, "occ-A")
+
+        var mine = groupMessage("me")
+        mine.occupantId = "occ-ME"
+        let own = interpreter.interpret(mine, origin: .live, now: now, roomNicknames: [room.bareString: "me"])
+        XCTAssertNil(try XCTUnwrap(incomingMessage(own)).0.occupantId, "our own messages are told by our address")
+    }
+
     func testAGroupRetractionFromAnOccupantNamesTheRoomsId() {
         var stanza = groupMessage("alice", body: nil, id: "r1")
         stanza.retraction = InboundRetraction(targetId: "S9")
@@ -737,6 +762,7 @@ final class ChatStoreMessagingTests: XCTestCase {
 
     private func firstValue<T: Sendable>(_ stream: AsyncThrowingStream<T, Error>) async throws -> T {
         for try await value in stream { return value }
-        throw XCTSkip("empty stream")
+        XCTFail("the stream ended without a value")
+        throw CancellationError()
     }
 }

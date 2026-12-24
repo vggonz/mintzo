@@ -226,12 +226,12 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   Background delivery is handled by [push notifications](#push-notifications) and the
   [background refresh](#background-refresh).
 - **Diagnostics.** A short in-memory connection log (latest 300 entries, empty at every launch, never containing stanzas
-  or credentials) is available under Settings → About → Diagnostics, together with self-checks of the native
-  dependencies and, for link previews, the site each request went to and how it ended (an HTTP status, a refusal reason
-  or an error code, never the address or the page), the failing step of `xmpp:` and `mailto:` links (with the shape of
-  their parts and the refused character, never the text) and, for OMEMO, one line for each
-  message that could not be read and for each note to oneself (device numbers and counts only). The logs are shared as
-  `.txt` files.
+  or credentials, but with contact addresses and server names) is available under Settings → About → Diagnostics,
+  together with self-checks of the native dependencies and, for link previews, the site each request went to and how it
+  ended (an HTTP status, a refusal reason or an error code, never the address or the page) and, for OMEMO, one line for
+  each message that could not be read and for each note to oneself (device numbers and counts only). A "Detailed
+  logging" switch, off by default, adds the lines used to look into layout and link problems (numbers only). The logs
+  are shared as `.txt` files in which addresses, hostnames and links are replaced by placeholders.
 
 ### Messaging
 
@@ -609,7 +609,8 @@ The extension is given about 30 seconds in a separate process with a small memor
    the generic alert if anything is stuck.
 2. `PushPlanner` chooses one of three results:
    - **show**: the newest message becomes the alert, titled with the conversation or contact, with the text as the body
-     (only when message previews are on; otherwise a neutral text), grouped by `threadIdentifier` per conversation and
+     (only when message previews are on, which they are not until the user turns them on; otherwise a neutral text),
+     grouped by `threadIdentifier` per conversation and
      carrying the conversation address so a tap opens that chat. Up to five earlier items from other conversations are
      posted as local notifications with their own threads.
    - **suppress**: there is nothing new to show (a typing state, a receipt, a message already seen, a muted
@@ -759,16 +760,19 @@ MintzoXMPP, MintzoCalls and the app depend on Apple frameworks (Martin and WebRT
 | [Martin](https://github.com/tigase/Martin) | 3.2.4 | XMPP protocol library |
 | [MartinOMEMO](https://github.com/tigase/MartinOMEMO) | 2.2.3 | OMEMO (legacy) |
 | [libsignal](https://github.com/tigase/libsignal) | 1.0.0 | Signal protocol, linked statically |
-| [GRDB.swift](https://github.com/groue/GRDB.swift) | 7.12.1 or later | SQLite access |
+| [GRDB.swift](https://github.com/groue/GRDB.swift) | 7.12.1 | SQLite access |
 | [OpenSSL-Package](https://github.com/krzyzanowskim/OpenSSL-Package) | 3.6.5000 | TLS (embedded framework) |
 | [WebRTC](https://github.com/stasel/WebRTC) | 159.0.0 | Audio and video (embedded framework) |
 
-Versions are pinned so that builds are reproducible.
+The direct dependencies are pinned to exact versions. `Package.resolved` is not committed, so the one transitive
+dependency (tigase-logging.swift, which Martin allows up to the next minor version) is resolved at build time; see
+[SECURITY.md](SECURITY.md).
 
 ## Continuous integration
 
 The workflows in `.github/workflows` run only on demand (the compile check on pushes to `check/**` branches), because
 macOS runners are metered. All of them have read-only repository permissions and none of them writes to the repository.
+Every action they use is pinned by its full commit SHA (the version is in a comment next to it; Dependabot updates both).
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
@@ -787,7 +791,8 @@ configuration (`Release` or `Debug`). The job:
 2. Prints the toolchain versions.
 3. Installs XcodeGen 2.49.1, verifying the downloaded archive against a pinned SHA-256 digest.
 4. Generates the project with `xcodegen generate --spec project.yml`.
-5. Restores the Swift package cache (`.build/SourcePackages`) and resolves packages.
+5. Restores the Swift package cache (`.build/SourcePackages`, an exact key match only, never a partial one) and resolves
+   packages.
 6. Archives the app for the device SDK with code signing disabled (`CODE_SIGNING_ALLOWED=NO`).
 7. Packages `Payload/Mintzo.app` into `Mintzo-unsigned.ipa` and writes a job summary that lists the embedded
    frameworks.
@@ -823,7 +828,9 @@ Repository secrets:
 
 Without the `DIST_*` secrets, signing is managed in the cloud through the API key. Manual signing is the alternative
 when the certificate's common name contains accented characters, because Xcode's cloud signing then produces a
-signature that does not satisfy its own designated requirement and the upload fails with error 90035.
+signature that does not satisfy its own designated requirement and the upload fails with error 90035. In manual mode the
+Apple intermediate certificates are imported only when their SHA-256 digest matches the one pinned in the workflow, and
+the job log says whether a signing identity was found without printing its name.
 
 ### Test core (Linux)
 

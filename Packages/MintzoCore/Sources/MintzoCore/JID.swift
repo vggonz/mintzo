@@ -42,8 +42,16 @@ public struct JID: Hashable, Sendable, Codable, CustomStringConvertible {
         self.init(local: local, domain: String(rest), resource: resource)
     }
 
+    private init(normalizedLocal local: String?, domain: String, resource: String?) {
+        self.local = local
+        self.domain = domain
+        self.resource = resource
+    }
+
+    /// The parts are already normalized, so no validation is repeated: lowercasing can grow a part past the
+    /// length limit (e.g. "İ" becomes three bytes), which made re-validation fail for a crafted JID.
     public var bare: JID {
-        JID(local: local, domain: domain, resource: nil)!
+        resource == nil ? self : JID(normalizedLocal: local, domain: domain, resource: nil)
     }
 
     public var isBare: Bool { resource == nil }
@@ -59,7 +67,9 @@ public struct JID: Hashable, Sendable, Codable, CustomStringConvertible {
     }
 
     public func with(resource: String?) -> JID? {
-        JID(local: local, domain: domain, resource: resource)
+        let resource = resource?.isEmpty == true ? nil : resource
+        if let resource, !Self.isValidPart(resource) { return nil }
+        return JID(normalizedLocal: local, domain: domain, resource: resource)
     }
 
     private static func isValidPart(_ part: String) -> Bool {

@@ -262,6 +262,9 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     }
 
     /// A direct invitation (XEP-0249) comes from the person inviting; a mediated one (XEP-0045 §7.8.2) from the room.
+    /// The inviter of a direct one is always the sender of the stanza, since the payload carries no inviter and a
+    /// claimed one would be forgeable. The inviter of a mediated one is written by the room service, so it is taken
+    /// only from a stanza sent by a bare JID: a contact (who always has a resource) cannot pose as a room.
     private static func invitation(in message: Martin.Message) -> InboundInvitation? {
         if let direct = message.element.findChild(name: "x", xmlns: directInvitationNamespace),
             let room = direct.getAttribute("jid"), !room.isEmpty
@@ -271,10 +274,10 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
                 reason: direct.getAttribute("reason"), password: direct.getAttribute("password"))
         }
         if let user = message.element.findChild(name: "x", xmlns: mucUserNamespace),
-            let invite = user.findChild(name: "invite"), let room = message.from?.bareJid
+            let invite = user.findChild(name: "invite"), let from = message.from, from.resource == nil
         {
             return InboundInvitation(
-                roomJid: room.description, inviter: invite.getAttribute("from"),
+                roomJid: from.bareJid.description, inviter: invite.getAttribute("from"),
                 reason: invite.findChild(name: "reason")?.value, password: user.findChild(name: "password")?.value)
         }
         return nil

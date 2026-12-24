@@ -33,6 +33,8 @@ final class AppModel {
     /// The number last handed to the system; the list is observed on every change, the badge rarely changes.
     @ObservationIgnored private var shownBadge = -1
     @ObservationIgnored private var storedConversations: [ConversationListItem] = []
+    /// Per conversation, the sends waiting for the one being queued; a conversation without an entry is idle.
+    @ObservationIgnored private var sendLanes: [Int64: [CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored private var storedContacts: [Contact] = []
     @ObservationIgnored private var publishedNames: [PeerNameRecord] = []
     @ObservationIgnored private let notifications: LocalNotifications?
@@ -251,21 +253,13 @@ final class AppModel {
         apply: @escaping @MainActor (AppModel, Value) -> Void
     ) -> Task<Void, Never> {
         Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    for try await value in makeStream() {
-                        guard let self else { return }
-                        apply(self, value)
-                    }
-                    return
-                } catch is CancellationError {
-                    return
-                } catch where MintzoDatabase.isSuspension(error) {
-                    try? await Task.sleep(for: .seconds(1))
-                } catch {
-                    self?.errorMessage = error.localizedDescription
-                    return
+            do {
+                try await StoreObservation.follow(makeStream) { value in
+                    guard let self else { return }
+                    apply(self, value)
                 }
+            } catch {
+                self?.errorMessage = error.localizedDescription
             }
         }
     }
@@ -388,8 +382,18 @@ final class AppModel {
 
     func removeContact(jid: String) async {
         guard let session else { return }
-        await perform { try await session.removeContact(jid: jid) }
-        ConversationDonor.forget(jid: jid)
+        let removed = await perform { try await session.removeContact(jid: jid) }
+        if removed { ConversationDonor.forget(jid: jid) }
+    }
+
+    // MARK: Calls
+
+    func deleteCall(sid: String) async {
+        await perform { try await store.deleteCall(accountId: accountId, sid: sid) }
+    }
+
+    func clearCallHistory() async {
+        await perform { try await store.clearCalls(accountId: accountId) }
     }
 
     /// The contact book as the screens list it: the roster plus ourselves, so the chat with oneself is one more
@@ -470,20 +474,55 @@ final class AppModel {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, let conversationId = conversation.id else { return }
         let stanzaId = UUID().uuidString
-        let encrypted = await shouldEncrypt(conversation)
         let answered = reply.flatMap { replyDetails(for: $0, in: conversation) }
-        await perform {
+        await sendOutgoing(to: conversation, conversationId: conversationId, stanzaId: stanzaId) { encrypted in
             _ = try await store.queueOutgoing(
                 accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
                 stanzaId: stanzaId, body: body, replyToStanzaId: answered?.id, replyToJid: answered?.author,
                 replyQuote: answered?.quote, isEncrypted: encrypted)
         }
+    }
+
+    /// Queues one outgoing message and, once that worked, hands it on: to the session, or to the demo's pretend
+    /// delivery. A message that could not be queued goes no further.
+    private func sendOutgoing(
+        to conversation: Conversation, conversationId: Int64, stanzaId: String,
+        queue: (_ encrypted: Bool) async throws -> Void
+    ) async {
+        // One message at a time per conversation: working out whether to encrypt can take a while, and a message sent
+        // later must not be queued before an earlier one.
+        await enterSendLane(conversationId)
+        let encrypted = await shouldEncrypt(conversation)
+        let queued = await perform { try await queue(encrypted) }
+        leaveSendLane(conversationId)
+        guard queued else { return }
         if let session {
             session.sendQueuedMessages()
             donateSuggestion(for: conversation)
         } else {
             await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
         }
+    }
+
+    private func enterSendLane(_ conversationId: Int64) async {
+        guard sendLanes[conversationId] != nil else {
+            sendLanes[conversationId] = []
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sendLanes[conversationId]?.append(continuation)
+        }
+    }
+
+    /// Lets the next message waiting in the conversation go on, in the order they arrived.
+    private func leaveSendLane(_ conversationId: Int64) {
+        guard var waiting = sendLanes[conversationId], !waiting.isEmpty else {
+            sendLanes[conversationId] = nil
+            return
+        }
+        let next = waiting.removeFirst()
+        sendLanes[conversationId] = waiting
+        next.resume()
     }
 
     /// The conversations the user writes to, people and groups, are offered as targets in the share sheet.
@@ -531,18 +570,11 @@ final class AppModel {
             return
         }
         let stanzaId = UUID().uuidString
-        let encrypted = await shouldEncrypt(conversation)
         let draft = file.draft
-        await perform {
+        await sendOutgoing(to: conversation, conversationId: conversationId, stanzaId: stanzaId) { encrypted in
             _ = try await store.queueOutgoing(
                 accountId: accountId, conversationJid: conversation.jid, kind: conversation.kind, myJid: myJid,
                 stanzaId: stanzaId, body: "", isEncrypted: encrypted, attachments: [draft])
-        }
-        if let session {
-            session.sendQueuedMessages()
-            donateSuggestion(for: conversation)
-        } else {
-            await simulateDelivery(conversationId: conversationId, stanzaId: stanzaId)
         }
     }
 
@@ -686,13 +718,16 @@ final class AppModel {
 
     // MARK: Internals
 
-    private func perform(_ work: () async throws -> Void) async {
+    @discardableResult
+    private func perform(_ work: () async throws -> Void) async -> Bool {
         do {
             try await DatabaseResume.retrying(work)
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 

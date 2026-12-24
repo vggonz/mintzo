@@ -342,6 +342,7 @@ struct ChatView: View {
             item: item, isGroup: viewModel.isGroup, attachments: viewModel.model.attachments,
             linkPreviews: showsLinkPreviews ? viewModel.model.linkPreviews : nil,
             peerName: conversation.displayTitle, peerJid: conversation.jid, myJid: viewModel.model.myJid,
+            conversationIsEncrypted: conversation.omemoEnabled,
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
             reactionEmojis: ReactionPalette(encoded: reactionPaletteData).emojis,
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
@@ -369,10 +370,10 @@ struct ChatView: View {
     /// most 40 lines each time it appears. Logging never moves the chat: taking the end again from the update that
     /// measured the content left the window blank until the reader scrolled, because the scroll was already at the end
     /// and nothing was drawn after it.
-    private func trace(_ event: String, _ metrics: ScrollMetrics? = nil) {
-        guard tracker.logged < 40 else { return }
+    private func trace(_ event: @autoclosure () -> String, _ metrics: ScrollMetrics? = nil) {
+        guard ExtensionLog.isDetailed, tracker.logged < 40 else { return }
         tracker.logged += 1
-        var line = "chat: \(event) ms=\(LongMessageProbe.elapsed) rows=\(viewModel.entries.count)"
+        var line = "chat: \(event()) ms=\(LongMessageProbe.elapsed) rows=\(viewModel.entries.count)"
         if let metrics {
             line += " offset=\(Int(metrics.contentOffsetY)) content=\(Int(metrics.contentHeight)) "
                 + "viewport=\(Int(metrics.viewportHeight)) fromBottom=\(Int(metrics.distanceFromBottom)) "
@@ -380,17 +381,18 @@ struct ChatView: View {
         }
         line += " idle=\(tracker.isIdle)"
         if tracker.hasLongMessage { line += " onScreen=\(LongMessageProbe.stretchesOnScreen)" }
-        ExtensionLog.add(line)
+        ExtensionLog.detail(line)
     }
 
     /// Logs a jump of the content height.
     private func logContentChange(from old: ScrollMetrics, to new: ScrollMetrics) {
-        guard abs(new.contentHeight - old.contentHeight) >= 150 else { return }
+        guard ExtensionLog.isDetailed, abs(new.contentHeight - old.contentHeight) >= 150 else { return }
         trace("content old=\(Int(old.contentHeight))", new)
     }
 
     /// Logs empty space appearing under the last row, and going away, without logging every point it moves through.
     private func logGap(_ space: CGFloat, _ metrics: ScrollMetrics) {
+        guard ExtensionLog.isDetailed else { return }
         let appeared = space > ScrollEnd.tolerance && abs(space - tracker.loggedGap) >= 100
         let closed = space <= ScrollEnd.tolerance && tracker.loggedGap > ScrollEnd.tolerance
         guard appeared || closed else { return }
@@ -448,6 +450,7 @@ struct ChatView: View {
     /// scroll set from here (to an offset worked out before a tall row was measured) threw the reader to the start of
     /// the message and left the window blank.
     private func logPlacement() {
+        guard ExtensionLog.isDetailed else { return }
         var opened = "opened group=\(viewModel.isGroup)"
         if let longest = viewModel.longestMessage {
             tracker.hasLongMessage = true

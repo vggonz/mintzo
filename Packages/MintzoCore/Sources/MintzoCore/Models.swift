@@ -162,6 +162,9 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
     public var decryptionFailed: Bool
     /// Why an outgoing message could not be sent (shown with the failed status), in the user's words.
     public var sendError: String?
+    /// XEP-0421 `occupant-id` the room gave the sender of a room message, when it gives them. Unlike the nickname,
+    /// which somebody else can take over once its owner has left, it tells who may retract or correct the message.
+    public var occupantId: String?
 
     public init(
         id: Int64? = nil,
@@ -182,7 +185,8 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         isRetracted: Bool = false,
         isMarkable: Bool = false,
         decryptionFailed: Bool = false,
-        sendError: String? = nil
+        sendError: String? = nil,
+        occupantId: String? = nil
     ) {
         self.id = id
         self.conversationId = conversationId
@@ -203,6 +207,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable, FetchableReco
         self.isMarkable = isMarkable
         self.decryptionFailed = decryptionFailed
         self.sendError = sendError
+        self.occupantId = occupantId
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

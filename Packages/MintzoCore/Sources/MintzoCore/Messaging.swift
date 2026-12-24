@@ -212,8 +212,22 @@ public enum InboundEvent: Sendable, Equatable {
     case invitation(RoomInvitation)
     /// Someone set the reactions they have on a message; `senderKey` tells who (see `ChatStore.applyReactions`).
     case reactions(conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at: Date)
-    /// Someone took a message back. `senderJid` is who may do that (the author), `nil` for a moderator's action.
+    /// Someone took a message back. `senderJid` is who may do that (the author), `nil` for a moderator's action. In a
+    /// room that gives occupant ids it is the author's `OccupantKey`, as a nickname can pass to somebody else.
     case retraction(conversationJid: String, targetId: String, senderJid: String?)
+}
+
+/// How a room occupant that the room gave an `occupant-id` (XEP-0421) is named in the events and the store: by that
+/// id, which a nickname taken over by somebody else cannot inherit, never by the nickname.
+enum OccupantKey {
+    private static let prefix = "occupant:"
+
+    static func key(for id: String) -> String { prefix + id }
+
+    static func id(in key: String) -> String? {
+        guard key.hasPrefix(prefix), key.count > prefix.count else { return nil }
+        return String(key.dropFirst(prefix.count))
+    }
 }
 
 /// Turns what arrived in a `<message/>` into domain events. Pure, so the rules are covered by Linux tests.
@@ -279,11 +293,14 @@ public struct MessageInterpreter: Sendable {
         guard let nick = from.resource else { return [] }
 
         let isMine = roomNicknames[room] == nick
+        // For anybody else the room's id, when it gives one, is what outlives a nickname that somebody else takes over.
+        let occupantId = isMine ? nil : message.occupantId.flatMap { $0.isEmpty ? nil : $0 }
         if let retraction = message.retraction {
             // The room reflects our own retraction live; it was applied when the user asked for it.
             if isMine, origin == .live { return [] }
             return [.retraction(
-                conversationJid: room, targetId: retraction.targetId, senderJid: isMine ? me.bareString : from.description)]
+                conversationJid: room, targetId: retraction.targetId,
+                senderJid: isMine ? me.bareString : (occupantId.map(OccupantKey.key(for:)) ?? from.description))]
         }
         // Likewise for our own corrections.
         if isMine, origin == .live, message.replaceId != nil { return [] }
@@ -291,7 +308,7 @@ public struct MessageInterpreter: Sendable {
             // The room reflects our own reactions live; what the user chose was already stored, and applying the
             // reflection could undo a later choice. Our reactions from the archive come from other devices.
             if isMine, origin == .live { return [] }
-            let sender = isMine ? me.bareString : (message.occupantId.map { "occupant:\($0)" } ?? from.description)
+            let sender = isMine ? me.bareString : (occupantId.map(OccupantKey.key(for:)) ?? from.description)
             return [.reactions(
                 conversationJid: room, target: .serverId(reactions.targetId), senderKey: sender,
                 emojis: reactions.emojis, at: timestamp(of: message, origin: origin, now: now))]
@@ -337,7 +354,7 @@ public struct MessageInterpreter: Sendable {
             attachments: file.map { [$0.draft] } ?? [],
             replaces: unreadable ? nil : message.replaceId,
             isRetracted: isTombstone,
-            replyQuote: unreadable || isTombstone ? nil : message.reply?.quote), acknowledgement: nil))
+            replyQuote: unreadable || isTombstone ? nil : message.reply?.quote, occupantId: occupantId), acknowledgement: nil))
         return events
     }
 

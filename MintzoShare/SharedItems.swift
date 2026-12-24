@@ -95,9 +95,26 @@ struct SharedItems {
                 return try await representation(of: item.provider, type: type) { try importer.copyDocument(at: $0) }
             }
             // Only the address of a file: read it where it is.
-            guard let url = await loadURL(item.provider), url.isFileURL else { throw MediaImportError.unreadable }
+            guard let url = await loadURL(item.provider), url.isFileURL, !refuses(url) else {
+                throw MediaImportError.unreadable
+            }
             return try importer.copyDocument(at: url)
         }
+    }
+
+    /// Whether `url` lies inside the App Group container, which holds the database and the keys. Another app could
+    /// name such a file and have the extension read it and send it away, so a file there is never read. What the system
+    /// hands over lives in the extension's own temporary directory, outside the container.
+    private static func refuses(_ url: URL) -> Bool {
+        guard let root = SharedContainer.groupURL else { return false }
+        func components(_ url: URL) -> [String] {
+            url.resolvingSymlinksInPath().standardizedFileURL.pathComponents.map { $0.lowercased() }
+        }
+        let container = components(root)
+        let target = components(url)
+        let inside = target.count >= container.count && Array(target.prefix(container.count)) == container
+        if inside { ExtensionLog.add("share: a file inside the app's own storage was refused") }
+        return inside
     }
 
     /// The file another app offers lives in a temporary place that is removed when the callback returns, so `work`
@@ -109,6 +126,10 @@ struct SharedItems {
             _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 guard let url else {
                     continuation.resume(throwing: error ?? MediaImportError.unreadable)
+                    return
+                }
+                guard !refuses(url) else {
+                    continuation.resume(throwing: MediaImportError.unreadable)
                     return
                 }
                 do {
@@ -177,7 +198,7 @@ struct SharedItems {
                         continuation.resume(returning: text)
                     case let data as Data:
                         continuation.resume(returning: SharedText.decode(data))
-                    case let url as URL where url.isFileURL:
+                    case let url as URL where url.isFileURL && !refuses(url):
                         continuation.resume(returning: (try? Data(contentsOf: url)).flatMap(SharedText.decode))
                     default:
                         continuation.resume(returning: nil)

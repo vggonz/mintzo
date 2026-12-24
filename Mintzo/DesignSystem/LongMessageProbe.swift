@@ -2,18 +2,19 @@ import Foundation
 
 /// Counts the stretches of long messages that are on screen and writes when they appear to Settings → Diagnostics, to
 /// show whether the chat builds them while it is being placed. Numbers only, and a small number of lines for each
-/// chat that is opened.
+/// chat that is opened. It does nothing unless detailed logging is on.
 enum LongMessageProbe {
     private static let lock = NSLock()
     private static let limit = 30
-    nonisolated(unsafe) private static var origin = ProcessInfo.processInfo.systemUptime
+    nonisolated(unsafe) private static var origin = ContinuousClock.now
     nonisolated(unsafe) private static var onScreen = 0
     nonisolated(unsafe) private static var logged = 0
 
     /// Starts the clock and the count for a chat that has just been opened.
     static func begin() {
+        guard ExtensionLog.isDetailed else { return }
         lock.withLock {
-            origin = ProcessInfo.processInfo.systemUptime
+            origin = ContinuousClock.now
             onScreen = 0
             logged = 0
         }
@@ -26,6 +27,7 @@ enum LongMessageProbe {
     static var stretchesOnScreen: Int { lock.withLock { onScreen } }
 
     static func note(index: Int, of count: Int, appeared: Bool) {
+        guard ExtensionLog.isDetailed else { return }
         let line: String? = lock.withLock {
             onScreen = max(onScreen + (appeared ? 1 : -1), 0)
             guard logged < limit else { return nil }
@@ -33,10 +35,11 @@ enum LongMessageProbe {
             return "chat: stretch \(index + 1)/\(count) \(appeared ? "appeared" : "left") ms=\(milliseconds()) "
                 + "onScreen=\(onScreen)"
         }
-        if let line { ExtensionLog.add(line) }
+        if let line { ExtensionLog.detail(line) }
     }
 
     private static func milliseconds() -> Int {
-        Int((ProcessInfo.processInfo.systemUptime - origin) * 1_000)
+        let passed = (ContinuousClock.now - origin).components
+        return Int(passed.seconds) * 1_000 + Int(passed.attoseconds / 1_000_000_000_000_000)
     }
 }

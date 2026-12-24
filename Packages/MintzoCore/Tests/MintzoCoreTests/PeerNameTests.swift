@@ -113,7 +113,7 @@ final class PeerNameStoreTests: XCTestCase {
     func testConfirmingANameRenewsItsDate() async throws {
         try await store.setPeerName(accountId: accountId, jid: "bob@example.org", name: "Bob")
         let first = try await store.peerNames(accountId: accountId)[0].updatedAt
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(100))
         try await store.setPeerName(accountId: accountId, jid: "bob@example.org", name: "Bob")
         let second = try await store.peerNames(accountId: accountId)[0].updatedAt
         XCTAssertGreaterThan(second, first)

@@ -9,12 +9,17 @@ struct InvitationRow: View {
     let onDecline: () -> Void
 
     private var title: String { JID(invitation.roomJid)?.local ?? invitation.roomJid }
+    /// Where the group lives, so an invitation from a stranger's server is recognisable.
+    private var domain: String? { JID(invitation.roomJid)?.domain }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             AvatarView(name: title, seed: invitation.roomJid, size: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: title).font(.headline)
+                if let domain {
+                    Text(verbatim: domain).font(.caption).foregroundStyle(.secondary)
+                }
                 if let inviter = invitation.inviter {
                     Text("Invited by \(inviter)").font(.subheadline).foregroundStyle(.secondary)
                 }

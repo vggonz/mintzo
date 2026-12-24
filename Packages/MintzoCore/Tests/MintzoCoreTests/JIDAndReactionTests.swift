@@ -25,6 +25,61 @@ final class JIDTests: XCTestCase {
         XCTAssertNil(JID("user@example.org/"))
         XCTAssertNil(JID(String(repeating: "a", count: 1024) + "@example.org"))
     }
+
+    func testOddInputsNeverCrash() {
+        for input in ["@", "/", "@/", "@@", "//", "a@/b", "/@a", "@a/b", "a@b/", " / ", "\u{0}", "a@b/c@d/e", "@/@"] {
+            if let jid = JID(input) {
+                XCTAssertEqual(jid.bare.resource, nil, input)
+                XCTAssertEqual(jid.bare.domain, jid.domain, input)
+            }
+        }
+        XCTAssertNil(JID("@"))
+        XCTAssertNil(JID("/"))
+        XCTAssertNil(JID("@/"))
+        XCTAssertNil(JID("a@/b"))
+        XCTAssertNil(JID("/a@b"))
+        XCTAssertNil(JID("@a/b"))
+    }
+
+    func testBareOfValidJIDsIsUnchanged() throws {
+        let full = try XCTUnwrap(JID("Alice@Example.ORG/Phone/1"))
+        XCTAssertEqual(full.bare, JID("alice@example.org"))
+        XCTAssertTrue(full.bare.isBare)
+        XCTAssertEqual(full.bare.description, "alice@example.org")
+        let bare = try XCTUnwrap(JID("alice@example.org"))
+        XCTAssertEqual(bare.bare, bare)
+        let domainOnly = try XCTUnwrap(JID("example.org/res"))
+        XCTAssertEqual(domainOnly.bare, JID("example.org"))
+        XCTAssertEqual(domainOnly.bare.local, nil)
+    }
+
+    func testBareOfLongAndUnicodeJIDs() throws {
+        let longLocal = String(repeating: "a", count: 1023)
+        let longJID = try XCTUnwrap(JID("\(longLocal)@example.org/\(String(repeating: "r", count: 1023))"))
+        XCTAssertEqual(longJID.bare.local, longLocal)
+        XCTAssertNil(longJID.bare.resource)
+
+        let unicode = try XCTUnwrap(JID("Ünï@Ex-ämple.ORG/📱 phone"))
+        XCTAssertEqual(unicode.bare.bareString, "ünï@ex-ämple.org")
+        XCTAssertEqual(unicode.bare.resource, nil)
+        XCTAssertEqual(unicode.with(resource: "💻")?.description, "ünï@ex-ämple.org/💻")
+    }
+
+    func testBareSurvivesLowercasingThatGrowsPastTheLengthLimit() throws {
+        // "İ" is 2 bytes; its lowercase form is 3 bytes, so 400 of them pass validation but grow to 1200 bytes.
+        let local = String(repeating: "\u{130}", count: 400)
+        XCTAssertLessThanOrEqual(local.utf8.count, 1023)
+        let jid = try XCTUnwrap(JID("\(local)@example.org/phone"))
+        XCTAssertGreaterThan(jid.local?.utf8.count ?? 0, 1023)
+        let bare = jid.bare
+        XCTAssertEqual(bare.local, jid.local)
+        XCTAssertEqual(bare.domain, "example.org")
+        XCTAssertNil(bare.resource)
+        XCTAssertEqual(bare.bare, bare)
+        XCTAssertEqual(jid.with(resource: "tablet")?.resource, "tablet")
+        XCTAssertNil(jid.with(resource: String(repeating: "r", count: 1024)))
+        XCTAssertNil(jid.with(resource: nil)?.resource)
+    }
 }
 
 final class ReactionRulesTests: XCTestCase {

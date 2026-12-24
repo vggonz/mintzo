@@ -24,7 +24,12 @@ final class AppLaunch {
         case address(LoginAddressError)
         case emptyPassword
         case connection(ConnectionFailure)
-        case storage(String)
+        case storage
+    }
+
+    /// What the person is told when the local database can't be opened; the cause goes to the log.
+    static var storageFailureText: String {
+        String(localized: "Mintzo couldn't open its data on this device. Close the app and open it again.")
     }
 
     private(set) var phase: Phase = .launching
@@ -57,7 +62,7 @@ final class AppLaunch {
     func open(url: URL) {
         let text = url.absoluteString
         let incoming = IncomingLink(link: XMPPLink.parse(text))
-        let reading = incoming.link == nil ? "unreadable \(MessageText.xmppRejectionDetail(of: text))" : "read"
+        let reading = incoming.link == nil ? "unreadable" : "read"
         if case .ready(let model) = phase {
             ExtensionLog.add("links: tap \(reading), handed to the chat list")
             model.pendingLink = incoming
@@ -130,7 +135,8 @@ final class AppLaunch {
             if !accounts.isEmpty, UIApplication.shared.applicationState == .background { return }
             phase = .needsLogin
         } catch {
-            phase = .failed(error.localizedDescription)
+            ExtensionLog.add("start-up: failed (\(error.localizedDescription))")
+            phase = .failed(Self.storageFailureText)
         }
     }
 
@@ -147,7 +153,7 @@ final class AppLaunch {
             return .address(.invalid)
         }
         guard !password.isEmpty else { return .emptyPassword }
-        guard let store else { return .storage("The database is not available") }
+        guard let store else { return .storage }
 
         do {
             let isNew = try await store.accounts().allSatisfy { $0.jid != jid.bareString }
@@ -171,7 +177,8 @@ final class AppLaunch {
             deliverQueuedLink(to: model)
             return nil
         } catch {
-            return .storage(error.localizedDescription)
+            ExtensionLog.add("sign-in: local storage failed (\(error.localizedDescription))")
+            return .storage
         }
     }
 
@@ -236,7 +243,8 @@ final class AppLaunch {
             phase = .ready(demo)
             deliverQueuedLink(to: demo)
         } catch {
-            phase = .failed(error.localizedDescription)
+            ExtensionLog.add("demo: failed (\(error.localizedDescription))")
+            phase = .failed(Self.storageFailureText)
         }
     }
 

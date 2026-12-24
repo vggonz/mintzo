@@ -30,12 +30,25 @@ public struct OMEMOStore: Sendable {
         }
     }
 
-    /// Stores the device's own identity; replaces the previous one if any.
+    /// Whether the account already has a usable device identity. Unlike `registrationId()`, a database that cannot be
+    /// read throws instead of looking like "no identity yet", which would have a caller create a new identity.
+    public func hasOwnIdentity() throws -> Bool {
+        try database.writer.read { db in try Self.storedOwnIdentity(db, accountId: accountId) != nil }
+    }
+
+    /// Stores the device's own identity. An identity that is already stored is never replaced (`wipe()` first to start
+    /// over): the result is `true` only when the stored identity is the one given, so a caller that wrongly believes
+    /// there is none cannot lose the keys its sessions and published bundle depend on.
     @discardableResult
     public func saveOwnIdentity(registrationId: UInt32, keyPair: Data, publicKey: Data) -> Bool {
         write { db in
+            if let stored = try Self.storedOwnIdentity(db, accountId: accountId) {
+                return stored.registrationId == registrationId && stored.keyPair == keyPair
+            }
+            // A leftover row that is no use (zero id, empty keys) is the only thing that may be replaced.
+            try db.execute(sql: "DELETE FROM omemo_account WHERE accountId = ?", arguments: [accountId])
             try db.execute(
-                sql: "INSERT OR REPLACE INTO omemo_account (accountId, registrationId, identityKeyPair) VALUES (?, ?, ?)",
+                sql: "INSERT INTO omemo_account (accountId, registrationId, identityKeyPair) VALUES (?, ?, ?)",
                 arguments: [accountId, Int64(registrationId), keyPair])
             try db.execute(
                 sql: "DELETE FROM omemo_identity WHERE accountId = ? AND isOwn = 1", arguments: [accountId])
@@ -66,15 +79,18 @@ public struct OMEMOStore: Sendable {
         } ?? []
     }
 
-    /// Blind trust before verification: a new device key is trusted at first sight, unless the contact already has a
-    /// verified device (a key we did not verify then needs an explicit decision).
+    /// Blind trust before verification: a new device key is trusted at first sight, unless the account already has a
+    /// verified device (a key we did not verify then needs an explicit decision). The same holds for the devices of
+    /// our own account. A device whose key changed, or that claims to be this one, is never taken over silently.
     @discardableResult
     public func saveIdentity(name: String, deviceId: Int32, publicKey: Data) -> Bool {
         write { db in
-            if let stored = try Data.fetchOne(
-                db, sql: "SELECT publicKey FROM omemo_identity WHERE accountId = ? AND name = ? AND deviceId = ?",
+            if let stored = try Row.fetchOne(
+                db, sql: "SELECT publicKey, isOwn FROM omemo_identity WHERE accountId = ? AND name = ? AND deviceId = ?",
                 arguments: [accountId, name, deviceId]) {
-                if stored == publicKey { return true }
+                let storedKey: Data = stored["publicKey"]
+                if storedKey == publicKey { return true }
+                guard !(stored["isOwn"] as Bool) else { return false }
                 try db.execute(
                     sql: "DELETE FROM omemo_identity WHERE accountId = ? AND name = ? AND deviceId = ?",
                     arguments: [accountId, name, deviceId])
@@ -87,17 +103,28 @@ public struct OMEMOStore: Sendable {
                 db,
                 sql: "SELECT COUNT(*) FROM omemo_identity WHERE accountId = ? AND name = ? AND isOwn = 0 AND status IN (4, 5)",
                 arguments: [accountId, name]) ?? 0 > 0
-            let trust: OMEMOTrust = hasVerified && name != ownJid ? .undecided : .trusted
             try Self.insertIdentity(
                 db, accountId: accountId, name: name, deviceId: deviceId, publicKey: publicKey,
-                status: OMEMOIdentityStatus(trust: trust), isOwn: false)
+                status: OMEMOIdentityStatus(trust: hasVerified ? .undecided : .trusted), isOwn: false)
             return true
         } ?? false
     }
 
-    /// `false` when the device is known with a different key, or was marked compromised.
+    /// `false` when the device is known with a different key, or was marked compromised. A database that cannot be read
+    /// answers `false` too: an unreadable record must not pass for "unknown device".
     public func isTrusted(name: String, deviceId: Int32, publicKey: Data) -> Bool {
-        guard let known = identity(name: name, deviceId: deviceId) else { return true }
+        let known: OMEMOIdentity?
+        do {
+            known = try database.writer.read { db in
+                try Row.fetchOne(
+                    db, sql: Self.identityColumns + " WHERE accountId = ? AND name = ? AND deviceId = ?",
+                    arguments: [accountId, name, deviceId]
+                ).flatMap(Self.identity(from:))
+            }
+        } catch {
+            return false
+        }
+        guard let known else { return true }
         return known.publicKey == publicKey && known.status.trust != .compromised
     }
 
@@ -302,16 +329,29 @@ public struct OMEMOStore: Sendable {
             firstSeenAt: row["createdAt"], lastSeenAt: row["lastSeenAt"], lastResource: row["lastResource"])
     }
 
+    /// Callers make sure the row is absent: an existing identity must never be replaced by accident.
     private static func insertIdentity(
         _ db: Database, accountId: Int64, name: String, deviceId: Int32, publicKey: Data,
         status: OMEMOIdentityStatus, isOwn: Bool
     ) throws {
         try db.execute(
             sql: """
-                INSERT OR REPLACE INTO omemo_identity (accountId, name, deviceId, publicKey, status, isOwn, createdAt)
+                INSERT INTO omemo_identity (accountId, name, deviceId, publicKey, status, isOwn, createdAt)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [accountId, name, deviceId, publicKey, status.rawValue, isOwn, Date()])
+    }
+
+    /// The stored device identity, or `nil` when there is none or what is stored is of no use.
+    private static func storedOwnIdentity(_ db: Database, accountId: Int64) throws -> (registrationId: UInt32, keyPair: Data)? {
+        guard let row = try Row.fetchOne(
+            db, sql: "SELECT registrationId, identityKeyPair FROM omemo_account WHERE accountId = ?", arguments: [accountId])
+        else { return nil }
+        let keyPair: Data = row["identityKeyPair"]
+        guard let registrationId = UInt32(exactly: row["registrationId"] as Int64), registrationId != 0, !keyPair.isEmpty else {
+            return nil
+        }
+        return (registrationId, keyPair)
     }
 
     private func fetch<T>(_ body: (Database) throws -> T?) -> T? {

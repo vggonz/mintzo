@@ -31,7 +31,7 @@ final class VoiceRecorder: NSObject {
     func start(files: AttachmentFiles) async -> Failure? {
         guard !isRecording else { return nil }
         guard await AVAudioApplication.requestRecordPermission() else { return .permissionDenied }
-        AudioPlayback.shared.stop()
+        AudioPlayback.shared.stop(releasingSession: false)
         let session = AVAudioSession.sharedInstance()
         let name = files.newName(pathExtension: "m4a")
         let settings: [String: Any] = [
@@ -115,6 +115,8 @@ final class AudioPlayback: NSObject {
 
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var ticker: Task<Void, Never>?
+    /// Whether this player activated the audio session and has not given it back yet.
+    @ObservationIgnored private var holdsSession = false
 
     func isPlaying(_ url: URL) -> Bool { playingURL == url && !isPaused }
     func progress(of url: URL) -> Double { playingURL == url ? progress : 0 }
@@ -132,13 +134,20 @@ final class AudioPlayback: NSObject {
             }
             return
         }
-        stop()
+        stop(releasingSession: false)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
-        guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
+        holdsSession = true
+        guard let player = try? AVAudioPlayer(contentsOf: url) else {
+            stop()
+            return
+        }
         player.delegate = self
-        guard player.play() else { return }
+        guard player.play() else {
+            stop()
+            return
+        }
         self.player = player
         playingURL = url
         isPaused = false
@@ -146,7 +155,8 @@ final class AudioPlayback: NSObject {
         startTicker()
     }
 
-    func stop() {
+    /// Stops playing. The audio session is given back too, unless the caller is about to use it itself.
+    func stop(releasingSession: Bool = true) {
         ticker?.cancel()
         ticker = nil
         player?.stop()
@@ -154,6 +164,20 @@ final class AudioPlayback: NSObject {
         playingURL = nil
         isPaused = false
         progress = 0
+        if releasingSession { releaseSession() }
+        holdsSession = false
+    }
+
+    private func releaseSession() {
+        guard holdsSession else { return }
+        let session = AVAudioSession.sharedInstance()
+        // A call, a recording or a video that took the session over since keeps it.
+        guard session.category == .playback, session.mode == .default else { return }
+        do {
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            ExtensionLog.add("audio: couldn't release the session (\(type(of: error)))")
+        }
     }
 
     private func startTicker() {

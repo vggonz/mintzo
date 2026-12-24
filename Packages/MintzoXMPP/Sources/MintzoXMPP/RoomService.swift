@@ -193,7 +193,13 @@ public final class RoomService {
         guard isConnected else { throw RoomError.offline }
         let secret = (password?.isEmpty ?? true) ? nil : password
 
-        let known = try? await store.room(accountId: accountId, jid: room)
+        let known: RoomRecord?
+        do {
+            known = try await store.room(accountId: accountId, jid: room)
+        } catch {
+            log("Could not read a room before joining it: \(error.localizedDescription)")
+            known = nil
+        }
         let previousNickname = transport.roomNickname(of: room)
         update(room) { $0.phase = .joining; $0.nickname = nick }
         // From the moment the request goes out, what the room says about us has to be recognised as ours.
@@ -335,7 +341,11 @@ public final class RoomService {
         update(room) { $0.features = features }
         recipientCache[room] = nil
         onRoomPicture?(room, features.avatarHashes)
-        try? await store.setRoomKind(accountId: accountId, jid: room, features.kind)
+        do {
+            try await store.setRoomKind(accountId: accountId, jid: room, features.kind)
+        } catch {
+            log("Could not save the kind of a room: \(error.localizedDescription)")
+        }
         return true
     }
 
@@ -564,7 +574,11 @@ public final class RoomService {
         let invitee = Martin.JID(target.bareString)
         let current = info(for: room)
         if current.features.isMembersOnly, let affiliation = current.me?.affiliation, affiliation == .owner || affiliation == .admin {
-            try? await Self.makeMember(muc, room: martinRoom, jid: invitee)
+            do {
+                try await Self.makeMember(muc, room: martinRoom, jid: invitee)
+            } catch {
+                log("Could not make the invitee a member first: \(error.localizedDescription)")
+            }
         }
         try await muc.invite(to: martinRoom, invitee: invitee, reason: reason)
     }

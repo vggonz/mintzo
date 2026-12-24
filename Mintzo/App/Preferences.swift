@@ -18,7 +18,7 @@ enum Preferences {
     static var sendsReadMarkers: Bool { bool(readMarkersKey) }
     static var sendsTypingState: Bool { bool(typingStateKey) }
     static var usesOMEMOByDefault: Bool { bool(omemoByDefaultKey) }
-    static var showsNotificationPreviews: Bool { bool(notificationPreviewsKey) }
+    static var showsNotificationPreviews: Bool { bool(notificationPreviewsKey, fallback: false) }
     /// Whether the server may wake this device for new messages while the app is closed.
     static var usesPush: Bool { bool(pushNotificationsKey) }
     /// Off until the user allows it: a contact learns the time zone we are in.
@@ -39,8 +39,8 @@ enum Preferences {
         }
     }
 
-    /// All options default to on, like the clients Mintzo talks to.
-    private static func bool(_ key: String) -> Bool {
-        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    /// The options default to on, like the clients Mintzo talks to, except the ones that name another default.
+    private static func bool(_ key: String, fallback: Bool = true) -> Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
     }
 }

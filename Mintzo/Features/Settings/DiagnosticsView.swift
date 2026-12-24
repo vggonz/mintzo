@@ -13,6 +13,7 @@ struct DiagnosticsView: View {
     @State private var previewLog: [LinkPreviews.Entry] = []
     @State private var connectionLogFile: URL?
     @State private var notificationLogFile: URL?
+    @AppStorage(ExtensionLog.detailedLoggingKey) private var detailedLogging = false
 
     /// How many of the newest log entries the list shows; sharing includes the whole log.
     private static let shownEntries = 40
@@ -39,6 +40,12 @@ struct DiagnosticsView: View {
                 }
             }
 
+            Section {
+                Toggle("Detailed logging", isOn: $detailedLogging)
+            } footer: {
+                Text("Records extra technical detail, such as how messages are laid out and how links are handled, to help find a problem. It is off by default. Shared logs have addresses and server names replaced.")
+            }
+
             if let session {
                 Section {
                     if session.log.isEmpty {
@@ -60,7 +67,7 @@ struct DiagnosticsView: View {
                         if session.log.count > Self.shownEntries {
                             Text("Showing the latest \(Self.shownEntries) of \(session.log.count) events. Sharing includes all of them.")
                         }
-                        Text("Only connection events are recorded, never messages or passwords. The log is kept in memory and starts empty each time the app is opened.")
+                        Text("Connection events, which include contact addresses and server names, but never messages or passwords. The log is kept in memory and starts empty each time the app is opened. Shared files have those addresses and names replaced.")
                     }
                 }
 
@@ -194,13 +201,15 @@ private enum LogExport {
         FileManager.default.temporaryDirectory.appendingPathComponent("LogExports", isDirectory: true)
     }
 
+    /// Everything written is passed through `LogRedactor` first: the logs name contacts, rooms and servers, and what
+    /// leaves the device should not.
     static func write(_ text: String, name: String) -> URL? {
         let stamp = stamp ?? makeStamp()
         self.stamp = stamp
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent("\(name)-\(stamp).txt")
-            try Data(text.utf8).write(to: url, options: .atomic)
+            try Data(LogRedactor.redact(text).utf8).write(to: url, options: .atomic)
             return url
         } catch {
             return nil

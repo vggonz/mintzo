@@ -22,9 +22,6 @@ final class EndpointSelector: DNSSrvResolver, @unchecked Sendable {
         set { lock.withLock { eventHandler = newValue } }
     }
 
-    /// Every address known from the last lookup, in the order they are tried.
-    var knownCandidates: [EndpointCandidate] { lock.withLock { candidates } }
-
     /// Records that the address served last could not be used. Returns whether another one is left to try;
     /// when none is left the round is over and the next attempt starts again from the first address.
     func markCurrentFailed() -> Bool {

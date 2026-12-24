@@ -14,17 +14,29 @@ struct ChatLoaderView: View {
     var kind: ConversationKind = .chat
     let title: String?
     @State private var conversation: Conversation?
+    @State private var failed = false
+    @State private var attempt = 0
 
     var body: some View {
         Group {
             if let conversation {
                 ChatView(model: model, conversation: conversation)
+            } else if failed {
+                ContentUnavailableView {
+                    Label("Something went wrong", systemImage: "exclamationmark.bubble")
+                } actions: {
+                    Button("Try again") { attempt += 1 }
+                }
             } else {
                 ProgressView()
             }
         }
-        .task {
-            conversation = await model.openConversation(jid: jid, title: title, kind: kind)
+        .task(id: attempt) {
+            failed = false
+            let opened = await model.openConversation(jid: jid, title: title, kind: kind)
+            guard !Task.isCancelled else { return }
+            conversation = opened
+            failed = opened == nil
         }
     }
 }

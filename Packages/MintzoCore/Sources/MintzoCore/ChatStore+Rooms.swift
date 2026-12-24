@@ -166,18 +166,6 @@ extension ChatStore {
         }
     }
 
-    /// Archive id of the newest stored message of the conversation, where catching up on a room's history starts.
-    public func newestArchiveId(accountId: Int64, conversationJid: String) async throws -> String? {
-        try await database.writer.read { db in
-            try String.fetchOne(db, sql: """
-                SELECT message.serverId FROM message
-                JOIN conversation ON conversation.id = message.conversationId
-                WHERE conversation.accountId = ? AND conversation.jid = ? AND message.serverId IS NOT NULL
-                ORDER BY message.sentAt DESC, message.id DESC LIMIT 1
-                """, arguments: [accountId, conversationJid])
-        }
-    }
-
     /// Time of the newest stored message, for rooms that have no archive to catch up from.
     public func newestMessageDate(accountId: Int64, conversationJid: String) async throws -> Date? {
         try await database.writer.read { db in

@@ -27,7 +27,7 @@ final class GRDBRosterStore: RosterStore {
         do {
             try store.deleteAllContactsBlocking(accountId: accountId)
         } catch {
-            logger.error("Could not clear contacts: \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not clear contacts: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -35,7 +35,7 @@ final class GRDBRosterStore: RosterStore {
         do {
             return try store.contactsBlocking(accountId: accountId).map(Self.makeItem)
         } catch {
-            logger.error("Could not read contacts: \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not read contacts: \(error.localizedDescription, privacy: .private)")
             return []
         }
     }
@@ -44,7 +44,7 @@ final class GRDBRosterStore: RosterStore {
         do {
             return try store.contactBlocking(accountId: accountId, jid: jid.bareJid.stringValue).map(Self.makeItem)
         } catch {
-            logger.error("Could not read contact: \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not read contact: \(error.localizedDescription, privacy: .private)")
             return nil
         }
     }
@@ -60,7 +60,7 @@ final class GRDBRosterStore: RosterStore {
         do {
             try store.upsertContactBlocking(contact)
         } catch {
-            logger.error("Could not save contact: \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not save contact: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -68,7 +68,7 @@ final class GRDBRosterStore: RosterStore {
         do {
             try store.deleteContactBlocking(accountId: accountId, jid: jid.bareJid.stringValue)
         } catch {
-            logger.error("Could not delete contact: \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not delete contact: \(error.localizedDescription, privacy: .private)")
         }
     }
 

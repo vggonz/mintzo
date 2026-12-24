@@ -107,16 +107,17 @@ struct CallsView: View {
     }
 
     private func delete(_ record: CallRecord) {
-        Task { try? await model.store.deleteCall(accountId: model.accountId, sid: record.sid) }
+        Task { await model.deleteCall(sid: record.sid) }
     }
 
     private func clear() {
-        Task { try? await model.store.clearCalls(accountId: model.accountId) }
+        Task { await model.clearCallHistory() }
     }
 
     private func observe() async {
+        let store = model.store, accountId = model.accountId
         do {
-            for try await list in model.store.callsStream(accountId: model.accountId) {
+            try await StoreObservation.follow({ store.callsStream(accountId: accountId) }) { list in
                 records = list
             }
         } catch {}

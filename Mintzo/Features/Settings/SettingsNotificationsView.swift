@@ -6,7 +6,7 @@ struct SettingsNotificationsView: View {
     let model: AppModel
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(Preferences.notificationPreviewsKey) private var showsPreviews = true
+    @AppStorage(Preferences.notificationPreviewsKey) private var showsPreviews = false
     @AppStorage(Preferences.pushNotificationsKey) private var usesPush = true
     @State private var alertsDenied = false
     @State private var refreshDenied = false

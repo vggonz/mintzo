@@ -326,7 +326,7 @@ struct ChatListView: View {
             do {
                 try await rooms.decline(invitation)
             } catch {
-                model.errorMessage = error.localizedDescription
+                model.errorMessage = groupErrorText(error)
             }
         }
     }
@@ -351,7 +351,7 @@ struct ChatListView: View {
     /// Acts on an `xmpp:` link. Opening a chat sends nothing, so it needs no question; the rest asks first.
     private func handle(_ incoming: IncomingLink) {
         let outcome = LinkRouter.outcome(for: incoming, model: model)
-        ExtensionLog.add("links: \(LinkRouter.logName(of: outcome))")
+        ExtensionLog.detail("links: \(LinkRouter.logName(of: outcome))")
         let hadScreens = sheet != nil || fingerprintCheck != nil || !path.isEmpty
         sheet = nil
         fingerprintCheck = nil
@@ -370,7 +370,7 @@ struct ChatListView: View {
         case .openChat(let jid, let kind):
             open(jid, kind: kind)
         case .join(let address, let password):
-            ExtensionLog.add("links: join preset address=\(address.count) password=\(password.count)")
+            ExtensionLog.detail("links: join preset address=\(address.count) password=\(password.count)")
             sheet = .joinGroup(JoinPreset(address: address, password: password))
         case .confirmAdd(let jid, let name):
             addRequest = AddContactRequest(jid: jid, name: name)

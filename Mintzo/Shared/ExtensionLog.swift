@@ -3,8 +3,21 @@ import Foundation
 /// What the app's extensions report about their runs, one line per event, for Settings → Diagnostics. The file
 /// is capped so it never grows without bound; it never holds message text.
 enum ExtensionLog {
+    /// The Diagnostics switch for `detail` lines.
+    static let detailedLoggingKey = "detailedLogging"
+
     private static let maxBytes = 24_000
     private static let lock = NSLock()
+
+    /// Whether the user switched on detailed logging in Diagnostics (off by default).
+    static var isDetailed: Bool { UserDefaults.standard.bool(forKey: detailedLoggingKey) }
+
+    /// A line for tracing a layout or link problem. It is recorded only while detailed logging is on, and the text is
+    /// not even built otherwise.
+    static func detail(_ line: @autoclosure () -> String) {
+        guard isDetailed else { return }
+        add(line())
+    }
 
     static func add(_ line: String) {
         lock.withLock {

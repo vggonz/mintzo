@@ -50,7 +50,6 @@ struct LinkedText: View {
             result[range].link = link.url
             result[range].underlineStyle = .single
         }
-        LinkDiagnostics.record(text)
         return result
     }
 
@@ -75,19 +74,4 @@ private enum AttributedCache {
         cache.countLimit = 400
         return cache
     }()
-}
-
-/// Writes to Settings → Diagnostics why a message that has an `xmpp:` or `mailto:` address didn't get a link. The line
-/// describes the address (its length, the step that gave up, its shape and any unusual characters), never the message.
-/// Each message is reported once, up to a small number per run.
-private enum LinkDiagnostics {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var reported: Set<Int> = []
-    private static let limit = 50
-
-    static func record(_ text: String) {
-        guard let line = MessageText.xmppLinkDiagnosis(in: text) else { return }
-        let isNew = lock.withLock { reported.count < limit && reported.insert(text.hashValue).inserted }
-        if isNew { ExtensionLog.add("links: " + line) }
-    }
 }

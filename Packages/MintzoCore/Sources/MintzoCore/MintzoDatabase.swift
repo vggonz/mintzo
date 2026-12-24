@@ -395,6 +395,13 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v19_message_occupant") { db in
+            // The room's pseudonym of whoever wrote a room message (XEP-0421), to tell who may retract or correct it.
+            try db.alter(table: "message") { t in
+                t.add(column: "occupantId", .text)
+            }
+        }
+
         return migrator
     }
 }

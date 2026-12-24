@@ -190,8 +190,16 @@ final class MintzoSignalStorage: SignalStorage {
 
     override func regenerateKeys(wipe: Bool = false) -> Bool {
         guard let context = signalContext else { return false }
-        if wipe { keys.wipe() }
-        guard wipe || identityKeyStore.localRegistrationId() == 0 || identityKeyStore.keyPair() == nil else { return true }
+        if wipe {
+            keys.wipe()
+        } else {
+            // A database that cannot be read must not look like "no identity yet": a new one would orphan every session.
+            do {
+                if try keys.hasOwnIdentity() { return true }
+            } catch {
+                return false
+            }
+        }
         let registrationId = context.generateRegistrationId()
         guard registrationId != 0, let keyPair = SignalIdentityKeyPair.generateKeyPair(context: context) else { return false }
         return identityKeyStore.save(

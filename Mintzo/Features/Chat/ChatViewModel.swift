@@ -157,9 +157,9 @@ final class ChatViewModel {
     func observe() async {
         guard let conversationId = conversation.id else { return }
         do {
-            for try await rows in model.store.messageRowsStream(
-                conversationId: conversationId, limit: visibleLimit, myKey: model.myJid)
-            {
+            try await StoreObservation.follow({
+                model.store.messageRowsStream(conversationId: conversationId, limit: visibleLimit, myKey: model.myJid)
+            }) { rows in
                 loadedRows = rows.count
                 if !hasResolvedUnread, !rows.isEmpty {
                     hasResolvedUnread = true
@@ -266,14 +266,14 @@ final class ChatViewModel {
     /// quote of a reply whose message is not known by id (`source` says which, for the log). Nothing happens when
     /// that message can't be found; the diagnostics log says how it was looked for, never what the quote said.
     func revealQuote(_ quote: String, inMessage messageId: Int64, source: String = "quote") async {
-        let shape = QuoteResolver.shape(of: quote)
         do {
             let lookup = try await model.store.lookUpQuote(messageId: messageId, quote: quote)
-            ExtensionLog.add("quotes: \(source) tap \(shape) -> \(lookup.summary)")
+            ExtensionLog.detail("quotes: \(source) tap \(QuoteResolver.shape(of: quote)) -> \(lookup.summary)")
             guard let original = lookup.messageId else { return }
             await reveal(messageId: original)
         } catch {
-            ExtensionLog.add("quotes: \(source) tap \(shape) -> lookup failed (\(type(of: error)))")
+            ExtensionLog.detail(
+                "quotes: \(source) tap \(QuoteResolver.shape(of: quote)) -> lookup failed (\(type(of: error)))")
         }
     }
 

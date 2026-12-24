@@ -23,10 +23,9 @@ final class AvatarStore {
 
     func start(store: ChatStore, accountId: Int64) {
         guard task == nil, let files else { return }
-        let stream = store.avatarsStream(accountId: accountId)
         task = Task { [weak self] in
             do {
-                for try await records in stream {
+                try await StoreObservation.follow({ store.avatarsStream(accountId: accountId) }) { records in
                     guard let self else { return }
                     await apply(records, files: files)
                 }

@@ -158,12 +158,21 @@ extension ChatStore {
 
     /// Archive id of the oldest stored message of the conversation, where "earlier history" paging starts.
     public func oldestArchiveId(accountId: Int64, conversationJid: String) async throws -> String? {
+        try await archiveId(accountId: accountId, conversationJid: conversationJid, newest: false)
+    }
+
+    /// Archive id of the newest stored message of the conversation, where catching up on a room's history starts.
+    public func newestArchiveId(accountId: Int64, conversationJid: String) async throws -> String? {
+        try await archiveId(accountId: accountId, conversationJid: conversationJid, newest: true)
+    }
+
+    private func archiveId(accountId: Int64, conversationJid: String, newest: Bool) async throws -> String? {
         try await database.writer.read { db in
             try String.fetchOne(db, sql: """
                 SELECT message.serverId FROM message
                 JOIN conversation ON conversation.id = message.conversationId
                 WHERE conversation.accountId = ? AND conversation.jid = ? AND message.serverId IS NOT NULL
-                ORDER BY message.sentAt, message.id LIMIT 1
+                ORDER BY \(newest ? "message.sentAt DESC, message.id DESC" : "message.sentAt, message.id") LIMIT 1
                 """, arguments: [accountId, conversationJid])
         }
     }

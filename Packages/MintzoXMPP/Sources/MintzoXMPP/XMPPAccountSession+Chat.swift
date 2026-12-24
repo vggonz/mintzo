@@ -150,7 +150,11 @@ extension XMPPAccountSession {
             // We asked to see them first, so this is the other half of the same wish.
             if let contact = try? await store.contact(accountId: accountId, jid: jid),
                 contact.ask || contact.subscription.receivesPresence {
-                try? await client.module(.presence).subscribed(by: Martin.JID(jid))
+                do {
+                    try await client.module(.presence).subscribed(by: Martin.JID(jid))
+                } catch {
+                    record("Could not accept a contact's request to see us: \(error.localizedDescription)")
+                }
                 return
             }
             if !subscriptionRequests.contains(jid) { subscriptionRequests.append(jid) }

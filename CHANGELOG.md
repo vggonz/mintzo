@@ -64,9 +64,16 @@ All notable changes to this project are documented in this file. The format foll
 - A dark and a tinted variant of the app icon for the iOS home screen. `scripts/make-icon.py` generates the three.
 - A "New messages" separator in a chat, before the first message that was unread when the chat was opened. It stays
   while the chat is open; messages that arrive meanwhile do not get one.
+- Privacy manifests (`PrivacyInfo.xcprivacy`) for the app and its two extensions: no tracking and no collected data;
+  the reasons for the `UserDefaults` and file-date APIs the app uses.
+- A group invitation shows the domain of the room it comes from under the room's name.
 
 ### Changed
 
+- Settings → Diagnostics has a "Detailed logging" switch, off by default, that turns on the extra technical lines used to
+  look into layout and link problems; the logs shared from there have contact addresses and server names replaced by
+  placeholders, and the screen says what the connection log contains.
+- In a conversation with encryption on, a message received in the clear is marked "Not encrypted".
 - A chat opens positioned on its oldest unread message, without a scroll animation, instead of at the end.
 - In the information of a group, "Mute" and "Leave group" come before the list of participants.
 - Tapping a quote goes to the original message. This covers replies and the quotes that other clients write as `>`
@@ -88,14 +95,29 @@ All notable changes to this project are documented in this file. The format foll
   still held in the shared container (the outbox and OMEMO locks) is now let go of when the grace period ends or the time
   runs out, a flush of the outbox stops when its lock was taken away, and the extension log records when that happened
   (`suspend:` line) so the cause can be confirmed.
+- The chat, the conversation list, the avatars and the call history stop updating, and the chat showed an error window,
+  when iOS interrupted the database while the app was in the background; they now pick up again when the app returns.
+  Deleting a call or clearing the call history no longer fails silently.
+- Messages sent in quick succession to one conversation could be queued out of order, and a message that could not be
+  queued was still handed on to the sender; they are now queued one at a time, in the order they were sent, and a
+  failure stops there. A contact is only forgotten by Siri suggestions when it was really removed.
+- One message that cannot be sent no longer holds back every message behind it in the outbox: it is tried again later,
+  and after five minutes it is marked as not sent. A failed archive catch-up is tried again (after 10, 30 and 90
+  seconds), and a second sign-in started while one is running is refused instead of overwriting it.
+- A very unusual address could crash the app when its bare form was built.
+- A chat that cannot be opened shows a message with a "Try again" button instead of an endless spinner; the accuracy of a
+  shared location is written with the units of the user's region; the audio session is released after a voice note.
+- A storage failure at start-up and a failed refusal of a group invitation are worded for people instead of showing the
+  raw system text.
+- Every `try?` that hid a failure in the message transport and in the rooms now leaves a line in the connection log.
 - The tab bar took about half a second to appear when going back from a chat. It is now drawn by Mintzo at the bottom
   of the main screen of each tab, as a floating capsule like the one iOS draws, instead of by the system: the chat opens
   over it and, going back (also with a slow swipe), the bar is already there, behind the chat. Every screen opened from
   a main screen (a chat, the pages of Settings) covers the bar, and the bar steps aside while the search field of Chats
   or Contacts is in use.
 - Opening an `xmpp:…?join` link showed the join window with nothing filled in. The window now starts with the address and
-  password of the link (and the suggested nickname) instead of filling them in after it appears; the diagnostics log
-  records, as lengths only, what the sheet was given and what it showed.
+  password of the link (and the suggested nickname) instead of filling them in after it appears; with Detailed logging
+  on, the diagnostics log records, as lengths only, what the sheet was given and what it showed.
 - Links inside a fenced code block (```) were not clickable; they are now, and the code stays as written. Links inside
   `` `monospace` `` spans are covered by tests.
 - A chat that opens with a very long message could show a white window or stay blank until a scroll gesture. The message
@@ -103,20 +125,20 @@ All notable changes to this project are documented in this file. The format foll
   that are built only as they come near the window, instead of one view thousands of points tall. After the chat opens,
   nothing scrolls it except to keep it at its end: scrolling when the content moved, or by a point to make the text
   paint, threw the conversation to the start of the message or left it undrawn. Styling now covers all of a very long
-  text, the work done on every redraw is cached, and the quoted text of a reply is bounded. Where a chat with a long
-  message ends up, how its content moves and how many pieces are on screen are written to the diagnostics log (numbers
-  only) to follow up if it still shows blank.
+  text, the work done on every redraw is cached, and the quoted text of a reply is bounded. With Detailed logging on,
+  where a chat with a long message ends up, how its content moves and how many pieces are on screen are written to the
+  diagnostics log (numbers only) to follow up if it still shows blank.
 - The scroll position of a chat was measured without the space the message field takes, so a chat at its end looked
   90 points past it, as if it had scrolled beyond the end, and the logic that keeps the end in view scrolled again after
   every layout change. That could leave empty space under the last message while rows were still being measured. Where
   a chat is placed, its jumps of content, the empty space under the last message and every scroll to the end, with the
-  reason, are now written to the diagnostics log for any chat (numbers only).
+  reason, are written to the diagnostics log (numbers only) while Detailed logging is on.
 - The chat header could end up aligned to the left. The title is no longer stretched to fill the bar; it keeps its own size
   (with a little room at each side to tap it), so the bar centres it.
 - In a reply, the text under the quote started half-way across the bubble when it was narrower than the quote (more so
   when the quote was a long link). The content of a bubble that has a reply quote now lines up on the leading edge under
-  it, and only the time stays on the trailing one; the width of the bubble does not change. The widths of the quote, the
-  text and the bubble of a reply are written to the diagnostics log (numbers only) to follow up if it still looks off.
+  it, and only the time stays on the trailing one; the width of the bubble does not change. With Detailed logging on, the
+  widths of the quote, the text and the bubble of a reply are written to the diagnostics log (numbers only).
 - The share extension said "Nothing to share" for text it could not read. It now tries every representation the system
   offers (and the text the host app gives along with the item), and each failure is written to the extension log without
   the content.
@@ -137,8 +159,8 @@ All notable changes to this project are documented in this file. The format foll
   compared ignoring "…", "..." and quotation marks around it, accents, typographic quotes and dashes, no-break spaces
   and invisible characters, and as a last resort ignoring punctuation; when the 500 latest messages do not have it, the
   whole conversation is searched through the full-text index. The quote of a reply whose message is not known by id is
-  looked up by its text too. Each tap writes a line to the diagnostics log (size and kind of the quote, and how it was
-  looked up, never what it said).
+  looked up by its text too. With Detailed logging on, each tap writes a line to the diagnostics log (size and kind of the
+  quote, and how it was looked up, never what it said).
 - Blue text and icons were hard to read in dark mode (buttons such as "Choose from Contacts", suggested contacts, links,
   toolbar buttons). The accent color has a lighter variant for dark mode, with at least 6:1 contrast on the dark
   backgrounds. Backgrounds that carry white text (outgoing bubbles, unread badges, prominent buttons) keep the darker
@@ -171,8 +193,25 @@ All notable changes to this project are documented in this file. The format foll
 - `xmpp:` links in chats are shown and tapped in more places: inside quotes (written as `>` lines and the box of a
   reply), in `/me` actions, when they follow text without a space (as in `room:xmpp:…` or `[room](xmpp:…)`) and when
   the address carries invisible formatting characters or a soft hyphen. Tapping one while another chat is open now
-  works, and so does opening a chat from a notification while a chat is open. When a message with an `xmpp:` address
-  still gets no link, a `links:` line in Settings → Diagnostics → Extensions describes the address (its length and any
-  unusual characters, never the message).
+  works, and so does opening a chat from a notification while a chat is open.
+
+### Security
+
+- Notification previews (the decrypted text of a message on the lock screen) are now off until the user turns them on.
+- Room messages remember the occupant id the room gives their sender, and a retraction or a correction from a room
+  member is accepted only from the same occupant, not from anyone who took over the nickname.
+- The device's own OMEMO identity can no longer be replaced by a second one: it is created only when absent, and a
+  database that cannot be read is no longer taken for "no identity yet". A new device on the user's own account is
+  trusted at first sight only while none of the account's devices has been verified, as for contacts.
+- The share extension refuses files that live inside the app's own container.
+- A file link in a message is no longer downloaded when it points to a private, local or numeric address (the account's
+  own domain is always allowed) or carries credentials, and an encrypted upload is limited to 25 MB.
+- A failed sign-in no longer runs the extra network probes (DNS, TCP and a TLS test that accepted any certificate).
+- The connection log is written to the system log as private, and the logs shared from Settings → Diagnostics have
+  addresses, hostnames and links replaced by placeholders.
+- Release builds: GitHub Actions are pinned to a commit, the Apple intermediate certificates are checked against a
+  known hash, the signing key is no longer pre-authorised for `security`, the package plug-in and macro validation
+  skips are gone, the shared build cache is only read when its key matches exactly, GRDB is pinned to an exact version
+  and the signing identity is no longer printed in the logs. `SECURITY.md` describes the threat model and its limits.
 
 [Unreleased]: https://github.com/vggonz/mintzo/commits/main

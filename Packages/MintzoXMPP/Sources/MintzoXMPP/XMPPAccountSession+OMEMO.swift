@@ -21,7 +21,11 @@ extension XMPPAccountSession {
         let peerStatus = await omemoStatus(of: jid)
         if peerStatus == .available {
             _ = await omemo.waitUntilReady(timeout: 5)
-            _ = try? await store.enableOMEMOIfUndecided(conversationId: conversationId)
+            do {
+                _ = try await store.enableOMEMOIfUndecided(conversationId: conversationId)
+            } catch {
+                record("Could not switch encryption on for a chat: \(error.localizedDescription)")
+            }
         }
         return peerStatus
     }
@@ -44,7 +48,11 @@ extension XMPPAccountSession {
         let support = rooms.encryptionSupport(of: room)
         if support == .available {
             _ = await omemo.waitUntilReady(timeout: 5)
-            _ = try? await store.enableOMEMOIfUndecided(conversationId: conversationId, includingGroups: true)
+            do {
+                _ = try await store.enableOMEMOIfUndecided(conversationId: conversationId, includingGroups: true)
+            } catch {
+                record("Could not switch encryption on for a group: \(error.localizedDescription)")
+            }
         }
         return support
     }

@@ -18,7 +18,7 @@ struct UploadFailure: Error {
 
 /// Why a file could not be fetched.
 public enum FileDownloadError: Error, Sendable, Equatable {
-    /// The link is not an HTTPS address.
+    /// The link is not an HTTPS address, or leads to a private network address.
     case invalidLink
     case tooLarge
     /// The server no longer has the file.
@@ -38,8 +38,11 @@ struct UploadedFile: Sendable {
 /// `aesgcm://` ones (OMEMO Media Sharing, the format common clients use).
 @MainActor
 final class FileTransfer {
-    /// The biggest file handled. Encryption and decryption work in memory.
+    /// The biggest file handled. Decryption works in memory.
     static let maxBytes: Int64 = 100 * 1024 * 1024
+    /// The biggest file uploaded encrypted: it is read and encrypted entirely in memory, which a share extension or
+    /// a phone under memory pressure cannot afford for 100 MB.
+    static let maxEncryptedUploadBytes: Int64 = 25 * 1024 * 1024
 
     private let client: XMPPClient
     private let files: AttachmentFiles
@@ -78,7 +81,9 @@ final class FileTransfer {
             throw UploadFailure.permanent(SendErrorCode.uploadFileMissing)
         }
         let overhead = encrypted ? Int64(AESGCM.tagLength) : 0
-        guard size + overhead <= Self.maxBytes else { throw UploadFailure.permanent(SendErrorCode.uploadTooLarge) }
+        guard size + overhead <= (encrypted ? Self.maxEncryptedUploadBytes : Self.maxBytes) else {
+            throw UploadFailure.permanent(SendErrorCode.uploadTooLarge)
+        }
 
         let component = try await uploadComponent()
         guard size + overhead <= Int64(component.maxSize) else { throw UploadFailure.permanent(SendErrorCode.uploadTooLarge) }
@@ -208,7 +213,7 @@ final class FileTransfer {
 
     /// Fetches a shared file and stores it on this device, decrypted. Returns the name of the stored file.
     func download(_ attachment: Attachment, maxBytes: Int64) async throws -> String {
-        guard AttachmentLinks.isHTTPS(attachment.url), let url = URL(string: attachment.url) else {
+        guard AttachmentLinks.isHTTPS(attachment.url), let url = URL(string: attachment.url), isAllowedHost(of: url) else {
             throw FileDownloadError.invalidLink
         }
         let limit = min(maxBytes, Self.maxBytes)
@@ -252,6 +257,15 @@ final class FileTransfer {
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
         return name
+    }
+
+    /// A sender chooses the link, so it must not lead the device to a private network address or a bare IP. Our own
+    /// server's domain is trusted as it is, which keeps a server on a local network working. Redirects stay on the
+    /// same host (see `GuardedDownloader`), so checking the first host is enough.
+    private func isAllowedHost(of url: URL) -> Bool {
+        guard url.user == nil, url.password == nil, let host = url.host?.lowercased() else { return false }
+        let domain = client.userBareJid.domain.lowercased()
+        return (!domain.isEmpty && (host == domain || host.hasSuffix("." + domain))) || LinkPreviewPolicy.isSafeHost(host)
     }
 
     private nonisolated static func decrypt(fileAt url: URL, secret: Data) throws -> Data {

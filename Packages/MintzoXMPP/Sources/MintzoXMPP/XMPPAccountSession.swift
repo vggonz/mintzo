@@ -226,6 +226,8 @@ public final class XMPPAccountSession {
     /// Connects once and reports the outcome without retrying, for the sign-in screen.
     /// Automatic reconnection is enabled only after a successful connection.
     public func signIn() async -> ConnectionFailure? {
+        // A second call would overwrite the first continuation, which would then never resume.
+        guard signInContinuation == nil else { return .other("The connection is busy") }
         wantsConnection = true
         reconnectEnabled = false
         isSuspended = false
@@ -234,7 +236,6 @@ public final class XMPPAccountSession {
             signInContinuation = continuation
             if !beginConnect() { resolveSignIn(.other("The connection is busy")) }
         }
-        if let failure, failure.isTransportFailure { await runNetworkDiagnostics() }
         reconnectEnabled = failure == nil
         return failure
     }
@@ -484,37 +485,6 @@ public final class XMPPAccountSession {
         }
     }
 
-    /// Records what the network offers and whether each candidate address answers, to explain a failed connection.
-    private func runNetworkDiagnostics() async {
-        record("Network: \(NetworkProbe.describe(pathMonitor.currentPath))")
-        let candidates = endpoints.knownCandidates.isEmpty
-            ? EndpointPlanner.candidates(domain: BareJID(jid).domain, records: [])
-            : endpoints.knownCandidates
-        var uniqueHosts: [String] = []
-        for candidate in candidates where !uniqueHosts.contains(candidate.host) { uniqueHosts.append(candidate.host) }
-        let hosts = uniqueHosts
-
-        let lines = await withTaskGroup(of: (Int, String).self) { group in
-            for (index, host) in hosts.enumerated() {
-                group.addTask { (index, "DNS \(host): \(await NetworkProbe.addresses(of: host))") }
-            }
-            for (index, candidate) in candidates.enumerated() {
-                group.addTask {
-                    (hosts.count + index, "TCP \(candidate.label): \(await NetworkProbe.tcp(host: candidate.host, port: candidate.port))")
-                }
-            }
-            var collected: [(Int, String)] = []
-            for await line in group { collected.append(line) }
-            return collected.sorted { $0.0 < $1.0 }.map(\.1)
-        }
-        lines.forEach(record)
-
-        // Every stage that could break between a reachable port and a working session, each through a different API.
-        if let host = hosts.first {
-            for line in await TLSLab.run(host: host, domain: BareJID(jid).domain) { record(line) }
-        }
-    }
-
     /// The connection log as plain text, for sharing.
     public var logText: String {
         let lines = log.map { "\($0.date.formatted(.iso8601)) \($0.text)" }
@@ -610,7 +580,7 @@ public final class XMPPAccountSession {
     // MARK: Helpers
 
     func record(_ text: String) {
-        logger.info("\(text, privacy: .public)")
+        logger.info("\(text, privacy: .private)")
         log.append(LogEntry(date: Date(), text: text))
         if log.count > 300 { log.removeFirst(log.count - 300) }
     }

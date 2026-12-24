@@ -12,6 +12,8 @@ struct MessageBubbleView: View {
     var peerName = ""
     var peerJid = ""
     var myJid = ""
+    /// Whether encryption is switched on for the conversation, so that a message in the clear can be marked.
+    var conversationIsEncrypted = false
     var allowsReactions = true
     /// The emojis offered in the long-press menu.
     var reactionEmojis = ReactionPalette.defaultEmojis
@@ -39,6 +41,13 @@ struct MessageBubbleView: View {
     private var hasReplyQuote: Bool { row.replyTo != nil && !message.isRetracted }
     private var isOutgoing: Bool { message.direction == .outgoing }
     private var showsAvatar: Bool { item.position == .last || item.position == .single }
+    /// Whether a message arrived in the clear although the conversation is encrypted; the missing lock is easy to
+    /// miss, so it is said in words. Outgoing messages are not marked: the user chose how they were sent.
+    private var isUnencryptedInEncryptedChat: Bool {
+        conversationIsEncrypted && !isOutgoing && !message.isEncrypted && !message.isRetracted
+    }
+    /// Reply bubbles report their widths to the diagnostics log, but only while detailed logging is on.
+    private var probesReplyLayout: Bool { hasReplyQuote && ExtensionLog.isDetailed }
     /// Who performs a "/me" action (XEP-0245).
     private var actionAuthor: String {
         if isOutgoing { return String(localized: "You") }
@@ -115,7 +124,7 @@ struct MessageBubbleView: View {
                     context: context, isOutgoing: isOutgoing, authorName: quoteAuthorName, onTap: onShowReplied,
                     onTapText: onShowRepliedText)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .probeWidth(if: hasReplyQuote) { layoutProbe.note(.quote, $0) }
+                    .probeWidth(if: probesReplyLayout) { layoutProbe.note(.quote, $0) }
             }
             ForEach(row.attachments) { attachment in
                 AttachmentPreviewView(
@@ -143,7 +152,7 @@ struct MessageBubbleView: View {
                         LinkPreviewCard(url: cardURL, isOutgoing: isOutgoing, previews: linkPreviews, model: linkPreview)
                     }
                 }
-                .probeWidth(if: hasReplyQuote) { layoutProbe.note(.body, $0, chars: message.body.utf8.count) }
+                .probeWidth(if: probesReplyLayout) { layoutProbe.note(.body, $0, chars: message.body.utf8.count) }
             }
             if hasReplyQuote {
                 footer.frame(maxWidth: .infinity, alignment: .trailing)
@@ -151,7 +160,7 @@ struct MessageBubbleView: View {
                 footer
             }
         }
-        .probeWidth(if: hasReplyQuote) { layoutProbe.note(.bubble, $0) }
+        .probeWidth(if: probesReplyLayout) { layoutProbe.note(.bubble, $0) }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .foregroundStyle(isOutgoing ? Color.white : Color.primary)
@@ -216,7 +225,12 @@ struct MessageBubbleView: View {
             }
             HStack(spacing: 3) {
                 if message.editedAt != nil { Text("edited") }
-                if message.isEncrypted { Image(systemName: "lock.fill") }
+                if message.isEncrypted {
+                    Image(systemName: "lock.fill")
+                } else if isUnencryptedInEncryptedChat {
+                    Image(systemName: "lock.open").accessibilityHidden(true)
+                    Text("Not encrypted")
+                }
                 Text(message.sentAt, format: .dateTime.hour().minute())
                 if isOutgoing { StatusIcon(status: message.status) }
             }
@@ -270,7 +284,7 @@ extension View {
 
 /// Collects the widths of the parts of a reply bubble (its quote, its text and the whole content) and writes them to
 /// Settings → Diagnostics once all three are known, to show why the text under a quote starts where it does. Numbers
-/// only, each distinct line once, up to a small number per run.
+/// only, each distinct line once, up to a small number per run. It is only used while detailed logging is on.
 private final class ReplyLayoutProbe {
     enum Part: Int { case quote, body, bubble }
 
@@ -289,6 +303,6 @@ private final class ReplyLayoutProbe {
         else { return }
         let line = "layout: reply bubble=\(bubble) quote=\(quote) body=\(body) chars=\(characters)"
         let isNew = Self.lock.withLock { Self.reported.count < Self.limit && Self.reported.insert(line).inserted }
-        if isNew { ExtensionLog.add(line) }
+        if isNew { ExtensionLog.detail(line) }
     }
 }

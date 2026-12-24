@@ -190,19 +190,24 @@ extension ChatStore {
 
     /// Applies a retraction announced by the sender of a message or, with `senderJid == nil`, by a room's moderator.
     /// `targetId` is the id the sender gave the message, or the one the room assigned (always so for moderation).
+    /// In a room, a sender known by an `OccupantKey` may take back only what carries that same occupant id; anybody
+    /// known only by nickname may take back only messages stored without one, as a nickname can be taken over.
     public func applyRetraction(
         accountId: Int64, conversationJid: String, targetId: String, senderJid: String?
     ) async throws -> RetractionResult {
         try await database.writer.write { db in
             let message: Message?
             if let senderJid {
+                let occupantId = OccupantKey.id(in: senderJid)
                 message = try Message.fetchOne(db, sql: """
                     SELECT message.* FROM message
                     JOIN conversation ON conversation.id = message.conversationId
-                    WHERE conversation.accountId = ? AND conversation.jid = ? AND message.senderJid = ?
+                    WHERE conversation.accountId = ? AND conversation.jid = ?
                       AND (message.stanzaId = ? OR message.serverId = ?)
+                      AND (CASE WHEN ? IS NOT NULL THEN message.occupantId = ?
+                                ELSE message.senderJid = ? AND message.occupantId IS NULL END)
                     ORDER BY message.id DESC LIMIT 1
-                    """, arguments: [accountId, conversationJid, senderJid, targetId, targetId])
+                    """, arguments: [accountId, conversationJid, targetId, targetId, occupantId, occupantId, senderJid])
             } else {
                 message = try Message.fetchOne(db, sql: """
                     SELECT message.* FROM message
@@ -258,6 +263,8 @@ extension ChatStore {
                     && Column("senderJid") == incoming.senderJid
                     && Column("direction") == incoming.direction)
             .fetchOne(db),
+            // The nickname alone does not say who wrote a room message that the room labelled with an occupant id.
+            original.occupantId == nil || original.occupantId == incoming.occupantId,
             let id = original.id,
             try Attachment.filter(Column("messageId") == id).fetchCount(db) == 0
         else { return nil }

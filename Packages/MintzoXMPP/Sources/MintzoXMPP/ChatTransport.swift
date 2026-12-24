@@ -95,6 +95,8 @@ final class ChatTransport {
     @ObservationIgnored private let omemo: OMEMOService?
     @ObservationIgnored private let transfer: FileTransfer
     @ObservationIgnored private var uploadAttempts: [String: Int] = [:]
+    /// When each queued message first failed to go out for reasons of its own, by stanza id.
+    @ObservationIgnored private var sendFailingSince: [String: Date] = [:]
     @ObservationIgnored private let interpreter: MessageInterpreter
     @ObservationIgnored var log: @MainActor (String) -> Void = { _ in }
     @ObservationIgnored private let pipeline: AsyncStream<PipelineItem>.Continuation
@@ -113,6 +115,8 @@ final class ChatTransport {
     @ObservationIgnored private var flushRequested = false
     @ObservationIgnored private var isSyncing = false
     @ObservationIgnored private var needsArchiveSync = false
+    @ObservationIgnored private var archiveRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var archiveRetries = 0
     @ObservationIgnored private var loadingEarlier: Set<String> = []
     @ObservationIgnored private var archiveReaders = 0
     /// Our nickname in each room we are in or are joining, by room address. Messages from other rooms are dropped.
@@ -162,6 +166,7 @@ final class ChatTransport {
         pipelineTask?.cancel()
         expiryTask?.cancel()
         flushRetryTask?.cancel()
+        archiveRetryTask?.cancel()
         cancellables.removeAll()
     }
 
@@ -178,6 +183,7 @@ final class ChatTransport {
             joinedRooms.removeAll()
             lastSentState.removeAll()
             needsArchiveSync = true
+            archiveRetries = 0
             sessionStartedAt = Date()
             chatsSynced.removeAll()
             Task { [weak self] in await self?.enableCarbons() }
@@ -190,6 +196,9 @@ final class ChatTransport {
         tracker.removeAll()
         typingJids = []
         expiryTask?.cancel()
+        archiveRetryTask?.cancel()
+        // A failure streak must not span a lost connection, or the first failure after it could give the message up.
+        sendFailingSince.removeAll()
         transfer.connectionLost()
     }
 
@@ -335,8 +344,13 @@ final class ChatTransport {
 
     /// Receipts, markers and typing go only to contacts who may see our presence; anyone else could use them to probe us.
     private func contactCanSeeUs(_ peer: String) async -> Bool {
-        guard let contact = try? await store.contact(accountId: accountId, jid: peer) else { return false }
-        return contact.subscription == .from || contact.subscription == .both
+        do {
+            guard let contact = try await store.contact(accountId: accountId, jid: peer) else { return false }
+            return contact.subscription == .from || contact.subscription == .both
+        } catch {
+            log("Could not read a contact: \(error.localizedDescription)")
+            return false
+        }
     }
 
     private func acknowledge(_ acknowledgement: Acknowledgement) async {
@@ -461,7 +475,17 @@ final class ChatTransport {
                     // The user may have deleted or edited the message while it waited for keys or an upload.
                     guard let body = try await store.pendingBody(messageId: item.message.id ?? 0) else { continue }
                     item.message.body = body
-                    let uncovered = try await messageModule.send(item, members: members)
+                    let uncovered: [String]
+                    do {
+                        uncovered = try await messageModule.send(item, members: members)
+                    } catch let error where !(error is OMEMOSendFailure) && isConnected {
+                        // The connection is fine, so this message alone is in trouble (say, its contact's server does
+                        // not answer): the ones behind it go on instead of waiting.
+                        log("Could not send a message: \(error.localizedDescription)")
+                        await holdBack(item)
+                        continue
+                    }
+                    sendFailingSince[item.message.stanzaId] = nil
                     if item.kind == .chat { lastSentState[item.conversationJid] = .active }
                     if item.kind == .groupchat, item.message.isEncrypted {
                         groupEncryptionGaps?(item.conversationJid, uncovered)
@@ -471,9 +495,7 @@ final class ChatTransport {
                 } catch let failure as OMEMOSendFailure {
                     // Sending can never work as it is; the user decides (retry, or switch encryption off). Later messages go on.
                     log("An encrypted message was not sent: \(failure.code)")
-                    _ = try? await store.updateStatus(
-                        conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .failed,
-                        error: failure.code)
+                    await failMessage(item, code: failure.code)
                 } catch {
                     log("Could not send a message: \(error.localizedDescription)")
                     if item.message.isEncrypted { scheduleFlushRetry() }
@@ -557,9 +579,29 @@ final class ChatTransport {
 
     private static let maxUploadAttempts = 4
 
-    private func failMessage(_ item: OutgoingItem, code: String) async {
-        _ = try? await store.updateStatus(
-            conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .failed, error: code)
+    /// A message that keeps failing for reasons of its own is tried again later, and given up on after a while so the
+    /// user can decide; meanwhile the messages behind it are not held up.
+    private func holdBack(_ item: OutgoingItem) async {
+        let key = item.message.stanzaId
+        let since = sendFailingSince[key] ?? Date()
+        sendFailingSince[key] = since
+        if Date().timeIntervalSince(since) >= Self.sendGiveUpAfter {
+            sendFailingSince[key] = nil
+            await failMessage(item, code: nil)
+        } else {
+            scheduleFlushRetry()
+        }
+    }
+
+    private static let sendGiveUpAfter: TimeInterval = 300
+
+    private func failMessage(_ item: OutgoingItem, code: String?) async {
+        do {
+            _ = try await store.updateStatus(
+                conversationId: item.message.conversationId, stanzaId: item.message.stanzaId, to: .failed, error: code)
+        } catch {
+            log("Could not mark a message as not sent: \(error.localizedDescription)")
+        }
     }
 
     /// Fetches a file somebody shared and keeps it on this device, ready to open.
@@ -634,11 +676,28 @@ final class ChatTransport {
                 try await store.clearArchiveAnchor(accountId: accountId)
                 try await catchUp()
             }
+            archiveRetries = 0
         } catch {
             needsArchiveSync = true
             log("Archive sync failed: \(error.localizedDescription)")
+            scheduleArchiveRetry()
         }
     }
+
+    /// A failed catch-up is tried again a few times, a little later; after that it waits for the next stream.
+    private func scheduleArchiveRetry() {
+        guard isConnected, archiveRetries < Self.archiveRetryDelays.count else { return }
+        let delay = Self.archiveRetryDelays[archiveRetries]
+        archiveRetries += 1
+        archiveRetryTask?.cancel()
+        archiveRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.startArchiveSyncIfReady()
+        }
+    }
+
+    private static let archiveRetryDelays: [TimeInterval] = [10, 30, 90]
 
     private func catchUp() async throws {
         let pageSize = 100

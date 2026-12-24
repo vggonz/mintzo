@@ -129,7 +129,13 @@ public final class ShareSend {
         let conversation = try await store.conversation(accountId: accountId, jid: peer, kind: kind)
         guard conversation.id != nil else { throw Failure.conversationUnavailable }
         var record: RoomRecord?
-        if kind == .groupchat { record = try? await store.room(accountId: accountId, jid: peer) }
+        if kind == .groupchat {
+            do {
+                record = try await store.room(accountId: accountId, jid: peer)
+            } catch {
+                log("Could not read the room before sending: \(error.localizedDescription)")
+            }
+        }
         let route = ShareRoute.route(kind: kind, room: record)
 
         // While the app flushes its own queue nothing is sent from here; the rows still go in, and the app reaches them.
@@ -300,7 +306,11 @@ public final class ShareSend {
                 if isRoom { status = roomSupport } else { status = await omemo.status(of: conversation.jid) }
                 if status == .available, let id = conversation.id {
                     _ = await omemo.waitUntilReady(timeout: 5)
-                    _ = try? await store.enableOMEMOIfUndecided(conversationId: id, includingGroups: isRoom)
+                    do {
+                        _ = try await store.enableOMEMOIfUndecided(conversationId: id, includingGroups: isRoom)
+                    } catch {
+                        log("Could not turn encryption on for a conversation: \(error.localizedDescription)")
+                    }
                 }
                 peer = status
             } else {
@@ -382,7 +392,11 @@ public final class ShareSend {
                 log("The server did not confirm a message; it stays queued")
                 return (sent, failed)
             }
-            _ = try? await store.updateStatus(conversationId: conversationId, stanzaId: row.stanzaId, to: .sent)
+            do {
+                _ = try await store.updateStatus(conversationId: conversationId, stanzaId: row.stanzaId, to: .sent)
+            } catch {
+                log("A sent message could not be marked as sent: \(error.localizedDescription)")
+            }
             sent += 1
             onChange()
         }
@@ -517,6 +531,10 @@ public final class ShareSend {
     }
 
     private func fail(_ row: Row, in conversationId: Int64, code: String?) async {
-        _ = try? await store.updateStatus(conversationId: conversationId, stanzaId: row.stanzaId, to: .failed, error: code)
+        do {
+            _ = try await store.updateStatus(conversationId: conversationId, stanzaId: row.stanzaId, to: .failed, error: code)
+        } catch {
+            log("A message could not be marked as not sent: \(error.localizedDescription)")
+        }
     }
 }

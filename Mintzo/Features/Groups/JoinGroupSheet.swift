@@ -93,7 +93,7 @@ struct JoinGroupSheet: View {
                 if address.isEmpty { address = initialAddress }
                 if password.isEmpty { password = initialPassword }
                 if nickname.isEmpty { nickname = initialNickname ?? model.rooms?.suggestedNickname ?? "" }
-                ExtensionLog.add("links: join sheet shown address=\(address.count) nickname=\(nickname.count)")
+                ExtensionLog.detail("links: join sheet shown address=\(address.count) nickname=\(nickname.count)")
             }
         }
         .interactiveDismissDisabled(isJoining)

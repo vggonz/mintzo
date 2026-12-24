@@ -40,12 +40,21 @@ struct LocationShareSheet: View {
     let onSend: () -> Void
     let onCancel: () -> Void
 
+    /// A length in the unit the reader's region uses (feet and miles instead of metres, for instance).
+    private static func distanceText(meters: Double) -> String {
+        let formatter = MeasurementFormatter()
+        formatter.unitOptions = .naturalScale
+        formatter.unitStyle = .medium
+        formatter.numberFormatter.maximumFractionDigits = 0
+        return formatter.string(from: Measurement(value: meters, unit: UnitLength.meters))
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
                 LocationPreviewView(place: place, size: CGSize(width: 320, height: 240))
                 if let uncertainty = place.uncertainty {
-                    Text("Accurate to about \(Int(uncertainty.rounded())) m")
+                    Text("Accurate to about \(Self.distanceText(meters: uncertainty))")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

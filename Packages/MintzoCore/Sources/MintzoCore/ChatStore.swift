@@ -57,6 +57,8 @@ public struct IncomingMessage: Sendable, Equatable {
     /// The quote of the message answered that the sender put in front of the text (XEP-0428), kept for when that
     /// message is not in the history.
     public var replyQuote: String?
+    /// XEP-0421 `occupant-id` of the sender of a room message. Never set for our own messages.
+    public var occupantId: String?
 
     public init(
         accountId: Int64, conversationJid: String, kind: ConversationKind, stanzaId: String,
@@ -64,7 +66,7 @@ public struct IncomingMessage: Sendable, Equatable {
         direction: MessageDirection, body: String, sentAt: Date, isEncrypted: Bool = false,
         replyToStanzaId: String? = nil, countsAsUnread: Bool = true, isMarkable: Bool = false,
         decryptionFailed: Bool = false, attachments: [AttachmentDraft] = [], replaces: String? = nil,
-        isRetracted: Bool = false, replyQuote: String? = nil
+        isRetracted: Bool = false, replyQuote: String? = nil, occupantId: String? = nil
     ) {
         self.accountId = accountId
         self.conversationJid = conversationJid
@@ -85,6 +87,7 @@ public struct IncomingMessage: Sendable, Equatable {
         self.replaces = replaces
         self.isRetracted = isRetracted
         self.replyQuote = replyQuote
+        self.occupantId = occupantId
     }
 }
 
@@ -332,7 +335,8 @@ public struct ChatStore: Sendable {
                 replyQuote: incoming.replyQuote,
                 isRetracted: incoming.isRetracted,
                 isMarkable: incoming.isMarkable,
-                decryptionFailed: incoming.decryptionFailed
+                decryptionFailed: incoming.decryptionFailed,
+                occupantId: incoming.occupantId
             )
             try message.insert(db)
             for draft in incoming.attachments {
@@ -471,9 +475,9 @@ public struct ChatStore: Sendable {
         }
     }
 
-    public func messageRows(conversationId: Int64, before: Date? = nil, limit: Int = 50, myKey: String) async throws -> [MessageRow] {
+    public func messageRows(conversationId: Int64, limit: Int = 50, myKey: String) async throws -> [MessageRow] {
         try await database.writer.read { db in
-            try Self.fetchMessageRows(db, conversationId: conversationId, before: before, limit: limit, myKey: myKey)
+            try Self.fetchMessageRows(db, conversationId: conversationId, limit: limit, myKey: myKey)
         }
     }
 
@@ -531,10 +535,6 @@ public struct ChatStore: Sendable {
     /// the same conversation, that says what the quote says. Only the latest `lookback` messages are compared first;
     /// when none of them says it, the conversation's full-text index brings up the older messages that have the
     /// quote's words.
-    public func findQuotedMessage(messageId: Int64, quote: String, lookback: Int = 500) async throws -> Int64? {
-        try await lookUpQuote(messageId: messageId, quote: quote, lookback: lookback).messageId
-    }
-
     public func lookUpQuote(
         messageId: Int64, quote: String, lookback: Int = 500, indexedLimit: Int = 200
     ) async throws -> QuoteLookup {
@@ -613,15 +613,12 @@ public struct ChatStore: Sendable {
             return .unknownTarget
         }
 
-        let existing = try ReactionRecord
-            .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
-            .fetchAll(db)
+        let theirs = ReactionRecord.filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
+        let existing = try theirs.fetchAll(db)
         if let newest = existing.map(\.reactedAt).max(), newest > date {
             return .stale
         }
-        try ReactionRecord
-            .filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
-            .deleteAll(db)
+        try theirs.deleteAll(db)
         for emoji in normalized {
             try ReactionRecord(messageId: messageId, senderKey: senderKey, emoji: emoji, reactedAt: date).insert(db)
         }
@@ -663,7 +660,7 @@ public struct ChatStore: Sendable {
 
     public func messageRowsStream(conversationId: Int64, limit: Int = 100, myKey: String) -> AsyncThrowingStream<[MessageRow], Error> {
         let observation = ValueObservation.tracking { db in
-            try Self.fetchMessageRows(db, conversationId: conversationId, before: nil, limit: limit, myKey: myKey)
+            try Self.fetchMessageRows(db, conversationId: conversationId, limit: limit, myKey: myKey)
         }
         return Self.stream(observation, in: database.writer)
     }
@@ -722,11 +719,10 @@ public struct ChatStore: Sendable {
     }
 
     private static func fetchMessageRows(
-        _ db: Database, conversationId: Int64, before: Date?, limit: Int, myKey: String
+        _ db: Database, conversationId: Int64, limit: Int, myKey: String
     ) throws -> [MessageRow] {
-        var request = Message.filter(Column("conversationId") == conversationId)
-        if let before { request = request.filter(Column("sentAt") < before) }
-        let messages = try request.order(Column("sentAt").desc, Column("id").desc).limit(limit).fetchAll(db).reversed()
+        let messages = try Message.filter(Column("conversationId") == conversationId)
+            .order(Column("sentAt").desc, Column("id").desc).limit(limit).fetchAll(db).reversed()
         let ids = messages.compactMap(\.id)
 
         let attachments = Dictionary(grouping: try Attachment.filter(ids.contains(Column("messageId"))).fetchAll(db), by: \.messageId)

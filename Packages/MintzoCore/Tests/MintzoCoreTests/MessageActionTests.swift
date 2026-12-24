@@ -16,12 +16,12 @@ final class MessageActionTests: XCTestCase {
         _ stanzaId: String, body: String = "hello", at offset: TimeInterval = 0, serverId: String? = nil,
         replaces: String? = nil, encrypted: Bool = false, retracted: Bool = false,
         conversation: String = "bob@example.org", kind: ConversationKind = .chat, sender: String = "bob@example.org",
-        attachments: [AttachmentDraft] = []
+        attachments: [AttachmentDraft] = [], occupantId: String? = nil
     ) -> IncomingMessage {
         IncomingMessage(
             accountId: account.id!, conversationJid: conversation, kind: kind, stanzaId: stanzaId, serverId: serverId,
             senderJid: sender, direction: .incoming, body: body, sentAt: t0 + offset, isEncrypted: encrypted,
-            attachments: attachments, replaces: replaces, isRetracted: retracted)
+            attachments: attachments, replaces: replaces, isRetracted: retracted, occupantId: occupantId)
     }
 
     private func sendAndConfirm(_ stanzaId: String, body: String = "mine", serverId: String? = nil) async throws -> Message {
@@ -72,6 +72,39 @@ final class MessageActionTests: XCTestCase {
         let result = try await store.ingest(incoming("m2", body: "forged", at: 5, replaces: "m1", sender: "mallory@example.org"))
         guard case .inserted = result else { return XCTFail("expected inserted") }
         await expect(try await fetch(original.id!).body, "mine")
+    }
+
+    func testATakenOverNicknameCannotCorrectWhatItsPreviousOwnerSaid() async throws {
+        let room = "team@rooms.example.org"
+        let alice = "\(room)/alice"
+        let original = try await store.ingest(incoming(
+            "a1", body: "mine", conversation: room, kind: .groupchat, sender: alice, occupantId: "occ-A")).message
+
+        let forged = try await store.ingest(incoming(
+            "a2", body: "forged", at: 5, replaces: "a1", conversation: room, kind: .groupchat, sender: alice,
+            occupantId: "occ-M"))
+        guard case .inserted = forged else { return XCTFail("expected inserted, got \(forged)") }
+        let noId = try await store.ingest(incoming(
+            "a3", body: "forged again", at: 6, replaces: "a1", conversation: room, kind: .groupchat, sender: alice))
+        guard case .inserted = noId else { return XCTFail("expected inserted, got \(noId)") }
+        await expect(try await fetch(original.id!).body, "mine")
+
+        let genuine = try await store.ingest(incoming(
+            "a4", body: "fixed", at: 7, replaces: "a1", conversation: room, kind: .groupchat, sender: alice,
+            occupantId: "occ-A"))
+        guard case .corrected = genuine else { return XCTFail("expected corrected, got \(genuine)") }
+        await expect(try await fetch(original.id!).body, "fixed")
+    }
+
+    func testACorrectionStillWorksInARoomThatGivesNoOccupantIds() async throws {
+        let room = "team@rooms.example.org"
+        let alice = "\(room)/alice"
+        let original = try await store.ingest(incoming(
+            "a1", body: "helo", conversation: room, kind: .groupchat, sender: alice)).message
+        let result = try await store.ingest(incoming(
+            "a2", body: "hello", at: 5, replaces: "a1", conversation: room, kind: .groupchat, sender: alice))
+        guard case .corrected = result else { return XCTFail("expected corrected, got \(result)") }
+        await expect(try await fetch(original.id!).body, "hello")
     }
 
     func testPlainTextNeverReplacesEncryptedText() async throws {
@@ -231,6 +264,38 @@ final class MessageActionTests: XCTestCase {
         XCTAssertEqual(byNick, .ignored, "a moderator names the id the room assigned, not the one the sender chose")
         let result = try await store.applyRetraction(
             accountId: account.id!, conversationJid: room, targetId: "S1", senderJid: nil)
+        XCTAssertEqual(result, .retracted(messageId: original.id!, removedFiles: []))
+    }
+
+    func testARetractionIsAuthorisedByTheOccupantIdNotByTheNickname() async throws {
+        let room = "team@rooms.example.org"
+        let alice = "\(room)/alice"
+        let original = try await store.ingest(incoming(
+            "a1", serverId: "S1", conversation: room, kind: .groupchat, sender: alice, occupantId: "occ-A")).message
+
+        // Somebody else sat on the nickname after Alice left, with an id of their own or without any.
+        for impostor in [OccupantKey.key(for: "occ-M"), alice] {
+            let result = try await store.applyRetraction(
+                accountId: account.id!, conversationJid: room, targetId: "a1", senderJid: impostor)
+            XCTAssertEqual(result, .ignored, impostor)
+        }
+        await expect(try await fetch(original.id!).isRetracted, false)
+
+        let result = try await store.applyRetraction(
+            accountId: account.id!, conversationJid: room, targetId: "a1", senderJid: OccupantKey.key(for: "occ-A"))
+        XCTAssertEqual(result, .retracted(messageId: original.id!, removedFiles: []))
+    }
+
+    func testARetractionByNicknameStillWorksInARoomThatGivesNoOccupantIds() async throws {
+        let room = "team@rooms.example.org"
+        let alice = "\(room)/alice"
+        let original = try await store.ingest(incoming(
+            "a1", serverId: "S1", conversation: room, kind: .groupchat, sender: alice)).message
+        let byOccupant = try await store.applyRetraction(
+            accountId: account.id!, conversationJid: room, targetId: "a1", senderJid: OccupantKey.key(for: "occ-M"))
+        XCTAssertEqual(byOccupant, .ignored)
+        let result = try await store.applyRetraction(
+            accountId: account.id!, conversationJid: room, targetId: "a1", senderJid: alice)
         XCTAssertEqual(result, .retracted(messageId: original.id!, removedFiles: []))
     }
 

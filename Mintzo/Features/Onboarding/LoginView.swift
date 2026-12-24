@@ -111,7 +111,7 @@ struct LoginView: View {
                     .font(.caption2.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                ShareLink(item: text) {
+                ShareLink(item: LogRedactor.redact(text)) {
                     Label("Share connection log", systemImage: "square.and.arrow.up")
                         .font(.footnote)
                 }
@@ -144,8 +144,8 @@ struct LoginView: View {
             String(localized: "Enter your password.")
         case .connection(let failure):
             failure.userMessage
-        case .storage(let text):
-            String(localized: "Couldn't open the local database: \(text)")
+        case .storage:
+            AppLaunch.storageFailureText
         }
     }
 }

@@ -51,6 +51,87 @@ final class OMEMOStoreTests: XCTestCase {
         XCTAssertEqual(store.identity(name: "me@example.org", deviceId: 2)?.status.trust, .trusted)
     }
 
+    func testNewOwnDeviceNeedsADecisionOnceAnotherOwnDeviceIsVerified() {
+        store.saveOwnIdentity(registrationId: 1, keyPair: Data([1]), publicKey: key1)
+        store.saveIdentity(name: "me@example.org", deviceId: 2, publicKey: key2)
+        store.storeSession(Data([2]), name: "me@example.org", deviceId: 2)
+        store.setTrust(.verified, name: "me@example.org", deviceId: 2)
+
+        store.saveIdentity(name: "me@example.org", deviceId: 3, publicKey: key2 + Data([3]))
+        store.storeSession(Data([3]), name: "me@example.org", deviceId: 3)
+        let added = store.identity(name: "me@example.org", deviceId: 3)
+        XCTAssertEqual(added?.status.trust, .undecided)
+        XCTAssertFalse(added?.status.canReceiveMessages ?? true)
+        XCTAssertEqual(
+            store.sessionDevices(name: "me@example.org", activeAndTrusted: true), [2],
+            "a device that needs a decision gets no copies of what this device sends")
+        XCTAssertEqual(store.identity(name: "me@example.org", deviceId: 1)?.status.trust, .trusted, "this device is untouched")
+
+        store.setTrust(.trusted, name: "me@example.org", deviceId: 3)
+        XCTAssertEqual(store.sessionDevices(name: "me@example.org", activeAndTrusted: true), [2, 3])
+    }
+
+    func testInactiveVerifiedOwnDeviceStillCountsAsVerified() {
+        store.saveIdentity(name: "me@example.org", deviceId: 2, publicKey: key1)
+        store.setTrust(.verified, name: "me@example.org", deviceId: 2)
+        store.setActive(false, name: "me@example.org", deviceId: 2)
+        store.saveIdentity(name: "me@example.org", deviceId: 3, publicKey: key2)
+        XCTAssertEqual(store.identity(name: "me@example.org", deviceId: 3)?.status.trust, .undecided)
+    }
+
+    func testStoredOwnIdentityIsNeverReplaced() {
+        XCTAssertTrue(store.saveOwnIdentity(registrationId: 4242, keyPair: Data([1, 2, 3]), publicKey: key1))
+        XCTAssertTrue(store.saveOwnIdentity(registrationId: 4242, keyPair: Data([1, 2, 3]), publicKey: key1), "saving it again is fine")
+
+        XCTAssertFalse(store.saveOwnIdentity(registrationId: 7, keyPair: Data([9, 9]), publicKey: key2))
+        XCTAssertEqual(store.registrationId(), 4242)
+        XCTAssertEqual(store.identityKeyPair(), Data([1, 2, 3]))
+        XCTAssertEqual(store.identity(name: "me@example.org", deviceId: 4242)?.publicKey, key1)
+        XCTAssertNil(store.identity(name: "me@example.org", deviceId: 7))
+        XCTAssertEqual((try? store.hasOwnIdentity()), true)
+    }
+
+    func testWipingAllowsANewOwnIdentity() {
+        store.saveOwnIdentity(registrationId: 4242, keyPair: Data([1, 2, 3]), publicKey: key1)
+        store.wipe()
+        XCTAssertEqual((try? store.hasOwnIdentity()), false)
+        XCTAssertTrue(store.saveOwnIdentity(registrationId: 7, keyPair: Data([9, 9]), publicKey: key2))
+        XCTAssertEqual(store.registrationId(), 7)
+        XCTAssertEqual(store.identity(name: "me@example.org", deviceId: 7)?.isOwn, true)
+        XCTAssertNil(store.identity(name: "me@example.org", deviceId: 4242))
+    }
+
+    func testUselessStoredIdentityMayBeReplaced() async throws {
+        let accountId = account.id!
+        try await database.writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO omemo_account (accountId, registrationId, identityKeyPair) VALUES (?, 0, ?)",
+                arguments: [accountId, Data()])
+        }
+        XCTAssertEqual((try? store.hasOwnIdentity()), false)
+        XCTAssertTrue(store.saveOwnIdentity(registrationId: 7, keyPair: Data([9]), publicKey: key1))
+        XCTAssertEqual(store.registrationId(), 7)
+    }
+
+    func testDeviceClaimingToBeThisOneDoesNotReplaceItsKey() {
+        store.saveOwnIdentity(registrationId: 1, keyPair: Data([1]), publicKey: key1)
+        XCTAssertTrue(store.saveIdentity(name: "me@example.org", deviceId: 1, publicKey: key1), "the same key is no change")
+        XCTAssertFalse(store.saveIdentity(name: "me@example.org", deviceId: 1, publicKey: key2))
+        let own = store.identity(name: "me@example.org", deviceId: 1)
+        XCTAssertEqual(own?.publicKey, key1)
+        XCTAssertEqual(own?.isOwn, true)
+        XCTAssertEqual(own?.status.trust, .trusted)
+        XCTAssertFalse(store.isTrusted(name: "me@example.org", deviceId: 1, publicKey: key2))
+    }
+
+    func testChangedKeyOfAContactDeviceStaysUndecidedUntilTheUserDecides() {
+        store.saveIdentity(name: "bob@example.org", deviceId: 7, publicKey: key1)
+        XCTAssertTrue(store.saveIdentity(name: "bob@example.org", deviceId: 7, publicKey: key2))
+        let changed = store.identity(name: "bob@example.org", deviceId: 7)
+        XCTAssertEqual(changed?.publicKey, key2)
+        XCTAssertEqual(changed?.status.trust, .undecided)
+    }
+
     func testChangedKeyForKnownDeviceIsNotTrusted() {
         store.saveIdentity(name: "bob@example.org", deviceId: 7, publicKey: key1)
         XCTAssertTrue(store.isTrusted(name: "bob@example.org", deviceId: 7, publicKey: key1))
@@ -181,6 +262,49 @@ final class OMEMOStoreTests: XCTestCase {
         }
         XCTAssertEqual(store.registrationId(), 0)
         XCTAssertFalse(store.containsSession(name: "bob@example.org", deviceId: 1))
+    }
+}
+
+final class OMEMOStoreUnreadableDatabaseTests: XCTestCase {
+    private let key1 = Data([0x05] + [UInt8](repeating: 0xAB, count: 32))
+    private let key2 = Data([0x05] + [UInt8](repeating: 0xCD, count: 32))
+
+    private func makeStore() async throws -> (MintzoDatabase, OMEMOStore) {
+        let database = try MintzoDatabase.inMemory()
+        let account = try await ChatStore(database: database).upsertAccount(jid: "me@example.org")
+        return (database, OMEMOStore(database: database, accountId: account.id!, ownJid: "me@example.org"))
+    }
+
+    func testAnUnreadableIdentityIsAnErrorNotAnAbsentOne() async throws {
+        let (database, store) = try await makeStore()
+        XCTAssertEqual((try? store.hasOwnIdentity()), false)
+        XCTAssertTrue(store.saveOwnIdentity(registrationId: 4242, keyPair: Data([1, 2, 3]), publicKey: key1))
+        XCTAssertEqual((try? store.hasOwnIdentity()), true)
+
+        try await database.writer.write { db in try db.execute(sql: "ALTER TABLE omemo_account RENAME TO omemo_account_moved") }
+        XCTAssertThrowsError(try store.hasOwnIdentity())
+        XCTAssertEqual(store.registrationId(), 0, "the plain accessors can only say 'nothing'")
+        XCTAssertFalse(store.saveOwnIdentity(registrationId: 7, keyPair: Data([9]), publicKey: key2))
+
+        try await database.writer.write { db in try db.execute(sql: "ALTER TABLE omemo_account_moved RENAME TO omemo_account") }
+        XCTAssertEqual(store.registrationId(), 4242)
+        XCTAssertEqual(store.identityKeyPair(), Data([1, 2, 3]))
+        XCTAssertEqual(store.identity(name: "me@example.org", deviceId: 4242)?.publicKey, key1)
+    }
+
+    func testAnUnreadableRecordIsNotAnUnknownDevice() async throws {
+        let (database, store) = try await makeStore()
+        store.saveIdentity(name: "bob@example.org", deviceId: 7, publicKey: key1)
+        XCTAssertTrue(store.isTrusted(name: "bob@example.org", deviceId: 7, publicKey: key1))
+        XCTAssertTrue(store.isTrusted(name: "bob@example.org", deviceId: 8, publicKey: key2), "unknown devices are accepted")
+
+        try await database.writer.write { db in try db.execute(sql: "ALTER TABLE omemo_identity RENAME TO omemo_identity_moved") }
+        XCTAssertFalse(store.isTrusted(name: "bob@example.org", deviceId: 7, publicKey: key2))
+        XCTAssertFalse(store.isTrusted(name: "bob@example.org", deviceId: 8, publicKey: key2))
+
+        try await database.writer.write { db in try db.execute(sql: "ALTER TABLE omemo_identity_moved RENAME TO omemo_identity") }
+        XCTAssertTrue(store.isTrusted(name: "bob@example.org", deviceId: 7, publicKey: key1))
+        XCTAssertFalse(store.isTrusted(name: "bob@example.org", deviceId: 7, publicKey: key2))
     }
 }
 
