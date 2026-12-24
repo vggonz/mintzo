@@ -29,6 +29,8 @@ struct ChatView: View {
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
         var viewportHeight: CGFloat
+        /// How far the end of the content is below the bottom edge of the viewport, counting the inset that covers the
+        /// end: 0 when the last row sits right above the composer, negative when the scroll went past it.
         var distanceFromBottom: CGFloat
         var contentOffsetY: CGFloat
         /// What covers the end of the content: the composer, and the keyboard when it is up.
@@ -43,10 +45,12 @@ struct ChatView: View {
         var isAtEnd = true
         var isIdle = true
         var correction: Task<Void, Never>?
-        /// How many changes of the content have been written to the diagnostics log in this chat.
-        var contentChangesLogged = 0
-        /// Whether this chat opened with a long message, the one whose changes of content are logged.
-        var watchesContent = false
+        /// How many lines about how this chat is placed have been written to the diagnostics log since it appeared.
+        var logged = 0
+        /// The empty space under the last row when it was last written to the diagnostics log.
+        var loggedGap: CGFloat = 0
+        /// Whether this chat opened with a long message, whose stretches on screen are counted in the log lines.
+        var hasLongMessage = false
     }
 
     @State private var tracker = ScrollTracker()
@@ -102,7 +106,8 @@ struct ChatView: View {
                 ScrollMetrics(
                     contentHeight: geometry.contentSize.height,
                     viewportHeight: geometry.visibleRect.height,
-                    distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY,
+                    distanceFromBottom: geometry.contentSize.height + geometry.contentInsets.bottom
+                        - geometry.visibleRect.maxY,
                     contentOffsetY: geometry.contentOffset.y,
                     bottomInset: geometry.contentInsets.bottom)
             } action: { old, new in
@@ -111,10 +116,14 @@ struct ChatView: View {
                 let contentChanged = abs(old.contentHeight - new.contentHeight) >= 1
                 let viewportChanged = abs(old.viewportHeight - new.viewportHeight) >= 1
                 if contentChanged { logContentChange(from: old, to: new) }
+                let emptySpace = ScrollEnd.emptySpaceBelow(
+                    contentHeight: new.contentHeight, viewportHeight: new.viewportHeight,
+                    distanceFromBottom: new.distanceFromBottom)
+                logGap(emptySpace, new)
                 // The composer grew or the keyboard moved: someone at the end of the chat stays at the end instead of
                 // finding the last message under the field.
                 if insetChanged, isNearBottom, !isDragging, !awaitsLanding, viewModel.scrollTarget == nil {
-                    scrollToEnd(animated: true)
+                    scrollToEnd(animated: true, reason: "inset")
                     keepAtEnd()
                     return
                 }
@@ -126,9 +135,6 @@ struct ChatView: View {
                 } else {
                     tracker.isAtEnd = ScrollEnd.isAtEnd(distanceFromBottom: new.distanceFromBottom)
                     // A scroll that came to rest past the end leaves empty space under the last message.
-                    let emptySpace = ScrollEnd.emptySpaceBelow(
-                        contentHeight: new.contentHeight, viewportHeight: new.viewportHeight,
-                        distanceFromBottom: new.distanceFromBottom)
                     if tracker.correction == nil, tracker.isIdle, emptySpace > ScrollEnd.tolerance { keepAtEnd() }
                 }
             }
@@ -141,19 +147,21 @@ struct ChatView: View {
                     if focusMessageId == nil, let landing = viewModel.landingEntryId {
                         landOnFirstUnread(landing, proxy)
                     } else {
-                        scrollToEnd(animated: false)
+                        scrollToEnd(animated: false, reason: "opened")
                         keepAtEnd(after: [60, 140, 300])
                         awaitsLanding = false
                     }
                     logPlacement()
                     return
                 }
+                trace("last row changed near=\(isNearBottom) outgoing=\(lastEntryIsOutgoing)")
                 // Someone reading older messages is not pulled away from them by a new arrival.
                 guard isNearBottom || lastEntryIsOutgoing else { return }
-                scrollToEnd(animated: true)
+                scrollToEnd(animated: true, reason: "last row")
             }
             .onChange(of: viewModel.scrollTarget) { scrollToTarget(proxy) }
-            .onChange(of: viewModel.entries.count) { _, _ in
+            .onChange(of: viewModel.entries.count) { old, _ in
+                if tracker.latest != nil, old > 0 { trace("rows were \(old)") }
                 scrollToTarget(proxy)
                 // Older messages were added above: keep the reader where they were.
                 guard let anchor = prependAnchor else { return }
@@ -307,6 +315,8 @@ struct ChatView: View {
         .onChange(of: viewModel.draft) { viewModel.draftChanged() }
         .onAppear {
             LongMessageProbe.begin()
+            tracker.logged = 0
+            tracker.loggedGap = 0
             viewModel.model.chatDidAppear(jid: viewModel.conversation.jid)
         }
         .onDisappear {
@@ -346,7 +356,8 @@ struct ChatView: View {
 
     /// Scrolls to the very end of the conversation, past the composer. Unlike scrolling to the last row, this counts
     /// what covers the end of the content and doesn't depend on how tall the rows not yet drawn are guessed to be.
-    private func scrollToEnd(animated: Bool) {
+    private func scrollToEnd(animated: Bool, reason: String) {
+        trace("scroll to end \(reason) animated=\(animated)", tracker.latest)
         if animated {
             withAnimation(.easeOut(duration: 0.25)) { scrollPosition.scrollTo(edge: .bottom) }
         } else {
@@ -354,19 +365,37 @@ struct ChatView: View {
         }
     }
 
-    /// Writes to the diagnostics log how far the content of a chat that opened with a long message moved, as numbers
-    /// only. It never moves the chat: taking the end again from here, in the same update that measured the content,
-    /// left the window blank until the reader scrolled, because the scroll was already at the end and nothing was
-    /// drawn after it.
+    /// Writes a line to the diagnostics log about how the chat is being placed, as numbers only, for any chat and at
+    /// most 40 lines each time it appears. Logging never moves the chat: taking the end again from the update that
+    /// measured the content left the window blank until the reader scrolled, because the scroll was already at the end
+    /// and nothing was drawn after it.
+    private func trace(_ event: String, _ metrics: ScrollMetrics? = nil) {
+        guard tracker.logged < 40 else { return }
+        tracker.logged += 1
+        var line = "chat: \(event) ms=\(LongMessageProbe.elapsed) rows=\(viewModel.entries.count)"
+        if let metrics {
+            line += " offset=\(Int(metrics.contentOffsetY)) content=\(Int(metrics.contentHeight)) "
+                + "viewport=\(Int(metrics.viewportHeight)) fromBottom=\(Int(metrics.distanceFromBottom)) "
+                + "inset=\(Int(metrics.bottomInset))"
+        }
+        line += " idle=\(tracker.isIdle)"
+        if tracker.hasLongMessage { line += " onScreen=\(LongMessageProbe.stretchesOnScreen)" }
+        ExtensionLog.add(line)
+    }
+
+    /// Logs a jump of the content height.
     private func logContentChange(from old: ScrollMetrics, to new: ScrollMetrics) {
-        guard tracker.watchesContent, tracker.contentChangesLogged < 16,
-            abs(new.contentHeight - old.contentHeight) >= 100
-        else { return }
-        tracker.contentChangesLogged += 1
-        ExtensionLog.add(
-            "chat: content ms=\(LongMessageProbe.elapsed) old=\(Int(old.contentHeight)) new=\(Int(new.contentHeight)) "
-                + "offset=\(Int(new.contentOffsetY)) viewport=\(Int(new.viewportHeight)) inset=\(Int(new.bottomInset)) "
-                + "onScreen=\(LongMessageProbe.stretchesOnScreen) idle=\(tracker.isIdle)")
+        guard abs(new.contentHeight - old.contentHeight) >= 150 else { return }
+        trace("content old=\(Int(old.contentHeight))", new)
+    }
+
+    /// Logs empty space appearing under the last row, and going away, without logging every point it moves through.
+    private func logGap(_ space: CGFloat, _ metrics: ScrollMetrics) {
+        let appeared = space > ScrollEnd.tolerance && abs(space - tracker.loggedGap) >= 100
+        let closed = space <= ScrollEnd.tolerance && tracker.loggedGap > ScrollEnd.tolerance
+        guard appeared || closed else { return }
+        tracker.loggedGap = space
+        trace("gap space=\(Int(space))", metrics)
     }
 
     /// Keeps the chat at its end: after a change of layout, whoever was at the end is put back there, and a scroll that
@@ -387,7 +416,7 @@ struct ChatView: View {
                     contentHeight: metrics.contentHeight, viewportHeight: metrics.viewportHeight,
                     distanceFromBottom: metrics.distanceFromBottom, wasAtEnd: tracker.isAtEnd)
                 {
-                    scrollToEnd(animated: false)
+                    scrollToEnd(animated: false, reason: "keep")
                 }
             }
             tracker.correction = nil
@@ -415,27 +444,23 @@ struct ChatView: View {
         }
     }
 
-    /// Writes to the diagnostics log where a chat that opens with a long message ends up, as numbers only. It never
-    /// moves the chat: a scroll set from here (to an offset worked out before the tall row was measured) threw the
-    /// reader to the start of the message and left the window blank.
+    /// Writes to the diagnostics log where a chat ends up after it opens, as numbers only. It never moves the chat: a
+    /// scroll set from here (to an offset worked out before a tall row was measured) threw the reader to the start of
+    /// the message and left the window blank.
     private func logPlacement() {
-        guard let longest = viewModel.longestMessage else { return }
-        tracker.watchesContent = true
-        ExtensionLog.add(
-            "chat: opened with a long message bytes=\(longest.bytes) stretches=\(longest.segments) "
-                + "rows=\(viewModel.entries.count) ms=\(LongMessageProbe.elapsed)")
+        var opened = "opened group=\(viewModel.isGroup)"
+        if let longest = viewModel.longestMessage {
+            tracker.hasLongMessage = true
+            opened += " longest=\(longest.bytes) stretches=\(longest.segments)"
+        }
+        trace(opened)
         Task { @MainActor in
             var elapsed = 0
-            for time in [300, 700, 1_100, 1_500, 2_500] {
+            for time in [300, 1_000, 2_500, 5_000] {
                 try? await Task.sleep(for: .milliseconds(time - elapsed))
                 elapsed = time
                 guard let metrics = tracker.latest else { continue }
-                ExtensionLog.add(
-                    "chat: placed t=\(time) ms=\(LongMessageProbe.elapsed) offset=\(Int(metrics.contentOffsetY)) "
-                        + "content=\(Int(metrics.contentHeight)) viewport=\(Int(metrics.viewportHeight)) "
-                        + "fromBottom=\(Int(metrics.distanceFromBottom)) inset=\(Int(metrics.bottomInset)) "
-                        + "atEnd=\(tracker.isAtEnd) landing=\(awaitsLanding) idle=\(tracker.isIdle) "
-                        + "onScreen=\(LongMessageProbe.stretchesOnScreen)")
+                trace("placed t=\(time) atEnd=\(tracker.isAtEnd) landing=\(awaitsLanding)", metrics)
             }
         }
     }

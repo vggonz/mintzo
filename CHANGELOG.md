@@ -102,6 +102,11 @@ All notable changes to this project are documented in this file. The format foll
   text, the work done on every redraw is cached, and the quoted text of a reply is bounded. Where a chat with a long
   message ends up, how its content moves and how many pieces are on screen are written to the diagnostics log (numbers
   only) to follow up if it still shows blank.
+- The scroll position of a chat was measured without the space the message field takes, so a chat at its end looked
+  90 points past it, as if it had scrolled beyond the end, and the logic that keeps the end in view scrolled again after
+  every layout change. That could leave empty space under the last message while rows were still being measured. Where
+  a chat is placed, its jumps of content, the empty space under the last message and every scroll to the end, with the
+  reason, are now written to the diagnostics log for any chat (numbers only).
 - The chat header could end up aligned to the left. The title is no longer stretched to fill the bar; it keeps its own size
   (with a little room at each side to tap it), so the bar centres it.
 - In a reply, the text under the quote started half-way across the bubble when it was narrower than the quote (more so
