@@ -80,20 +80,31 @@ public enum PushPlanner {
     ///   - fetched: whether the archive could be read; when it could not, nothing is known about the push.
     ///   - canSuppress: whether the app may drop an alert (the notification filtering entitlement).
     ///   - badge: the unread count to show on the icon.
+    ///   - earlierGeneric: the alerts left as the server worded them since the app was last open (`BadgeLedger`). Each
+    ///     stands for a message that could not be found, so the icon counts it on top of the unread messages.
     public static func decide(
-        news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool, canSuppress: Bool, badge: Int
+        news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool, canSuppress: Bool, badge: Int,
+        earlierGeneric: Int = 0
     ) -> PushDecision {
         guard fetched else { return .generic(badge: nil) }
+        let shown = badge + earlierGeneric
         if let latest = news.last {
             let earlier = Array(news.dropLast().suffix(maxEarlier))
-            return .show(latest: latest, earlier: earlier, badge: badge)
+            return .show(latest: latest, earlier: earlier, badge: shown)
         }
         if found || handledByApp {
-            return canSuppress ? .suppress(badge: badge) : .generic(badge: badge)
+            return canSuppress ? .suppress(badge: shown) : .generic(badge: shown)
         }
         // Nothing explains the push. A dropped alert cannot be taken back, so the server's alert stays, and the badge
         // admits that something is there.
-        return .generic(badge: max(badge, 1))
+        return .generic(badge: shown + 1)
+    }
+
+    /// Whether the push is left to show as the server worded it because nothing could be found out about it: the
+    /// archive was read, and neither a message, nor the app, nor anything else explains the push. The icon counts it
+    /// (see `BadgeLedger`) since there is no stored message to count.
+    public static func leavesGenericAlert(news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool) -> Bool {
+        fetched && news.isEmpty && !found && !handledByApp
     }
 
     /// What a background refresh shows. No push is there to be rewritten, so each new message is an alert of its own;

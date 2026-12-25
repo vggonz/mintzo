@@ -49,10 +49,11 @@ final class NotificationPlannerTests: XCTestCase {
 
     private func decide(
         _ news: [NotificationPlan] = [], found: Bool = false, handledByApp: Bool = false, fetched: Bool = true,
-        canSuppress: Bool = true, badge: Int = 2
+        canSuppress: Bool = true, badge: Int = 2, earlierGeneric: Int = 0
     ) -> PushDecision {
         PushPlanner.decide(
-            news: news, found: found, handledByApp: handledByApp, fetched: fetched, canSuppress: canSuppress, badge: badge)
+            news: news, found: found, handledByApp: handledByApp, fetched: fetched, canSuppress: canSuppress, badge: badge,
+            earlierGeneric: earlierGeneric)
     }
 
     func testNewestMessageIsShownAndOlderOnesAreKeptInOrder() {
@@ -81,10 +82,47 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(decide(handledByApp: true, canSuppress: false), .generic(badge: 2))
     }
 
-    func testAPushNothingExplainsKeepsTheServersAlertAndRaisesTheBadge() {
+    func testAPushNothingExplainsKeepsTheServersAlertAndCountsOnTheBadge() {
         XCTAssertEqual(decide(badge: 0), .generic(badge: 1))
         XCTAssertEqual(decide(canSuppress: false, badge: 0), .generic(badge: 1))
-        XCTAssertEqual(decide(badge: 4), .generic(badge: 4))
+        XCTAssertEqual(decide(badge: 4), .generic(badge: 5))
+    }
+
+    func testAlertsNobodyExplainedAddUpOnTheBadgeWithTheUnreadMessages() {
+        // Two earlier alerts that stayed generic, two unread messages, and this push is the third such alert.
+        XCTAssertEqual(decide(badge: 2, earlierGeneric: 2), .generic(badge: 5))
+        XCTAssertEqual(decide([plan("1")], found: true, badge: 3, earlierGeneric: 2), .show(latest: plan("1"), earlier: [], badge: 5))
+        // An explained push is no new alert, but the earlier ones are not forgotten.
+        XCTAssertEqual(decide(found: true, canSuppress: false, badge: 2, earlierGeneric: 2), .generic(badge: 4))
+        XCTAssertEqual(decide(found: true, badge: 2, earlierGeneric: 2), .suppress(badge: 4))
+    }
+
+    func testOnlyAPushLeftGenericBecauseNothingExplainedItIsCounted() {
+        func leaves(
+            _ news: [NotificationPlan] = [], found: Bool = false, handledByApp: Bool = false, fetched: Bool = true
+        ) -> Bool {
+            PushPlanner.leavesGenericAlert(news: news, found: found, handledByApp: handledByApp, fetched: fetched)
+        }
+        XCTAssertTrue(leaves())
+        XCTAssertFalse(leaves(found: true))
+        XCTAssertFalse(leaves(handledByApp: true))
+        XCTAssertFalse(leaves([plan("1")]))
+        // The archive could not be read: the message may be the app's, which has counted it already.
+        XCTAssertFalse(leaves(fetched: false))
+    }
+
+    func testTheBadgeLedgerCountsAlertsUntilItIsReset() {
+        let suite = "BadgeLedgerTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let ledger = BadgeLedger(defaults: defaults)
+        XCTAssertEqual(ledger.genericAlerts, 0)
+        XCTAssertEqual(ledger.addGenericAlert(), 1)
+        XCTAssertEqual(ledger.addGenericAlert(), 2)
+        // Both processes read the same suite.
+        XCTAssertEqual(BadgeLedger(defaults: defaults).genericAlerts, 2)
+        ledger.reset()
+        XCTAssertEqual(BadgeLedger(defaults: defaults).genericAlerts, 0)
     }
 
     func testBackgroundRefreshShowsTheNewestAlertsInOrder() {

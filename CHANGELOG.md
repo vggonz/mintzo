@@ -94,6 +94,20 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- A note to yourself sent from Mintzo did not show up in another client (for example a web client) unless that client was
+  open when it was sent. The server removes the recipient from a message addressed to your own address, which some
+  clients refuse to handle once they read it back from the archive. Notes are now addressed to your own full address (the
+  resource of the sending session), which the server keeps, and a message from yourself without a recipient is read as a
+  note to yourself, so notes written in other clients also appear in Mintzo.
+- Muted groups still raised generic "New Message" alerts. Groups muted without an end are now left out by the server
+  itself when it supports the push filter (`tigase:push:filter:muted:0`): the list is sent with the push registration and
+  sent again whenever a mute changes. For the rest, the extension no longer treats a muted group whose archive it cannot
+  read (the account has no standing in it) as an unknown: once every other group and the account archive have been read,
+  the push is taken to be about that group and dropped. A note to yourself explains a push as well, and no longer gives a
+  generic alert.
+- The icon badge did not add up when several pushes arrived that nothing could explain: each one raised it to 1 or left it
+  alone. Those alerts are now counted (they have no message in the database) and the icon shows the unread messages plus
+  that count until the app is opened.
 - The confirmation to delete a message appeared at the edge of the screen instead of next to the message. It is now
   attached to the message bubble.
 - A push caused by a muted channel showed a generic "New Message" alert and raised the badge. The extension now reads

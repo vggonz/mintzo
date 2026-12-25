@@ -97,6 +97,37 @@ final class PushTests: XCTestCase {
             .none)
     }
 
+    func testAChangedMuteListIsRegisteredAgainWithoutRemovingTheRegistration() {
+        let registered = registration()
+        func action(wanted: [String], held: [String], filters: Bool = true) -> PushSync.Action {
+            PushSync.next(
+                wanted: registered, registered: registered, known: registered, connected: true, serverKnown: true,
+                serverSupportsPush: true, mutedWanted: wanted, mutedRegistered: held, serverFiltersMuted: filters)
+        }
+        XCTAssertEqual(action(wanted: ["a@rooms.example.org"], held: []), .enable(registered, replacing: nil))
+        XCTAssertEqual(action(wanted: [], held: ["a@rooms.example.org"]), .enable(registered, replacing: nil))
+        XCTAssertEqual(action(wanted: ["a@rooms.example.org"], held: ["a@rooms.example.org"]), .none)
+        XCTAssertEqual(
+            action(wanted: ["a@rooms.example.org"], held: [], filters: false), .none,
+            "a server that cannot filter has nothing to be told")
+    }
+
+    func testOnlyGroupsMutedWithoutAnEndAreLeftToTheServer() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func conversation(_ jid: String, _ kind: ConversationKind, muted: Date?) -> Conversation {
+            Conversation(accountId: 1, jid: jid, kind: kind, mutedUntil: muted)
+        }
+        let list = [
+            conversation("b@rooms.example.org", .groupchat, muted: .distantFuture),
+            conversation("A@rooms.example.org", .groupchat, muted: .distantFuture),
+            conversation("week@rooms.example.org", .groupchat, muted: now.addingTimeInterval(7 * 24 * 3600)),
+            conversation("open@rooms.example.org", .groupchat, muted: nil),
+            conversation("bob@example.org", .chat, muted: .distantFuture),
+        ]
+        XCTAssertEqual(PushFilter.mutedJids(in: list, at: now), ["a@rooms.example.org", "b@rooms.example.org"])
+        XCTAssertEqual(PushFilter.mutedJids(in: [], at: now), [])
+    }
+
     func testStatusExplainsWhyPushIsNotActive() {
         let wanted = registration()
         func status(

@@ -86,7 +86,7 @@ implements.
 | Encryption | [XEP-0384] OMEMO Encryption (version 0.3, namespace `eu.siacs.conversations.axolotl`) |
 | Files | [XEP-0363] HTTP File Upload, [XEP-0066] Out of Band Data, `aesgcm://` links for encrypted files, `geo:` URIs ([RFC 5870]) for locations |
 | Calls | [XEP-0166] Jingle, [XEP-0167] RTP Sessions, [XEP-0176] ICE-UDP Transport, [XEP-0320] DTLS-SRTP, [XEP-0353] Jingle Message Initiation, [XEP-0215] External Service Discovery |
-| Push | [XEP-0357] Push Notifications |
+| Push | [XEP-0357] Push Notifications, with the muted-conversations filter `tigase:push:filter:muted:0` where the server has it |
 | Accounts | [XEP-0077] In-Band Registration |
 
 ### Planned
@@ -565,7 +565,12 @@ one):
 - the push address is the JID of the push service, taken from the `MintzoPushServiceJID` key of the app's Info.plist
   (set in `project.yml`); an empty or missing value turns push off;
 - the `node` is the hex-encoded APNs device token;
-- no publish options are sent.
+- no publish options are sent;
+- when the server advertises the push filter `tigase:push:filter:muted:0` (Prosody's `mod_cloud_notify_filters`), the
+  groups the user has muted without an end are listed in the request, so the server does not push for them. Groups
+  muted for a while are left to the extension, since the server cannot take the mute back when the time is up while the
+  app is closed; one-to-one chats are never listed, as calls ring regardless of a mute. A change of the list sends the
+  request again for the same service and node, which replaces the registration.
 
 Sending the request on every new stream also covers servers that forget registrations. The registration confirmed for
 each account is remembered locally (service and token, no secret) so that it can be removed when the switch in

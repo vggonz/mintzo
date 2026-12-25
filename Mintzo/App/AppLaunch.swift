@@ -407,7 +407,8 @@ final class AppLaunch {
             let plans = await NoticePlans.make(
                 from: outcome.notices, store: store, accountId: accountId,
                 showsPreview: Preferences.showsNotificationPreviews)
-            let badge = try? await store.unreadBadgeCount(accountId: accountId)
+            let unread = try? await store.unreadBadgeCount(accountId: accountId)
+            let badge = unread.map { $0 + SharedSettings.badgeLedger.genericAlerts }
             await notifications.announce(PushPlanner.backgroundAlerts(news: plans), badge: badge)
             // A push for what was found here may still be on its way: the extension must see it was dealt with.
             if outcome.stats.stored > 0 || !outcome.notices.isEmpty { SharedSettings.alertLedger.record() }

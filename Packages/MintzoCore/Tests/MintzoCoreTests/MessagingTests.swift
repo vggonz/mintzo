@@ -102,6 +102,34 @@ final class MessageInterpreterTests: XCTestCase {
         }
     }
 
+    func testANoteWhoseServerStrippedTheRecipientBelongsToOurOwnChat() throws {
+        // Prosody removes `to` from a message sent to the sender's own bare address, in live copies and in the archive.
+        let tablet = JID("me@example.org/tablet")!
+        let archived = MessageOrigin.archive(id: "A9", timestamp: now, isCatchUp: true)
+        for origin in [MessageOrigin.live, .carbonReceived, archived] {
+            var stanza = message(from: tablet, to: nil)
+            stanza.receiptRequested = true
+            let events = interpreter.interpret(stanza, origin: origin, now: now)
+            let (incoming, ack) = try XCTUnwrap(incomingMessage(events), "\(origin)")
+            XCTAssertEqual(incoming.conversationJid, "me@example.org")
+            XCTAssertEqual(incoming.direction, .outgoing)
+            XCTAssertFalse(incoming.countsAsUnread)
+            XCTAssertNil(ack)
+        }
+        // A "sent" carbon always names the recipient; one without it is not a note.
+        XCTAssertTrue(interpreter.interpret(message(from: tablet, to: nil), origin: .carbonSent, now: now).isEmpty)
+    }
+
+    func testANoteAddressedToOneOfOurOwnResourcesIsInOurOwnChat() throws {
+        let to = JID("me@example.org/notes")!
+        for origin in [MessageOrigin.live, .carbonReceived, .carbonSent] {
+            let (incoming, _) = try XCTUnwrap(incomingMessage(interpreter.interpret(
+                message(from: me, to: to), origin: origin, now: now)), "\(origin)")
+            XCTAssertEqual(incoming.conversationJid, "me@example.org")
+            XCTAssertEqual(incoming.direction, .outgoing)
+        }
+    }
+
     func testArchiveMessageUsesArchiveIdAndTimestamp() throws {
         let stamp = now.addingTimeInterval(-86_400)
         let origin = MessageOrigin.archive(id: "A7", timestamp: stamp, isCatchUp: false)

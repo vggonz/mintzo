@@ -102,6 +102,12 @@ enum SharedSettings {
         AlertLedger(defaults: suite ?? .standard, key: AlertLedger.extensionKey)
     }
 
+    /// The alerts the notification extension left as the server worded them since the app was last open; the icon
+    /// badge counts them on top of the unread messages (see `BadgeLedger`).
+    static var badgeLedger: BadgeLedger {
+        BadgeLedger(defaults: suite ?? .standard)
+    }
+
     /// The key the extension reports its `MintzoCanSuppress` setting under.
     static let extensionCanSuppressKey = "extensionCanSuppress"
 

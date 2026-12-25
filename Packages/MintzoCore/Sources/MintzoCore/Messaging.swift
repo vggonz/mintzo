@@ -396,7 +396,7 @@ public struct MessageInterpreter: Sendable {
         guard let direction = direction(of: message, origin: origin) else { return [] }
         let peer: JID?
         switch direction {
-        case .outgoing: peer = message.to?.bare
+        case .outgoing: peer = recipient(of: message, origin: origin)
         case .incoming: peer = message.from?.bare
         }
         guard let peer else { return [] }
@@ -482,6 +482,14 @@ public struct MessageInterpreter: Sendable {
         return events
     }
 
+    /// The bare address a message of ours went to. Servers (Prosody) strip `to` from a message a client sends to its own
+    /// bare address, so such a note reaches us, and sits in the archive, without a recipient.
+    private func recipient(of message: InboundMessage, origin: MessageOrigin) -> JID? {
+        if let to = message.to?.bare { return to }
+        if case .carbonSent = origin { return nil }
+        return message.from?.bare == me ? me : nil
+    }
+
     /// Who sent the message, or `nil` if the combination of origin and addresses is inconsistent (forged carbon).
     private func direction(of message: InboundMessage, origin: MessageOrigin) -> MessageDirection? {
         let fromMe = message.from?.bare == me
@@ -489,7 +497,7 @@ public struct MessageInterpreter: Sendable {
         case .carbonSent: return fromMe ? .outgoing : nil
         case .carbonReceived:
             // A note to ourselves is "received" by our other devices too, and it is ours.
-            return fromMe ? (message.to?.bare == me ? .outgoing : nil) : .incoming
+            return fromMe ? (recipient(of: message, origin: origin) == me ? .outgoing : nil) : .incoming
         case .live, .archive: return fromMe ? .outgoing : .incoming
         }
     }

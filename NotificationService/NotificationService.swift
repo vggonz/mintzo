@@ -106,11 +106,18 @@ final class NotificationService: UNNotificationServiceExtension {
         guard let badge = try? await store.unreadBadgeCount(accountId: accountId) else { return .generic(badge: nil) }
         let found = outcome?.explainsPush ?? false
         let handled = appHadIt || earlierRunHadIt
+        let badgeLedger = SharedSettings.badgeLedger
+        let earlierGeneric = badgeLedger.genericAlerts
         let decision = PushPlanner.decide(
-            news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge)
+            news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge,
+            earlierGeneric: earlierGeneric)
+        // The alert that stays as the server worded it stands for a message nobody found; the icon keeps count.
+        if PushPlanner.leavesGenericAlert(news: plans, found: found, handledByApp: handled, fetched: fetched) {
+            badgeLedger.addGenericAlert()
+        }
         ExtensionLog.add(
             "planned: \(plans.count) alert(s) of \(notices.count) new, found \(found), app \(appHadIt), "
-                + "earlier run \(earlierRunHadIt), unread \(badge)")
+                + "earlier run \(earlierRunHadIt), unread \(badge), generic before \(earlierGeneric)")
         return decision
     }
 

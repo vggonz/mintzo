@@ -91,6 +91,9 @@ public final class XMPPAccountSession {
     // Push registration state (XMPPAccountSession+Push.swift).
     @ObservationIgnored var pushWanted: PushRegistration?
     @ObservationIgnored var pushRegistered: PushRegistration?
+    /// The groups the server is asked not to push for, and the ones its confirmed registration holds.
+    @ObservationIgnored var pushMutedWanted: [String] = []
+    @ObservationIgnored var pushMutedRegistered: [String] = []
     @ObservationIgnored var pushFailure: String?
     @ObservationIgnored var pushBusy = false
     /// Changes whenever a stream begins or ends, so the answer to a request from an earlier stream is ignored.

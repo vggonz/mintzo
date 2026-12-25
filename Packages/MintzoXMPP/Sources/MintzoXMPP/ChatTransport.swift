@@ -248,7 +248,9 @@ final class ChatTransport {
 
     /// Looks for the note we wrote in what the server sent: its copy to this resource, or the archive.
     private func noteCameBack(_ message: InboundMessage, origin: MessageOrigin) {
-        guard !unechoedNotes.isEmpty, message.from?.bare.bareString == ownJid, message.to?.bare.bareString == ownJid,
+        // The server may have stripped the recipient of a note to our own bare address.
+        guard !unechoedNotes.isEmpty, message.from?.bare.bareString == ownJid,
+            message.to == nil || message.to?.bare.bareString == ownJid,
             let id = [message.originId, message.id].compactMap({ $0 }).first(where: { unechoedNotes[$0] != nil }),
             let writtenAt = unechoedNotes.removeValue(forKey: id)
         else { return }

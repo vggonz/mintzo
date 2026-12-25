@@ -69,16 +69,24 @@ public enum PushSync {
     ///     told otherwise). It is removed when it differs from `wanted`, and when `wanted` is `nil`.
     ///   - serverKnown: the server's features have arrived, so `serverSupportsPush` can be trusted.
     ///   - refused: the server refused this registration already; it is not repeated until something changes.
+    ///   - mutedWanted: the conversations the server should not push for (see `PushFilter`).
+    ///   - mutedRegistered: what the confirmed registration holds of them.
+    ///   - serverFiltersMuted: the server can filter by sender; without it the two lists are of no concern.
+    ///     Registering again with the same service and token replaces the filter, so no removal comes first.
     public static func next(
         wanted: PushRegistration?, registered: PushRegistration?, known: PushRegistration? = nil, connected: Bool,
-        serverKnown: Bool, serverSupportsPush: Bool, refused: Bool = false
+        serverKnown: Bool, serverSupportsPush: Bool, refused: Bool = false,
+        mutedWanted: [String] = [], mutedRegistered: [String] = [], serverFiltersMuted: Bool = false
     ) -> Action {
         guard connected else { return .none }
         let held = known ?? registered
         guard let wanted else {
             return held.map(Action.disable) ?? .none
         }
-        guard serverKnown, serverSupportsPush, wanted != registered, !refused else { return .none }
+        guard serverKnown, serverSupportsPush, !refused else { return .none }
+        if wanted == registered {
+            return serverFiltersMuted && mutedWanted != mutedRegistered ? .enable(wanted, replacing: nil) : .none
+        }
         return .enable(wanted, replacing: held == wanted ? nil : held)
     }
 
@@ -91,5 +99,21 @@ public enum PushSync {
         if wanted == registered { return .active }
         guard connected, serverKnown else { return .waiting }
         return serverSupportsPush ? .waiting : .unsupported
+    }
+}
+
+/// The conversations the server is asked not to push for, so that no message of theirs wakes this device at all.
+/// A server that filters by sender (Tigase's `muted` filter, offered by Prosody's `cloud_notify_filters`) remembers
+/// the list until the next registration, and a mute that ends by itself cannot take it back while the app is closed.
+/// So only mutes without an end count, and only for groups: a chat with one person also carries their calls, which
+/// ring whatever the mute says. Everything else is judged by the notification extension from what it finds.
+public enum PushFilter {
+    public static func mutedJids(in conversations: [Conversation], at date: Date = Date()) -> [String] {
+        let jids = conversations
+            .filter { $0.kind == .groupchat && $0.isMutedForever(at: date) }
+            .compactMap { JID($0.jid) }
+            .filter { $0.local != nil && $0.isBare }
+            .map(\.bareString)
+        return Array(Set(jids)).sorted()
     }
 }

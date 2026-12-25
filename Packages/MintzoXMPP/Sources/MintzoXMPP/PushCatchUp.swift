@@ -45,9 +45,16 @@ public final class PushCatchUp {
         public var stats: Stats
 
         /// Whether the run came across something a push is about, even if there is nothing to alert: a message of a
-        /// muted chat, a correction, a call. A push for which it finds none may be ahead of the archive.
+        /// muted chat, a correction, a call, a note the user sent to themselves. A push for which it finds none may be
+        /// ahead of the archive.
+        ///
+        /// A muted group the archive of which cannot be read counts too, by elimination: the run ends without error only
+        /// when the account's archive and every group that is not muted were read, and that after the archive was asked
+        /// again for the time the retries allow. A message that is later than that in the archive is lost to the alert
+        /// (the app still shows it when it is opened); the alternative is an alert for every push about a muted group.
         public var explainsPush: Bool {
-            !notices.isEmpty || call != nil || stats.stored > 0 || stats.recentCallSignals > 0
+            !notices.isEmpty || call != nil || stats.stored > 0 || stats.recentCallSignals > 0 || stats.ownNotes > 0
+                || stats.mutedGroupsUnreadable > 0
         }
     }
 
@@ -61,12 +68,18 @@ public final class PushCatchUp {
         public var known = 0
         /// Call messages from the last minutes among the archive items.
         public var recentCallSignals = 0
+        /// Notes the user sent to themselves a moment ago, from this device or another; they are never alerted about,
+        /// but the server pushes them like any other message. A retry counts them again.
+        public var ownNotes = 0
         public var rooms = 0
+        /// Muted groups that refused to let their archive be read (the account has no standing in them).
+        public var mutedGroupsUnreadable = 0
         /// How many times the archive was asked again, on the same connection, for lack of an explanation.
         public var retries = 0
 
         public var description: String {
-            "archive \(archiveItems), stored \(stored), known \(known), calls \(recentCallSignals), groups \(rooms), retries \(retries)"
+            "archive \(archiveItems), stored \(stored), known \(known), calls \(recentCallSignals), own \(ownNotes), "
+                + "groups \(rooms), muted unreadable \(mutedGroupsUnreadable), retries \(retries)"
         }
     }
 
@@ -131,6 +144,9 @@ public final class PushCatchUp {
     /// Older messages of a room are stored all the same (the app carries on after the newest one), but they are not
     /// worth an alert.
     private static let roomNewsWindow: TimeInterval = 600
+    /// A note to oneself explains a push for this long: the server may hold a push back for some seconds when it sent
+    /// another one shortly before.
+    private static let ownNoteFreshness: TimeInterval = 45
 
     private let accountId: Int64
     private let jid: String
@@ -147,7 +163,10 @@ public final class PushCatchUp {
     /// Incoming messages this run stored or corrected, and those that were stored already.
     private var stored = 0
     private var known = 0
+    private var ownNotes = 0
     private var roomsRead = 0
+    /// The muted groups that did not let their archive be read, by address.
+    private var mutedGroupsUnreadable: Set<String> = []
     private var retries = 0
 
     public init(
@@ -207,7 +226,7 @@ public final class PushCatchUp {
         var callHandled = false
         // Nothing found yet that a push could be about.
         func isUnexplained() -> Bool {
-            news.isEmpty && stored == 0 && call == nil && callWatch.recentCount == 0
+            news.isEmpty && stored == 0 && call == nil && callWatch.recentCount == 0 && ownNotes == 0
         }
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
@@ -262,7 +281,7 @@ public final class PushCatchUp {
             .map { $0.element.notice }
         let stats = Stats(
             archiveItems: archiveTally.count, stored: stored, known: known, recentCallSignals: callWatch.recentCount,
-            rooms: roomsRead, retries: retries)
+            ownNotes: ownNotes, rooms: roomsRead, mutedGroupsUnreadable: mutedGroupsUnreadable.count, retries: retries)
         return Outcome(notices: notices, call: call, callHandled: callHandled, stats: stats)
     }
 
@@ -458,6 +477,13 @@ public final class PushCatchUp {
                 subscription.cancel()
             } catch {
                 subscription.cancel()
+                if room.isMuted, (error as? XMPPError)?.errorCondition == .forbidden {
+                    // The account has no standing in this group, so its archive is closed to it. Nothing is shown for a
+                    // muted group, and the app has no more way of reading it than this run has.
+                    mutedGroupsUnreadable.insert(room.jid.lowercased())
+                    log("The archive of a muted group could not be read: \(Self.describe(error))")
+                    return
+                }
                 // The room keeps no archive, does not know our position, or did not answer: the app will have to look.
                 isIncomplete = true
                 log("The archive of a group could not be read: \(Self.describe(error))")
@@ -573,13 +599,20 @@ public final class PushCatchUp {
     // MARK: Storing
 
     private func consume(_ stream: AsyncStream<Item>, interpreter: MessageInterpreter, messages: MintzoMessageModule) async {
+        let ownJid = (MintzoCore.JID(jid)?.bareString ?? jid).lowercased()
         for await item in stream {
             // Anyone can claim to be a room, and the archive of the account holds no room history; groups are the app's.
             if item.message.type == "groupchat" { continue }
             for event in interpreter.interpret(item.message, origin: item.origin, roomNicknames: [:]) {
-                guard case .message(let incoming, let acknowledgement) = event,
-                    incoming.direction == .incoming, incoming.kind == .chat
-                else { continue }
+                guard case .message(let incoming, let acknowledgement) = event else { continue }
+                // Not stored here (the app reads them when it starts), but a push for one is no mystery.
+                if incoming.direction == .outgoing, incoming.conversationJid.lowercased() == ownJid,
+                    abs(incoming.sentAt.timeIntervalSinceNow) < Self.ownNoteFreshness
+                {
+                    ownNotes += 1
+                    continue
+                }
+                guard incoming.direction == .incoming, incoming.kind == .chat else { continue }
                 await handle(incoming, acknowledgement: acknowledgement, messages: messages)
             }
         }

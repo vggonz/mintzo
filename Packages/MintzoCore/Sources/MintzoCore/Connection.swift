@@ -85,6 +85,8 @@ public struct ServerCapabilities: Sendable, Equatable {
     public var supportsClientStateIndication: Bool { features.contains("urn:xmpp:csi:0") }
     public var supportsStreamManagement: Bool { features.contains("urn:xmpp:sm:3") }
     public var supportsPush: Bool { features.contains("urn:xmpp:push:0") }
+    /// The server can leave out the pushes of senders it is told about (Tigase's `muted` filter).
+    public var supportsMutedPushFilter: Bool { features.contains("tigase:push:filter:muted:0") }
     public var supportsBlocking: Bool { features.contains("urn:xmpp:blocking") }
     /// In-band registration (XEP-0077): changing the password and deleting the account.
     public var supportsRegistration: Bool { features.contains("jabber:iq:register") }

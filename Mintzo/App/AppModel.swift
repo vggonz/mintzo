@@ -161,6 +161,7 @@ final class AppModel {
         calls?.hangUp()
         notifications?.onOpenChat = nil
         notifications?.setBadge(0)
+        SharedSettings.badgeLedger.reset()
         shownBadge = -1
         hasConversationList = false
         RemotePush.shared.onChange = nil
@@ -180,8 +181,10 @@ final class AppModel {
         if active {
             notifications?.clearRemote()
             if RemotePush.shared.token == nil { RemotePush.shared.registerIfWanted() }
-            // The notification extension sets the badge on its own (a push it could not explain makes it at least 1), and
-            // `shownBadge` knows nothing of that: the icon is written again from the real count.
+            // The alerts the notification extension could not explain are in the chats now, and so is their count on the
+            // icon; the extension sets the badge on its own, and `shownBadge` knows nothing of that: the icon is written
+            // again from the real count.
+            SharedSettings.badgeLedger.reset()
             if hasConversationList {
                 shownBadge = -1
                 updateBadge()
@@ -203,10 +206,16 @@ final class AppModel {
         if activeChatJid == jid { activeChatJid = nil }
     }
 
+    /// The icon shows the unread messages and, while the app is in the background, the alerts the notification
+    /// extension left as the server worded them (their messages are not in the database).
     private func updateBadge() {
-        guard !isDemo, shownBadge != unreadTotal else { return }
-        shownBadge = unreadTotal
-        notifications?.setBadge(shownBadge)
+        guard !isDemo else { return }
+        let ledger = SharedSettings.badgeLedger
+        if isAppActive { ledger.reset() }
+        let count = unreadTotal + ledger.genericAlerts
+        guard shownBadge != count else { return }
+        shownBadge = count
+        notifications?.setBadge(count)
     }
 
     /// Roster names win; for contacts without one, and for the conversations with them, the name they publish is shown.
@@ -224,7 +233,10 @@ final class AppModel {
         let resolvedContacts = directory.resolving(storedContacts)
         if resolvedContacts != contacts { contacts = resolvedContacts }
         let resolvedConversations = directory.resolving(storedConversations)
-        if resolvedConversations != conversations { conversations = resolvedConversations }
+        if resolvedConversations != conversations {
+            conversations = resolvedConversations
+            applyPush()
+        }
     }
 
     /// Follows a stream of stored values. When the database is suspended with the app (see `AppLaunch`), the stream

@@ -7,9 +7,11 @@ import MintzoXMPP
 extension AppModel {
     // MARK: Notifications
 
-    /// Tells the session whether the server should wake this device for new messages (Settings → Notifications).
+    /// Tells the session whether the server should wake this device for new messages (Settings → Notifications), and
+    /// which muted groups it can leave out when it is able to.
     func applyPush() {
-        session?.configurePush(RemotePush.shared.registration)
+        session?.configurePush(
+            RemotePush.shared.registration, mutedJids: PushFilter.mutedJids(in: conversations.map(\.conversation)))
     }
 
     /// The Settings switch changed: ask iOS for a token if one is needed, and update the registration.

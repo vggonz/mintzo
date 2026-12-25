@@ -310,7 +310,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     @discardableResult
     func send(_ item: OutgoingItem, members: [String] = []) async throws -> [String] {
         let message = Martin.Message()
-        message.to = Martin.JID(item.conversationJid)
+        message.to = recipient(of: item.conversationJid)
         message.id = item.message.stanzaId
         message.originId = item.message.stanzaId
         message.body = item.message.body
@@ -387,7 +387,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     @discardableResult
     func sendCorrection(_ pending: PendingMessageAction, members: [String] = []) async throws -> [String] {
         let message = Martin.Message()
-        message.to = Martin.JID(pending.conversationJid)
+        message.to = recipient(of: pending.conversationJid)
         message.id = pending.action.stanzaId
         message.originId = pending.action.stanzaId
         message.body = pending.action.body
@@ -404,7 +404,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     func sendRetraction(_ pending: PendingMessageAction) async throws {
         let isRoom = pending.conversationKind == .groupchat
         let message = Martin.Message()
-        message.to = Martin.JID(pending.conversationJid)
+        message.to = recipient(of: pending.conversationJid)
         message.type = isRoom ? .groupchat : .chat
         message.id = pending.action.stanzaId
         let retract = Element(name: "retract", xmlns: Self.retractionNamespace)
@@ -436,7 +436,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     /// one-to-one chat and the `stanza-id` given by the room in a group. An empty set takes the reactions back.
     func sendReactions(_ emojis: [String], toMessage targetId: String, in conversation: String, kind: ConversationKind) async throws {
         let message = Martin.Message()
-        message.to = Martin.JID(conversation)
+        message.to = recipient(of: conversation)
         message.type = kind == .groupchat ? .groupchat : .chat
         message.id = UUID().uuidString
         let reactions = Element(name: "reactions", xmlns: Self.reactionsNamespace)
@@ -468,6 +468,18 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
         message.chatState = chatState
         message.hints = [.noStore]
         try await write(stanza: message)
+    }
+
+    /// Where a message to `conversation` goes. A note to our own bare address is addressed to this session instead:
+    /// servers such as Prosody strip `to` from a message a client sends to its own bare address, and clients such as
+    /// ConverseJS drop such a message, live and from the archive. With the full address the server keeps `to` in
+    /// every copy, and our other devices get it as a carbon or from the archive.
+    private func recipient(of conversation: String) -> Martin.JID {
+        let address = Martin.JID(conversation)
+        if let context, address.resource == nil, address.bareJid == context.userBareJid, let bound = context.boundJid {
+            return bound
+        }
+        return address
     }
 
     /// An empty chat message to a person, for a receipt, a marker or a chat state to fill in.

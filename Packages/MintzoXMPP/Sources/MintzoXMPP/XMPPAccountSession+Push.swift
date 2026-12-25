@@ -10,11 +10,13 @@ import MintzoCore
 /// it is believed to hold at all (`heldPush`, kept across launches so that a registration is removed even when the
 /// switch is turned off, or the token changes, while no stream was up).
 extension XMPPAccountSession {
-    /// Tells the session what the server should have registered; `nil` removes the registration.
+    /// Tells the session what the server should have registered; `nil` removes the registration. `mutedJids` are the
+    /// groups it should not push for, if it can filter (see `PushFilter`).
     /// Safe to call at any time: the server is contacted as soon as the connection and its features allow.
-    public func configurePush(_ registration: PushRegistration?) {
-        guard registration != pushWanted else { return }
+    public func configurePush(_ registration: PushRegistration?, mutedJids: [String] = []) {
+        guard registration != pushWanted || mutedJids != pushMutedWanted else { return }
         pushWanted = registration
+        pushMutedWanted = mutedJids
         pushFailure = nil
         syncPush()
     }
@@ -41,7 +43,8 @@ extension XMPPAccountSession {
         let action = PushSync.next(
             wanted: pushWanted, registered: pushRegistered, known: heldPush, connected: status == .connected,
             serverKnown: !capabilities.features.isEmpty, serverSupportsPush: capabilities.supportsPush,
-            refused: pushFailure != nil)
+            refused: pushFailure != nil, mutedWanted: pushMutedWanted, mutedRegistered: pushMutedRegistered,
+            serverFiltersMuted: capabilities.supportsMutedPushFilter)
         refreshPushStatus()
         guard !pushBusy else { return }
         switch action {
@@ -50,7 +53,10 @@ extension XMPPAccountSession {
         case .enable(let registration, let replacing):
             pushBusy = true
             let generation = pushGeneration
-            Task { [weak self] in await self?.enablePush(registration, replacing: replacing, generation: generation) }
+            let muted = capabilities.supportsMutedPushFilter ? pushMutedWanted : []
+            Task { [weak self] in
+                await self?.enablePush(registration, replacing: replacing, muted: muted, generation: generation)
+            }
         case .disable(let registration):
             pushBusy = true
             let generation = pushGeneration
@@ -84,7 +90,9 @@ extension XMPPAccountSession {
 
     // MARK: Requests
 
-    private func enablePush(_ registration: PushRegistration, replacing old: PushRegistration?, generation: Int) async {
+    private func enablePush(
+        _ registration: PushRegistration, replacing old: PushRegistration?, muted: [String], generation: Int
+    ) async {
         let module = client.module(.push)
         if let old {
             do {
@@ -99,7 +107,10 @@ extension XMPPAccountSession {
             if generation == pushGeneration, pushRegistered == old { pushRegistered = nil }
         }
         do {
-            _ = try await module.enable(serviceJid: Martin.JID(registration.serviceJid), node: registration.token)
+            // Registering again with the same service and node replaces the earlier registration, filter included.
+            let filter = TigasePushNotificationsModule.Muted(jids: muted.map { BareJID($0) })
+            _ = try await module.enable(
+                serviceJid: Martin.JID(registration.serviceJid), node: registration.token, extensions: [filter])
         } catch where Self.isLost(error) {
             requestLost(generation: generation, what: "Push registration")
             return
@@ -115,9 +126,12 @@ extension XMPPAccountSession {
         heldPush = registration
         guard generation == pushGeneration else { return }
         pushRegistered = registration
+        pushMutedRegistered = muted
         pushFailure = nil
         pushBusy = false
-        record("Push notifications registered with \(registration.serviceJid)")
+        record(
+            "Push notifications registered with \(registration.serviceJid)"
+                + (muted.isEmpty ? "" : "; the server leaves out \(muted.count) muted group(s)"))
         syncPush()
     }
 
