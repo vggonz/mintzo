@@ -12,7 +12,6 @@ struct ChatView: View {
     @State private var showsGroupInfo = false
     @State private var showsContactProfile = false
     @State private var confirmsBlock = false
-    @State private var deletion: PendingDeletion?
     @State private var callFailure: CallManager.StartFailure?
     @State private var prependAnchor: (first: String, last: String?)?
     @State private var isNearBottom = true
@@ -213,22 +212,6 @@ struct ChatView: View {
         } message: {
             Text("The server stops delivering their messages and calls. They are not told.")
         }
-        .confirmationDialog(
-            "Delete this message?", isPresented: .isPresent($deletion),
-            titleVisibility: .visible, presenting: deletion
-        ) { pending in
-            Button("Delete", role: .destructive) {
-                switch pending.kind {
-                case .own: viewModel.retract(pending.row)
-                case .moderation: viewModel.moderate(pending.row)
-                }
-            }
-        } message: { pending in
-            switch pending.kind {
-            case .own: Text("It disappears here at once. Contacts whose app supports it will no longer see it.")
-            case .moderation: Text("As a moderator you remove it for everyone in the group.")
-            }
-        }
         .overlay(alignment: .top) {
             if viewModel.isLocating || viewModel.isPreparingPaste {
                 HStack(spacing: 8) {
@@ -314,10 +297,17 @@ struct ChatView: View {
         let row = item.row
         let conversation = viewModel.conversation
         let canEdit = row.id == viewModel.editableMessageId && viewModel.canCompose
-        let deleteKind: PendingDeletion.Kind? =
+        let deletion: MessageDeletion? =
             row.canRetract ? .own : viewModel.model.canModerate(row, in: conversation) ? .moderation : nil
         let onEdit: (() -> Void)? = canEdit ? { viewModel.beginEdit(row) } : nil
-        let onDelete: (() -> Void)? = deleteKind.map { kind in { deletion = PendingDeletion(row: row, kind: kind) } }
+        let onConfirmDelete: (() -> Void)? = deletion.map { kind in
+            {
+                switch kind {
+                case .own: viewModel.retract(row)
+                case .moderation: viewModel.moderate(row)
+                }
+            }
+        }
         let onReply: (() -> Void)? = viewModel.canReply(to: row) ? {
             viewModel.beginReply(row)
             composerFocused = true
@@ -331,7 +321,7 @@ struct ChatView: View {
             allowsReactions: viewModel.model.canReact(to: row, in: conversation),
             reactionEmojis: ReactionPalette(encoded: reactionPaletteData).emojis,
             onRetry: { unencrypted in viewModel.retry(row, unencrypted: unencrypted) },
-            onEdit: onEdit, onDelete: onDelete, onReply: onReply,
+            onEdit: onEdit, deletion: deletion, onConfirmDelete: onConfirmDelete, onReply: onReply,
             onShowReplied: { id in Task { await viewModel.reveal(messageId: id) } },
             onShowRepliedText: { text in Task { await viewModel.revealQuote(text, inMessage: row.id, source: "reply") } },
             onShowQuote: { quote in Task { await viewModel.revealQuote(quote, inMessage: row.id) } }
@@ -640,13 +630,6 @@ struct ChatView: View {
             Image(systemName: "ellipsis.circle")
         }
     }
-}
-
-/// A deletion waiting for the user's confirmation: our own message taken back, or somebody else's taken down by a moderator.
-private struct PendingDeletion {
-    enum Kind { case own, moderation }
-    let row: MessageRow
-    let kind: Kind
 }
 
 private struct DaySeparatorView: View {

@@ -110,16 +110,21 @@ public struct PushRoom: Sendable, Equatable {
     public var nickname: String
     /// Archive id of the newest stored message: where the app would carry on reading. `nil` when none is stored.
     public var cursor: String?
+    /// Muted: nothing is shown for it, but a push may still be about it, and what it holds is stored all the same.
+    public var isMuted: Bool
 
-    public init(jid: String, nickname: String, cursor: String? = nil) {
+    public init(jid: String, nickname: String, cursor: String? = nil, isMuted: Bool = false) {
         self.jid = jid
         self.nickname = nickname
         self.cursor = cursor
+        self.isMuted = isMuted
     }
 }
 
 extension ChatStore {
-    /// The rooms a push may be about: those the app joins, that are not muted, most recently active first.
+    /// The rooms a push may be about: those the app joins, the ones not muted first and then the muted ones (a push can
+    /// be about a muted room too, and finding nothing there would turn it into a generic alert), each group most
+    /// recently active first.
     public func roomsForPushCatchUp(accountId: Int64, limit: Int, now: Date = Date()) async throws -> [PushRoom] {
         try await database.writer.read { db in
             let rows = try Row.fetchAll(
@@ -128,16 +133,18 @@ extension ChatStore {
                     SELECT room.jid AS jid, room.nickname AS nickname,
                         (SELECT message.serverId FROM message
                          WHERE message.conversationId = conversation.id AND message.serverId IS NOT NULL
-                         ORDER BY message.sentAt DESC, message.id DESC LIMIT 1) AS cursor
+                         ORDER BY message.sentAt DESC, message.id DESC LIMIT 1) AS cursor,
+                        (conversation.mutedUntil IS NOT NULL AND conversation.mutedUntil > ?) AS isMuted
                     FROM room
                     JOIN conversation ON conversation.accountId = room.accountId AND conversation.jid = room.jid
                     WHERE room.accountId = ? AND room.autojoin = 1
-                        AND (conversation.mutedUntil IS NULL OR conversation.mutedUntil <= ?)
-                    ORDER BY conversation.lastActivityAt DESC, room.jid
+                    ORDER BY isMuted, conversation.lastActivityAt DESC, room.jid
                     LIMIT ?
                     """,
-                arguments: [accountId, now, limit])
-            return rows.map { PushRoom(jid: $0["jid"], nickname: $0["nickname"], cursor: $0["cursor"]) }
+                arguments: [now, accountId, limit])
+            return rows.map {
+                PushRoom(jid: $0["jid"], nickname: $0["nickname"], cursor: $0["cursor"], isMuted: $0["isMuted"])
+            }
         }
     }
 

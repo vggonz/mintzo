@@ -136,6 +136,12 @@ final class ChatTransport {
     @ObservationIgnored private var chatsSynced: [String: Date] = [:]
     @ObservationIgnored private var sessionStartedAt: Date?
     @ObservationIgnored private var accountArchiveSource = ""
+    @ObservationIgnored private let ownJid: String
+    /// Notes to ourselves written to the stream and not yet seen coming back, by stanza id. The server hands such a
+    /// message to every resource of the account, this one included, so that is the only sign it has the note.
+    @ObservationIgnored private var unechoedNotes: [String: Date] = [:]
+    /// How long a note to ourselves is waited for. A server that does not echo it must not make the app write it again.
+    private static let noteEchoWindow: TimeInterval = 20
 
     init(
         accountId: Int64, me: MintzoCore.JID, store: MintzoCore.ChatStore, client: XMPPClient, omemo: OMEMOService?,
@@ -147,6 +153,7 @@ final class ChatTransport {
         self.omemo = omemo
         self.transfer = transfer
         self.outboxLock = outboxLock
+        self.ownJid = me.bareString
         self.interpreter = MessageInterpreter(accountId: accountId, me: me)
 
         let (stream, continuation) = AsyncStream<PipelineItem>.makeStream()
@@ -203,6 +210,65 @@ final class ChatTransport {
         // A failure streak must not span a lost connection, or the first failure after it could give the message up.
         sendFailingSince.removeAll()
         transfer.connectionLost()
+        // A note written to a stream that went away before it came back may never have reached the server: it is
+        // written again (same ids, so whoever has it already drops the copy) once the stream is back.
+        let lost = Array(unechoedNotes.keys)
+        unechoedNotes.removeAll()
+        if !lost.isEmpty { Task { [weak self] in await self?.requeueNotes(lost) } }
+    }
+
+    private func requeueNotes(_ stanzaIds: [String]) async {
+        do {
+            let queued = try await store.requeueUnconfirmed(accountId: accountId, stanzaIds: stanzaIds)
+            log("The stream ended before \(stanzaIds.count) note(s) to ourselves came back; \(queued) queued again")
+            if queued > 0, isConnected { flushOutbox() }
+        } catch {
+            log("Could not queue the notes to ourselves again: \(error.localizedDescription)")
+        }
+    }
+
+    private func noteWritten(_ item: OutgoingItem) {
+        let id = item.message.stanzaId
+        unechoedNotes[id] = Date()
+        log(
+            "Note to ourselves written (\(item.message.isEncrypted ? "encrypted" : "not encrypted"), "
+                + "\(item.attachments.isEmpty ? "text" : "file"))")
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.noteEchoWindow))
+            self?.noteEchoOverdue(id)
+        }
+    }
+
+    private func noteEchoOverdue(_ id: String) {
+        // A note written again after a lost stream has a wait of its own.
+        guard let writtenAt = unechoedNotes[id], Date().timeIntervalSince(writtenAt) >= Self.noteEchoWindow - 1 else { return }
+        unechoedNotes[id] = nil
+        log("A note to ourselves did not come back from the server within \(Int(Self.noteEchoWindow)) s")
+    }
+
+    /// Looks for the note we wrote in what the server sent: its copy to this resource, or the archive.
+    private func noteCameBack(_ message: InboundMessage, origin: MessageOrigin) {
+        guard !unechoedNotes.isEmpty, message.from?.bare.bareString == ownJid, message.to?.bare.bareString == ownJid,
+            let id = [message.originId, message.id].compactMap({ $0 }).first(where: { unechoedNotes[$0] != nil }),
+            let writtenAt = unechoedNotes.removeValue(forKey: id)
+        else { return }
+        let hasId: Bool
+        let source: String
+        switch origin {
+        case .live:
+            source = "live"
+            hasId = message.stanzaIds[ownJid] != nil
+        case .carbonReceived, .carbonSent:
+            source = "as a carbon copy"
+            hasId = message.stanzaIds[ownJid] != nil
+        case .archive:
+            source = "from the archive"
+            hasId = true
+        }
+        log(
+            "A note to ourselves came back \(source) after "
+                + "\(String(format: "%.1f", Date().timeIntervalSince(writtenAt))) s; the server gave it "
+                + "\(hasId ? "an archive id" : "no archive id")")
     }
 
     // MARK: Rooms
@@ -259,6 +325,7 @@ final class ChatTransport {
             // Anyone can claim to be a room; only those we joined are believed.
             if await knownRoomNicknames()[room] != nil { onRoomConfigurationChanged?(room) }
         case .stanza(let message, let origin):
+            noteCameBack(message, origin: origin)
             if let signal = message.callSignal, let from = message.from, message.type != "groupchat", case .archive = origin {
                 onArchivedCallSignal?(signal, from)
             }
@@ -499,6 +566,7 @@ final class ChatTransport {
                     }
                     sendFailingSince[item.message.stanzaId] = nil
                     if item.kind == .chat { lastSentState[item.conversationJid] = .active }
+                    if item.kind == .chat, item.conversationJid == ownJid { noteWritten(item) }
                     if item.kind == .groupchat, item.message.isEncrypted {
                         groupEncryptionGaps?(item.conversationJid, uncovered)
                     }

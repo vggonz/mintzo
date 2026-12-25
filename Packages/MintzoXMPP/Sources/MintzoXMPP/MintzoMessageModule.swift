@@ -368,10 +368,15 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
             return result.uncovered
         }
         message.type = .chat
+        // The store hint (XEP-0334) makes the server keep the message for the devices that are offline now and read the
+        // archive later. An encrypted message has no body a server could judge it by.
         if encrypted {
             guard let omemo else { throw OMEMOSendFailure.unavailable }
-            try await write(stanza: try await omemo.encrypt(message, to: conversation))
+            let sealed = try await omemo.encrypt(message, to: conversation)
+            sealed.hints = [.store]
+            try await write(stanza: sealed)
         } else {
+            message.hints = [.store]
             try await write(stanza: message)
         }
         return []

@@ -226,7 +226,8 @@ public final class PushCatchUp {
                 }
                 // A phone that is ringing leaves the rooms to the app, which is about to start.
                 if !callHandled {
-                    await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline)
+                    await catchUpRooms(
+                        client, interpreter: interpreter, omemo: omemo, deadline: deadline, isUnexplained: isUnexplained)
                 }
                 // What was just read may still be decrypted or stored, so the wait comes before the check.
                 guard let delay = pendingDelays.first, isUnexplained(), Date().addingTimeInterval(delay + 3) < deadline
@@ -397,8 +398,13 @@ public final class PushCatchUp {
     /// The app carries on with a room from the newest message it has stored, so what is stored here has to be
     /// everything up to some point, with no gaps: a room's messages are handled in its order, and the first one that
     /// cannot be stored (one that cannot be decrypted yet) stops that room and leaves the rest to the app.
+    ///
+    /// Muted rooms come last and are read only while nothing explains the push yet: what they say is not shown, but a push
+    /// about one of them has to be recognised as such, or it would turn into a generic alert. What is stored from them
+    /// is what the app would have stored.
     private func catchUpRooms(
-        _ client: XMPPClient, interpreter: MessageInterpreter, omemo: OMEMOService?, deadline: Date
+        _ client: XMPPClient, interpreter: MessageInterpreter, omemo: OMEMOService?, deadline: Date,
+        isUnexplained: () -> Bool
     ) async {
         var rooms: [PushRoom]
         do {
@@ -409,20 +415,23 @@ public final class PushCatchUp {
             return
         }
         if rooms.count > Self.maxRooms {
-            isIncomplete = true
+            // The room left out is the last one, so a muted one means every other room is read.
+            if rooms.last?.isMuted == false || isUnexplained() { isIncomplete = true }
             rooms.removeLast()
         }
         guard !rooms.isEmpty else { return }
-        roomsRead = rooms.count
+        roomsRead = 0
         let mam = client.module(.mam)
         guard let version = mam.availableVersions.first else { return }
 
         for room in rooms {
+            if room.isMuted, !isUnexplained() { return }
             // Keep a second for the rest of the run.
             guard Date() < deadline.addingTimeInterval(-1) else {
                 isIncomplete = true
                 return
             }
+            roomsRead += 1
             await catchUp(room, mam: mam, version: version, interpreter: interpreter, omemo: omemo, deadline: deadline)
         }
     }

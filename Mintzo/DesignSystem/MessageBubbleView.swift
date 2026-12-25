@@ -2,6 +2,11 @@ import MintzoCore
 import SwiftUI
 import UIKit
 
+/// What deleting a message means: our own taken back, or somebody else's taken down by a moderator.
+enum MessageDeletion {
+    case own, moderation
+}
+
 struct MessageBubbleView: View {
     let item: TimelineMessage
     let isGroup: Bool
@@ -22,9 +27,12 @@ struct MessageBubbleView: View {
     var reactionEmojis = ReactionPalette.defaultEmojis
     /// Called for a failed message; the flag asks to send it without encryption.
     var onRetry: ((_ unencrypted: Bool) -> Void)?
-    /// Present when the message can be edited or deleted (taken back, or taken down by a moderator).
+    /// Present when the message can be edited.
     var onEdit: (() -> Void)?
-    var onDelete: (() -> Void)?
+    /// Present when the message can be deleted (taken back, or taken down by a moderator). The bubble asks first, so
+    /// that the dialog opens next to the message; `onConfirmDelete` runs once the user agreed.
+    var deletion: MessageDeletion?
+    var onConfirmDelete: (() -> Void)?
     /// Present when the message can be answered.
     var onReply: (() -> Void)?
     /// Called with the id of the message a reply answers when its quote is tapped.
@@ -36,6 +44,7 @@ struct MessageBubbleView: View {
     let onReact: (String) -> Void
 
     @State private var layoutProbe = ReplyLayoutProbe()
+    @State private var confirmsDelete = false
 
     private var row: MessageRow { item.row }
     private var message: Message { row.message }
@@ -79,7 +88,15 @@ struct MessageBubbleView: View {
                         .foregroundStyle(Theme.avatarPalette[AvatarStyle.paletteIndex(for: message.senderJid) % Theme.avatarPalette.count])
                         .padding(.leading, 12)
                 }
-                bubble
+                // A confirmation dialog opens next to the view it is attached to: the bubble, not the whole chat.
+                bubble.confirmationDialog("Delete this message?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) { onConfirmDelete?() }
+                } message: {
+                    switch deletion {
+                    case .moderation: Text("As a moderator you remove it for everyone in the group.")
+                    default: Text("It disappears here at once. Contacts whose app supports it will no longer see it.")
+                    }
+                }
                 if !row.reactions.isEmpty {
                     ReactionChipsView(reactions: row.reactions, onTap: onReact)
                         .padding(.horizontal, 6)
@@ -211,8 +228,8 @@ struct MessageBubbleView: View {
                     Label("Edit", systemImage: "pencil")
                 }
             }
-            if let onDelete {
-                Button(role: .destructive, action: onDelete) {
+            if deletion != nil {
+                Button(role: .destructive) { confirmsDelete = true } label: {
                     Label("Delete", systemImage: "trash")
                 }
             }

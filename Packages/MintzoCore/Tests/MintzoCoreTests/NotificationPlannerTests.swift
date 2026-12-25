@@ -202,7 +202,7 @@ final class NotificationStoreTests: XCTestCase {
                 senderJid: "\(room)/alice", direction: .incoming, body: "hi", sentAt: t0 + offset, countsAsUnread: true))
     }
 
-    func testPushRoomsAreTheJoinedUnmutedOnesWithTheirArchivePosition() async throws {
+    func testPushRoomsAreTheJoinedOnesMutedLastWithTheirArchivePosition() async throws {
         let id = account.id!
         for name in ["a", "b", "c", "d"] {
             try await store.saveRoom(
@@ -216,18 +216,22 @@ final class NotificationStoreTests: XCTestCase {
         let muted = try await store.conversation(accountId: id, jid: "b@muc.example.org", kind: .groupchat)
         try await store.setMuted(conversationId: muted.id!, until: t0.addingTimeInterval(3_600))
 
-        // A room nobody has written in yet counts from the moment it was joined, so it comes first.
+        // A room nobody has written in yet counts from the moment it was joined, so it comes first. A muted room is
+        // still listed, after the others, because a push can be about it.
         let rooms = try await store.roomsForPushCatchUp(accountId: id, limit: 10, now: t0)
         XCTAssertEqual(
             rooms,
             [
                 PushRoom(jid: "d@muc.example.org", nickname: "me-d", cursor: nil),
                 PushRoom(jid: "a@muc.example.org", nickname: "me-a", cursor: "s2"),
+                PushRoom(jid: "b@muc.example.org", nickname: "me-b", cursor: "s9", isMuted: true),
             ])
+        let capped = try await store.roomsForPushCatchUp(accountId: id, limit: 2, now: t0)
+        XCTAssertEqual(capped.map(\.jid), ["d@muc.example.org", "a@muc.example.org"], "the muted room is the first to be left out")
 
+        // Once the mute has run out the room is an ordinary one again.
         let later = try await store.roomsForPushCatchUp(accountId: id, limit: 10, now: t0.addingTimeInterval(7_200))
         XCTAssertEqual(later.map(\.jid), ["d@muc.example.org", "b@muc.example.org", "a@muc.example.org"])
-        let capped = try await store.roomsForPushCatchUp(accountId: id, limit: 2, now: t0.addingTimeInterval(7_200))
-        XCTAssertEqual(capped.map(\.jid), ["d@muc.example.org", "b@muc.example.org"])
+        XCTAssertEqual(later.map(\.isMuted), [false, false, false])
     }
 }

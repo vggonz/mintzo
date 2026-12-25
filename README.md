@@ -229,7 +229,8 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   or credentials, but with contact addresses and server names) is available under Settings → About → Diagnostics,
   together with self-checks of the native dependencies and, for link previews, the site each request went to and how it
   ended (an HTTP status, a refusal reason or an error code, never the address or the page) and, for OMEMO, one line for
-  each message that could not be read and for each note to oneself (device numbers and counts only). A "Detailed
+  each message that could not be read and for each note to oneself (device numbers and counts only; for a note also
+  whether it came back from the server and whether the server gave it an archive id). A "Detailed
   logging" switch, off by default, adds the lines used to look into layout and link problems (numbers only). The logs
   are shared as `.txt` files in which addresses, hostnames and links are replaced by placeholders.
 
@@ -647,7 +648,9 @@ A room's message reaches a member who is not in the room as a message to the mem
 counts a group message with a body as worth a push. The extension then reads what the rooms said since the app last
 looked:
 
-- **Which rooms.** Rooms the app joins automatically and that are not muted, the ten most recently active.
+- **Which rooms.** Rooms the app joins automatically, the ten most recently active, those that are not muted first. A
+  muted room is read only while nothing explains the push yet: its messages are stored as usual but never alerted, and
+  finding one is what lets the extension drop the server's alert instead of showing a generic one.
 - **How.** A MAM query addressed to the room, without joining it (joining would show the user as present and cost time),
   starting after the newest archive id stored for that room, with at most 30 items per page, three pages and 5 seconds
   per room.

@@ -32,6 +32,7 @@ final class AppModel {
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
     /// The number last handed to the system; the list is observed on every change, the badge rarely changes.
     @ObservationIgnored private var shownBadge = -1
+    @ObservationIgnored private var hasConversationList = false
     @ObservationIgnored private var storedConversations: [ConversationListItem] = []
     /// Per conversation, the sends waiting for the one being queued; a conversation without an entry is idle.
     @ObservationIgnored private var sendLanes: [Int64: [CheckedContinuation<Void, Never>]] = [:]
@@ -110,6 +111,7 @@ final class AppModel {
         observationTasks = [
             observe({ store.conversationListStream(accountId: accountId) }) {
                 $0.storedConversations = $1
+                $0.hasConversationList = true
                 $0.applyNames()
                 $0.updateBadge()
             },
@@ -160,6 +162,7 @@ final class AppModel {
         notifications?.onOpenChat = nil
         notifications?.setBadge(0)
         shownBadge = -1
+        hasConversationList = false
         RemotePush.shared.onChange = nil
     }
 
@@ -177,6 +180,12 @@ final class AppModel {
         if active {
             notifications?.clearRemote()
             if RemotePush.shared.token == nil { RemotePush.shared.registerIfWanted() }
+            // The notification extension sets the badge on its own (a push it could not explain makes it at least 1), and
+            // `shownBadge` knows nothing of that: the icon is written again from the real count.
+            if hasConversationList {
+                shownBadge = -1
+                updateBadge()
+            }
         }
         guard active, let jid = activeChatJid else { return }
         notifications?.clear(jid: jid)

@@ -403,6 +403,25 @@ public struct ChatStore: Sendable {
         }
     }
 
+    /// Puts messages back in the queue that were written to a stream that ended before there was any sign the server
+    /// had them. A message the server has given an id to (it came back, or the archive has it) is left alone.
+    /// Returns how many were queued again.
+    @discardableResult
+    public func requeueUnconfirmed(accountId: Int64, stanzaIds: [String]) async throws -> Int {
+        guard !stanzaIds.isEmpty else { return 0 }
+        return try await database.writer.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE message SET status = 'pending'
+                    WHERE direction = 'outgoing' AND status = 'sent' AND serverId IS NULL
+                      AND stanzaId IN (\(databaseQuestionMarks(count: stanzaIds.count)))
+                      AND conversationId IN (SELECT id FROM conversation WHERE accountId = ?)
+                    """,
+                arguments: StatementArguments(stanzaIds.map(\.databaseValue) + [accountId.databaseValue]))
+            return db.changesCount
+        }
+    }
+
     /// Puts a failed outgoing message back in the queue. Returns `false` if it was not failed.
     /// `unencrypted` is the user's explicit choice to send a message in the clear after encryption was not possible.
     @discardableResult

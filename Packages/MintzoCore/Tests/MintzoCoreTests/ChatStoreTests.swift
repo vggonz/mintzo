@@ -102,6 +102,25 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(pending.map(\.stanzaId), ["p1", "p2"])
     }
 
+    func testUnconfirmedMessagesAreQueuedAgainButNotThoseTheServerHas() async throws {
+        let me = "me@example.org"
+        for id in ["n1", "n2", "n3", "n4"] {
+            _ = try await store.queueOutgoing(
+                accountId: account.id!, conversationJid: me, kind: .chat, myJid: me, stanzaId: id, body: id, now: t0)
+        }
+        let cid = try await store.conversation(accountId: account.id!, jid: me, kind: .chat).id!
+        for id in ["n1", "n2", "n3"] { try await store.updateStatus(conversationId: cid, stanzaId: id, to: .sent) }
+        // n2 came back from the server with its archive id; n3 was not named.
+        _ = try await store.ingest(incoming("n2", serverId: "S2", body: "n2", direction: .outgoing, conversation: me, sender: me))
+
+        let queued = try await store.requeueUnconfirmed(accountId: account.id!, stanzaIds: ["n1", "n2", "n4", "unknown"])
+        XCTAssertEqual(queued, 1, "only n1 was sent, unconfirmed and named; n4 was never sent")
+        let pending = try await store.pendingOutgoing(accountId: account.id!)
+        XCTAssertEqual(pending.map(\.stanzaId), ["n1", "n4"])
+        let none = try await store.requeueUnconfirmed(accountId: account.id!, stanzaIds: [])
+        XCTAssertEqual(none, 0)
+    }
+
     func testMessagePagingIsChronological() async throws {
         for i in 0..<10 { _ = try await store.ingest(incoming("m\(i)", at: Double(i))) }
         let cid = try await store.conversation(accountId: account.id!, jid: "bob@example.org", kind: .chat).id!

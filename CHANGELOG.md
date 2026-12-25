@@ -94,6 +94,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The confirmation to delete a message appeared at the edge of the screen instead of next to the message. It is now
+  attached to the message bubble.
+- A push caused by a muted channel showed a generic "New Message" alert and raised the badge. The extension now reads
+  muted rooms too, after the others and only while nothing explains the push yet, so the push is recognised and dropped;
+  what they say is still never shown.
+- The icon badge could stay at 1 with nothing unread until the app was restarted. It is now written again from the real
+  unread count every time the app comes to the foreground.
+- Notes to yourself did not always reach your other clients, and a note written just as the connection dropped could be
+  lost. Chat messages now carry the store hint (XEP-0334), so the server archives them for devices that are offline. A
+  note to yourself that was written to a stream which ended before the server handed it back is written again once the
+  stream is back, with the same ids. The connection log tells for each note whether it was encrypted, whether it came
+  back from the server, after how long, and whether the server gave it an archive id.
 - Text messages did not raise any notification when the phone was locked soon after using the app or finishing a call,
   although the icon badge was right. The extension dropped the alert whenever its catch-up found nothing newly stored,
   and the app, which had stored the message itself, did not alert because push is on. Now whoever stores a message
