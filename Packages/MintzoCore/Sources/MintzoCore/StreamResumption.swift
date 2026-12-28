@@ -1,18 +1,24 @@
 import Foundation
 
-/// What the app tells the notification extension about its XEP-0198 session: the extension resumes it for a moment, to
-/// see what the server has queued for the phone, and lets it go to sleep again.
+/// The XEP-0198 session of the account, as the app and the notification extension hand it to each other: whoever holds
+/// the connection (never both at once) leaves the session on the server when it lets go, and the other resumes it.
 ///
-/// The record is written by the app only. Its `h` is the last acknowledgement the app sent to the server, so it is never
-/// below what the server has counted as acknowledged and never above what the server sent: resuming with it neither
-/// loses nor invents stanzas. The extension never acknowledges more than that, so the server keeps its queue for the
-/// app.
+/// `h` is the number of stanzas of the server that were handled, counted from the start of the session, and that were
+/// acknowledged to it. The extension handles what the server queued for the phone while the app slept (it stores the
+/// messages, and so acknowledges them), so the app resumes from the count the extension left, not from its own.
+///
+/// Whoever writes the record writes it before the acknowledgement it states goes out. If the process dies in between,
+/// the record is never below what the server has counted as acknowledged (a resumption with a lower count is refused)
+/// and never above what the server sent.
 public struct StreamResumptionRecord: Codable, Sendable, Equatable {
     public enum Phase: String, Codable, Sendable {
         /// The app holds the connection (or is about to): resuming it from elsewhere would cut the app off.
         case live
         /// The app let the connection go and the server holds the session.
         case suspended
+        /// The notification extension holds the connection, or did until it was cut short. Only whoever holds the
+        /// stream lock may rely on it.
+        case extensionHeld = "extension"
     }
 
     public var phase: Phase
@@ -21,15 +27,21 @@ public struct StreamResumptionRecord: Codable, Sendable, Equatable {
     /// The full address the server bound to the app's session. A stream that is resumed is not bound again, so the
     /// extension takes the address from here.
     public var boundJid: String?
-    /// How many stanzas of the server the app has acknowledged.
+    /// How many stanzas of the server were handled and acknowledged.
     public var h: UInt32
     /// How long the server said it holds a session that lost its connection, in seconds.
     public var maxSeconds: Int?
     public var updatedAt: Date
+    /// How many times the extension has held the session. The app compares it with what it saw last: a change means
+    /// the app's own count of the session is out of date.
+    public var generation: Int
+    /// The extension acknowledged stanzas whose effect only lives in the memory of the app (presence, roster and
+    /// profile updates, room settings): the app has to sign in anew, and so learns them again, rather than resume.
+    public var staleForApp: Bool
 
     public init(
         phase: Phase, id: String? = nil, boundJid: String? = nil, h: UInt32 = 0, maxSeconds: Int? = nil,
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(), generation: Int = 0, staleForApp: Bool = false
     ) {
         self.phase = phase
         self.id = id
@@ -37,10 +49,29 @@ public struct StreamResumptionRecord: Codable, Sendable, Equatable {
         self.h = h
         self.maxSeconds = maxSeconds
         self.updatedAt = updatedAt
+        self.generation = generation
+        self.staleForApp = staleForApp
     }
 
-    /// Whether the extension may try to resume. Whether the server still has the session is for the server to say.
-    public var isResumable: Bool { phase == .suspended && id?.isEmpty == false && boundJid?.isEmpty == false }
+    // A file written before the extension took part has neither of the last two.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try values.decode(Phase.self, forKey: .phase)
+        id = try values.decodeIfPresent(String.self, forKey: .id)
+        boundJid = try values.decodeIfPresent(String.self, forKey: .boundJid)
+        h = try values.decode(UInt32.self, forKey: .h)
+        maxSeconds = try values.decodeIfPresent(Int.self, forKey: .maxSeconds)
+        updatedAt = try values.decode(Date.self, forKey: .updatedAt)
+        generation = try values.decodeIfPresent(Int.self, forKey: .generation) ?? 0
+        staleForApp = try values.decodeIfPresent(Bool.self, forKey: .staleForApp) ?? false
+    }
+
+    /// Whether the extension may try to resume: the app let go of the session, or an earlier run of the extension did
+    /// (an `.extensionHeld` record is only to be trusted by whoever holds the stream lock, which says that run is over).
+    /// Whether the server still has the session is for the server to say.
+    public var isResumable: Bool {
+        phase != .live && id?.isEmpty == false && boundJid?.isEmpty == false
+    }
 }
 
 /// The record in a file of the shared container. Every failure reads as "no record": the extension then goes the long

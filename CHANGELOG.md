@@ -132,6 +132,12 @@ All notable changes to this project are documented in this file. The format foll
   and falls back to the archive-only catch-up when the file is missing, stale, or the server no longer holds the session.
   The connection log shows how long the server keeps a lost session, and the extension log's `caught up:` line says
   whether it resumed.
+- The app and the notification extension share one XEP-0198 stream state: a counter of the stanzas handled, a flag that
+  says whether the extension consumed something only the app can reconcile, and a generation number, all kept in the
+  stream file of the shared container. The app confirms stanzas to the server as it handles them, and before going to
+  the background it waits (up to two seconds) for the server to confirm what it sent, so the session it leaves behind
+  can be taken up without losing or repeating anything; if that confirmation does not arrive, the extension uses the
+  archive-only catch-up instead.
 
 ### Fixed
 

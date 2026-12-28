@@ -68,8 +68,8 @@ public final class XMPPAccountSession {
     /// Our OMEMO keys are published, so contacts can encrypt to us.
     public private(set) var omemoReady = false
     private let endpoints: EndpointSelector
-    /// Reads how this session could be resumed (XEP-0198), for the notification extension.
-    private let streamState: StreamStateObserver
+    /// The stream management of the session (XEP-0198), which can be handed to the notification extension while the app sleeps.
+    private let streams: SharedStreamManagement
     private let streamStateStore: StreamResumptionStore?
     @ObservationIgnored private var lastStreamPhase: StreamResumptionRecord.Phase?
     let presenceStore: DefaultPresenceStore
@@ -123,12 +123,10 @@ public final class XMPPAccountSession {
         let modules = client.modulesManager
         modules.register(SecureAuthModule(isEncrypted: { [weak client] in client.map(ConnectorSetup.isEncrypted) ?? false }))
         modules.register(StreamFeaturesModule())
-        // It reads what Martin's stream management module stops, so it comes first.
-        let streamState = StreamStateObserver()
-        modules.register(streamState)
-        modules.register(StreamManagementModule())
+        let streams = SharedStreamManagement(role: .app)
+        modules.register(streams)
         modules.register(SaslModule())
-        modules.register(ResourceBinderModule())
+        modules.register(streams.binder)
         modules.register(SessionEstablishmentModule())
         modules.register(DiscoveryModule(identity: DiscoveryModule.Identity(category: "client", type: "phone", name: appInfo.name)))
         modules.register(SoftwareVersionModule(
@@ -206,7 +204,7 @@ public final class XMPPAccountSession {
         self.peerNames = PeerNameService(
             accountId: accountId, ownJid: jid, store: store, nicks: nickModule, vcards: vcardModule)
         self.endpoints = selector
-        self.streamState = streamState
+        self.streams = streams
         self.streamStateStore = streamStateURL.map { StreamResumptionStore(url: $0) }
         self.presenceStore = presenceStore
         calls.attach(client: client, presence: presenceStore, capabilities: capabilitiesCache, gate: callGate)
@@ -214,7 +212,7 @@ public final class XMPPAccountSession {
         selector.onEvent = { [weak self] text in
             Task { @MainActor [weak self] in self?.record(text) }
         }
-        streamState.onEnabled = { [weak self] seconds in
+        streams.onEnabled = { [weak self] seconds in
             let text = seconds.map { "Stream management: the server keeps a lost session for \($0) s" }
                 ?? "Stream management: the server announced no limit for a lost session"
             Task { @MainActor [weak self] in self?.record(text) }
@@ -315,12 +313,15 @@ public final class XMPPAccountSession {
         isSuspended = true
         retryTask?.cancel()
         livenessTask?.cancel()
-        let held = streamState.snapshot()
+        // Whoever takes the session over cannot send again what the server has not acknowledged yet.
+        let isSettled = await streams.flush(timeout: 2)
+        guard isSuspended else { return }
+        let held = streams.snapshot()
         let boundJid = client.boundJid?.description
         try? await client.disconnect(force: true)
         guard isSuspended else { return }
         // An acknowledgement may have gone out after the snapshot; the server would not take a lower count.
-        saveStreamState(held, boundJid: boundJid)
+        saveStreamState(held, boundJid: boundJid, isSettled: isSettled)
         if case .failed = status { return }
         status = .offline
         record("Suspended")
@@ -345,24 +346,36 @@ public final class XMPPAccountSession {
 
     /// While the app is connected, the extension has nothing to take up: the server holds the stream for the app.
     private func markStreamLive() {
-        guard let streamStateStore, lastStreamPhase != .live else { return }
+        guard lastStreamPhase != .live else { return }
+        writeLiveRecord()
+    }
+
+    private func writeLiveRecord() {
+        guard let streamStateStore else { return }
         lastStreamPhase = .live
-        streamStateStore.save(StreamResumptionRecord(phase: .live, id: nil, boundJid: nil, h: 0, maxSeconds: nil, updatedAt: Date()))
+        // The count of times the extension held the session is the extension's to change, not the app's.
+        let generation = streamStateStore.load()?.generation ?? 0
+        streamStateStore.save(StreamResumptionRecord(phase: .live, updatedAt: Date(), generation: generation))
     }
 
     /// Leaves the stream the server holds for the app described to the extension, which may take it up while the app
-    /// sleeps. Nothing is left when the server does not hold one.
-    private func saveStreamState(_ held: StreamStateObserver.Snapshot?, boundJid: String?) {
+    /// sleeps. Nothing is left when the server does not hold one, and the extension is told to keep away when the
+    /// server did not confirm everything the app sent.
+    private func saveStreamState(_ held: SharedStreamManagement.Held?, boundJid: String?, isSettled: Bool) {
         guard let streamStateStore else { return }
         guard let held, let boundJid else {
             clearStreamState()
             return
         }
+        guard isSettled else {
+            writeLiveRecord()
+            return
+        }
         lastStreamPhase = .suspended
         streamStateStore.save(
             StreamResumptionRecord(
-                phase: .suspended, id: held.id, boundJid: boundJid, h: max(held.h, streamState.lastAck),
-                maxSeconds: held.maxSeconds, updatedAt: Date()))
+                phase: .suspended, id: held.id, boundJid: boundJid, h: max(held.h, streams.handledCount),
+                maxSeconds: held.maxSeconds, updatedAt: Date(), generation: streamStateStore.load()?.generation ?? 0))
     }
 
     private func clearStreamState() {

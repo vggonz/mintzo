@@ -30,6 +30,31 @@ final class StreamResumptionTests: XCTestCase {
         XCTAssertFalse(StreamResumptionRecord(phase: .suspended, id: "abc", boundJid: nil, h: 1).isResumable)
     }
 
+    func testARecordWrittenBeforeTheExtensionTookPartStillReads() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let old = #"{"phase":"suspended","id":"abc","boundJid":"me@example.org/Mintzo-1","h":7,"maxSeconds":600,"updatedAt":1000}"#
+        try Data(old.utf8).write(to: url)
+
+        let record = try XCTUnwrap(StreamResumptionStore(url: url).load())
+        XCTAssertEqual(record.h, 7)
+        XCTAssertEqual(record.generation, 0)
+        XCTAssertFalse(record.staleForApp)
+        XCTAssertTrue(record.isResumable)
+    }
+
+    func testWhatTheExtensionLeavesSurvivesTheFileAndCanBeResumedAfterIt() {
+        let store = StreamResumptionStore(url: temporaryURL())
+        defer { store.clear() }
+        let held = StreamResumptionRecord(
+            phase: .extensionHeld, id: "abc", boundJid: "me@example.org/Mintzo-1", h: 12, maxSeconds: 600,
+            updatedAt: Date(timeIntervalSince1970: 1_000), generation: 3, staleForApp: true)
+        store.save(held)
+        XCTAssertEqual(store.load(), held)
+        XCTAssertTrue(held.isResumable)
+        XCTAssertFalse(StreamResumptionRecord(phase: .live, id: "abc", boundJid: "me@example.org/x", h: 1, generation: 3).isResumable)
+    }
+
     func testAnUnreadableFileIsNoRecord() throws {
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
