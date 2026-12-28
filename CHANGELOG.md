@@ -119,6 +119,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The app could lock itself out of an account on servers that cap the sessions per account (often at 10): each
+  connection that could not resume its stream, for example after iOS closed the app, bound a new random resource while the
+  server kept the old session for several minutes, until every new connection was refused with "policy-violation: Too
+  many active connections to this account" and the app kept reconnecting. The app now binds one fixed resource per
+  install (`Mintzo-` plus eight characters), so a connection that cannot resume takes over the session the server still
+  holds for it.
 - The title of a chat with a long group subject overflowed its centre position after a swipe back that was cancelled:
   the subject now stays within the space between the toolbar buttons.
 - A note to yourself sent from Mintzo did not show up in another client (for example a web client) unless that client was

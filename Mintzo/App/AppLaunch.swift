@@ -451,7 +451,8 @@ final class AppLaunch {
             accountId: account.id ?? 0, jid: account.jid, password: password, store: store, appInfo: Self.appInfo,
             attachments: files, avatarFiles: avatars,
             omemoLockURL: SharedContainer.isShared ? SharedContainer.omemoLockURL : nil,
-            outboxLockURL: SharedContainer.isShared ? SharedContainer.outboxLockURL : nil)
+            outboxLockURL: SharedContainer.isShared ? SharedContainer.outboxLockURL : nil,
+            resource: Self.sessionResource)
         let coordinator = AttachmentCoordinator(
             files: files, ownDomain: JID(account.jid)?.domain ?? "",
             fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) },
@@ -484,6 +485,16 @@ final class AppLaunch {
         let files = AttachmentFiles(directory: SharedContainer.attachmentsDirectory)
         try files.prepare()
         return files
+    }
+
+    /// One resource per install. A connection that cannot resume its stream then replaces the session the server still
+    /// holds for it, instead of adding one: servers cap the sessions of an account (often at 10) and refuse more.
+    private static var sessionResource: String {
+        let key = "sessionResource"
+        if let saved = UserDefaults.standard.string(forKey: key) { return saved }
+        let created = "Mintzo-\(UUID().uuidString.prefix(8))"
+        UserDefaults.standard.set(created, forKey: key)
+        return created
     }
 
     private static var appInfo: XMPPAccountSession.AppInfo {

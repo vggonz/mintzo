@@ -102,7 +102,7 @@ public final class XMPPAccountSession {
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, appInfo: AppInfo,
         attachments: AttachmentFiles, avatarFiles: AttachmentFiles, omemoLockURL: URL? = nil, outboxLockURL: URL? = nil,
-        policy: ReconnectPolicy = ReconnectPolicy()
+        policy: ReconnectPolicy = ReconnectPolicy(), resource: String? = nil
     ) {
         self.accountId = accountId
         self.jid = jid
@@ -110,6 +110,7 @@ public final class XMPPAccountSession {
 
         let client = XMPPClient()
         client.connectionConfiguration.userJid = BareJID(jid)
+        client.connectionConfiguration.resource = resource
         client.connectionConfiguration.credentials = .password(password: password, authenticationName: nil, cache: nil)
         let selector = EndpointSelector()
         let domain = BareJID(jid).domain
