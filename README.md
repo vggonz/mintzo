@@ -483,32 +483,36 @@ the real alert. Most of its logic is in MintzoCore and MintzoXMPP, where it can 
 
 - **MintzoCore:** `PushPlanner` (show the newest message, suppress, or keep the generic alert), `ProcessLock` (a file
   lock that orders work between the two processes), `StorageMigration`, `MintzoDatabase.Role` (`app` owns the schema,
-  `appExtension` only uses it), `CallProposalTracker` and `CallLedger`.
+  `appExtension` only uses it), `CallProposalTracker` and `CallLedger`, `StreamTakeover` (what the app does with the
+  stream an extension left) and `LingerWindow` (how long the extension keeps its connection).
 - **MintzoXMPP:** `PushCatchUp`, a minimal session without presence that connects, reads the newest archive items,
-  decrypts OMEMO with the same stores as the app, stores the messages and reports what is new. When the app sleeps with
-  a resumable stream, it resumes that stream first: the stanzas the server replays are read one at a time and in order,
-  stored as the app would store them, and acknowledged only after that, so one that could not be stored stays on the
-  server for the app. A group's messages are never read past one that could not be stored. The archives are read only
-  when the stream explained nothing. The app describes its stream in `stream-state.json` in the shared container
-  (`StreamResumptionStore`; both processes count stanzas with `SharedStreamManagement`); without a usable record, or
-  when the server refuses the resumption, the archives are read as they always were. The extension never acknowledges
-  more than it handled and records its count before telling the server. It does not answer what the server replays
-  (presence, queries) but marks the record stale, and the app then signs in anew instead of resuming. Before the app is
-  suspended it waits for the server to confirm what it sent, and leaves no record for the extension if it does not,
-  because the extension could not send those stanzas again. Only one process uses the stream at a time: the extension
-  holds `stream.lock` while it reads and does not resume when the lock is taken; when the app starts while the
-  extension holds it, the app posts `StreamHandoffSignal` (a Darwin notification), the extension stops after the
-  stanzas already read, leaves the session and releases the lock, and the app then decides with
-  `StreamTakeover.decide`: keep its own counters when nothing happened in between, adopt the extension's record when
-  it left the stream resumable and not stale, or sign in anew. If the lock is not released within a few seconds the
-  app signs in anew, which ends the old session because the resource is fixed.
-  With the notification filtering entitlement the extension also keeps the connection after it has found what the
-  push is about (`PushCatchUp.Linger`): it posts every alert itself as a local notification, completes the push with
-  an empty content, and keeps reading, storing and acknowledging the live stanzas, telling each new message as it is
-  stored (`NoticePlans`). `LingerWindow` fixes the time: ten seconds after the latest push, at most eighteen after the
-  first. The process-wide `SessionHost` lets a push that arrives while the connection is kept extend the window and
-  finish at once, and makes any other push wait until the session is over. The extension lets go as soon as the app
-  asks for the stream, the connection drops, or a call arrives.
+  decrypts OMEMO with the same stores as the app, stores the messages and reports what is new. Three parts:
+  - *Stream resumption.* When the app sleeps with a resumable stream, the extension resumes that stream first: the
+    stanzas the server replays are read one at a time and in order, stored as the app would store them, and
+    acknowledged only after that, so one that could not be stored stays on the server for the app. A group's messages
+    are never read past one that could not be stored. The archives are read only when the stream explained nothing.
+    The app describes its stream in `stream-state.json` in the shared container (`StreamResumptionStore`; both
+    processes count stanzas with `SharedStreamManagement`); without a usable record, or when the server refuses the
+    resumption, the archives are read as they always were. The extension never acknowledges more than it handled and
+    records its count before telling the server. It does not answer what the server replays (presence, queries) but
+    marks the record stale, and the app then signs in anew instead of resuming. Before the app is suspended it waits
+    for the server to confirm what it sent, and leaves no record for the extension if it does not, because the
+    extension could not send those stanzas again.
+  - *Hand-over.* Only one process uses the stream at a time: the extension holds `stream.lock` while it reads and does
+    not resume when the lock is taken; when the app starts while the extension holds it, the app posts
+    `StreamHandoffSignal` (a Darwin notification), the extension stops after the stanzas already read, leaves the
+    session and releases the lock, and the app then decides with `StreamTakeover.decide`: keep its own counters when
+    nothing happened in between, adopt the extension's record when it left the stream resumable and not stale, or sign
+    in anew. If the lock is not released within a few seconds the app signs in anew, which ends the old session
+    because the resource is fixed.
+  - *Kept connection.* With the notification filtering entitlement the extension also keeps the connection after it
+    has found what the push is about (`PushCatchUp.Linger`): it posts every alert itself as a local notification,
+    completes the push with an empty content, and keeps reading, storing and acknowledging the live stanzas, telling
+    each new message as it is stored (`NoticePlans`). `LingerWindow` fixes the time: ten seconds after the latest
+    push, at most eighteen after the first. The process-wide `SessionHost` lets a push that arrives while the
+    connection is kept extend the window and finish at once, and makes any other push wait until the session is over;
+    a push that waited has less time to read, and is left to the server's alert when too little is left. The
+    extension lets go as soon as the app asks for the stream, the connection drops, or a call arrives.
 - **`Mintzo/Shared`:** sources compiled into the app and both extensions: `SharedContainer`, `CredentialVault`,
   `PreviewText`, `DatabaseChangeSignal` (a Darwin notification telling the app to re-read what an extension wrote, since
   GRDB cannot see another process's writes) and `ExtensionLog`.

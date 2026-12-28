@@ -151,8 +151,9 @@ All notable changes to this project are documented in this file. The format foll
   the server's alert, and goes on reading and storing what the session receives for up to ten seconds after the latest
   push, and at most eighteen from the first, telling each new message as it is stored. A push that arrives meanwhile
   finds the work done and is dropped at once; one that arrives while the extension is still reading, or in the last
-  seconds of the window, waits and is then served by a session of its own. The connection is let go as soon as the
-  app opens, the connection drops, or a call comes in (which the extension hands to the phone, or announces).
+  seconds of the window, waits and is then served by a session of its own (with less time to read, and the server's
+  alert is left alone when too little is left). The connection is let go as soon as the app opens, the connection
+  drops, or a call comes in (which the extension hands to the phone, or announces).
 
 ### Fixed
 
