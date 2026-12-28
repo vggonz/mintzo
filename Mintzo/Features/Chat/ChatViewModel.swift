@@ -73,6 +73,13 @@ final class ChatViewModel {
     var isGroup: Bool { conversation.kind == .groupchat }
     /// Live state of the group; `nil` for one-to-one chats and in demo mode.
     var roomInfo: RoomInfo? { isGroup ? model.roomInfo(for: conversation.jid) : nil }
+    /// The nicknames of the people in the group, offered when the user types `@`.
+    var mentionNames: [String] { roomInfo?.occupants.map(\.nickname) ?? [] }
+    /// What marks a mention in the messages of the group: the user's own nickname and everyone else's.
+    var mentionHighlight: MentionHighlight {
+        guard let info = roomInfo, let own = info.nickname else { return .none }
+        return MentionHighlight(own: own, others: info.occupants.map(\.nickname).filter { $0 != own })
+    }
     /// Messages cannot be sent to a group the server turned us away from, nor to a contact we blocked.
     var canCompose: Bool {
         if isBlocked { return false }

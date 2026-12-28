@@ -293,6 +293,13 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   which has neither quotes nor directives. The `<unstyled/>` hint is not supported, and `/me` actions keep their own
   italic style. Search and copy use the original body. Bodies over 20,000 bytes are shown unstyled so that the work
   stays bounded; the lookups are precomputed, so a hostile body of directives is read a fixed number of times.
+- **Formatting and mentions.** Selecting text in the message field adds a Format submenu (bold, italic, strikethrough,
+  monospace) to the edit menu; `ComposerFormatting` (MintzoCore) wraps the selection in the directives above, or takes
+  them off when they are already there. Every line of the selection is marked on its own, without its leading and
+  trailing blanks, since a span cannot cross a line. In a group, typing `@` shows the people in the room as chips above
+  the field, and tapping one completes `@nickname`; `Mentions` (MintzoCore) finds the `@` being typed, completes it
+  and finds mentions in a text. A mention is plain text, so every client shows it. Messages mark `@nickname` of the
+  occupants and the user's own nickname, which also counts without the `@` when it has three letters or more.
 - **`xmpp:` links.** `XMPPLink` (MintzoCore) is the single parser of `xmpp:` URIs ([XEP-0147], RFC 5122), and it reads
   them on top of `URIReference`, the one generic reading every link goes through (RFC 3986 section 3,
   `scheme:[//authority]path[?query][#fragment]`, on the Swift standard library alone, with no Foundation text API in

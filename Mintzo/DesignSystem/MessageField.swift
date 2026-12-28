@@ -1,6 +1,18 @@
+import MintzoCore
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+
+/// Lets the composer change the text of its field the way a person would: the result goes back through the same path
+/// as typing, so the binding and the draft follow.
+@MainActor
+final class MessageFieldController {
+    fileprivate weak var view: PasteableTextView?
+
+    func apply(text: String, selection: NSRange) {
+        view?.apply(text: text, selection: selection)
+    }
+}
 
 /// The text field of the composer. SwiftUI's `TextField` offers Paste only for text, so this wraps a `UITextView` that
 /// also offers it when the clipboard holds pictures or videos, and hands those over instead of inserting them.
@@ -8,11 +20,17 @@ struct MessageField: View {
     @Binding var text: String
     /// Whether the field has the keyboard.
     @Binding var isFocused: Bool
+    /// Where the caret or the selection is, so the composer can tell what is being typed there.
+    @Binding var selection: NSRange
+    var controller: MessageFieldController
     /// Receives what the clipboard holds when it is pictures or videos. Without it Paste stays for text only.
     var onPasteMedia: (([NSItemProvider]) -> Void)?
 
     var body: some View {
-        MessageTextView(text: $text, isFocused: $isFocused, onPasteMedia: onPasteMedia)
+        MessageTextView(
+            text: $text, isFocused: $isFocused, selection: $selection, controller: controller,
+            onPasteMedia: onPasteMedia
+        )
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text("Message")
@@ -34,6 +52,8 @@ private struct MessageTextView: UIViewRepresentable {
 
     @Binding var text: String
     @Binding var isFocused: Bool
+    @Binding var selection: NSRange
+    var controller: MessageFieldController
     var onPasteMedia: (([NSItemProvider]) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -51,12 +71,14 @@ private struct MessageTextView: UIViewRepresentable {
         view.alwaysBounceVertical = false
         view.accessibilityLabel = String(localized: "Message")
         view.text = text
+        controller.view = view
         return view
     }
 
     func updateUIView(_ view: PasteableTextView, context: Context) {
         context.coordinator.parent = self
         view.onPasteMedia = onPasteMedia
+        controller.view = view
         // What the user types, composed text included, is already in the binding, so a difference means the draft was
         // changed from outside (sent, edited, cleared) and the pending composition has to give way.
         if view.text != text {
@@ -89,6 +111,40 @@ private struct MessageTextView: UIViewRepresentable {
             if parent.text != textView.text { parent.text = textView.text }
         }
 
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            let range = textView.selectedRange
+            // Often raised while SwiftUI is updating the view, when the binding must not be written.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.parent.selection != range else { return }
+                self.parent.selection = range
+            }
+        }
+
+        /// Adds the formatting commands to the menu of a selection.
+        func textView(
+            _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            guard range.length > 0 else { return UIMenu(children: suggestedActions) }
+            let commands = Self.commands.map { command in
+                UIAction(title: command.title, image: UIImage(systemName: command.symbol)) { [weak textView] _ in
+                    guard let view = textView as? PasteableTextView,
+                        let edit = ComposerFormatting.toggle(command.mark, in: view.text, selection: range)
+                    else { return }
+                    view.apply(text: edit.text, selection: edit.selection)
+                }
+            }
+            let format = UIMenu(
+                title: String(localized: "Format"), image: UIImage(systemName: "textformat"), children: commands)
+            return UIMenu(children: suggestedActions + [format])
+        }
+
+        private static let commands: [(mark: ComposerFormatting.Mark, title: String, symbol: String)] = [
+            (.strong, String(localized: "Bold"), "bold"),
+            (.emphasis, String(localized: "Italic"), "italic"),
+            (.strike, String(localized: "Strikethrough"), "strikethrough"),
+            (.monospace, String(localized: "Monospace"), "chevron.left.forwardslash.chevron.right"),
+        ]
+
         func textViewDidBeginEditing(_ textView: UITextView) {
             if !parent.isFocused { parent.isFocused = true }
         }
@@ -116,6 +172,16 @@ private struct MessageTextView: UIViewRepresentable {
 /// A text view whose Paste also takes pictures and videos off the clipboard.
 final class PasteableTextView: UITextView {
     var onPasteMedia: (([NSItemProvider]) -> Void)?
+
+    /// Replaces the whole text and the selection, and tells the delegate as an edit by the user would.
+    func apply(text newText: String, selection: NSRange) {
+        unmarkText()
+        text = newText
+        let length = (newText as NSString).length
+        let location = min(max(selection.location, 0), length)
+        selectedRange = NSRange(location: location, length: min(max(selection.length, 0), length - location))
+        delegate?.textViewDidChange?(self)
+    }
 
     /// Whether Paste should take the clipboard as media: pictures from Photos, screenshots and web pictures qualify.
     /// Rich text that carries a picture along (a note, a page) is still pasted as text. Only the kinds of the items are

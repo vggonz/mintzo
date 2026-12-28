@@ -168,6 +168,7 @@ struct ChatView: View {
         list
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewWidth = $0 }
         .environment(\.attachmentViewer, attachmentViewer)
+        .environment(\.mentionHighlight, viewModel.mentionHighlight)
         .quickLookPreview($viewingFile)
         .fullScreenCover(item: $viewingMedia) { MediaViewer(item: $0) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -198,7 +199,9 @@ struct ChatView: View {
                     onCancelEdit: { viewModel.cancelEdit() },
                     reply: viewModel.composerReply,
                     onCancelReply: { viewModel.cancelReply() },
-                    onPasteMedia: viewModel.canPasteMedia ? { viewModel.paste($0) } : nil)
+                    onPasteMedia: viewModel.canPasteMedia ? { viewModel.paste($0) } : nil,
+                    mentionNames: viewModel.mentionNames,
+                    ownNickname: viewModel.roomInfo?.nickname)
             }
         }
         .navigationBarTitleDisplayMode(.inline)

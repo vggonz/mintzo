@@ -1,3 +1,4 @@
+import MintzoCore
 import SwiftUI
 
 /// What the banner above the field shows about the message being answered.
@@ -26,6 +27,12 @@ struct ComposerView: View {
     var onCancelReply: () -> Void = {}
     /// Receives pictures and videos pasted into the field. Without it the field pastes text only.
     var onPasteMedia: (([NSItemProvider]) -> Void)?
+    /// The nicknames that can be mentioned with `@` (the people in a group), and the user's own, which is left out.
+    var mentionNames: [String] = []
+    var ownNickname: String?
+
+    @State private var selection = NSRange(location: 0, length: 0)
+    @State private var field = MessageFieldController()
 
     private var canSend: Bool { isEnabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var showsMicrophone: Bool {
@@ -40,6 +47,7 @@ struct ComposerView: View {
                 VStack(spacing: 6) {
                     if isEditing { editBanner }
                     if let reply, !isEditing { replyBanner(reply) }
+                    mentionBar
                     fieldBar
                 }
             }
@@ -49,6 +57,36 @@ struct ComposerView: View {
         .background(.bar)
         .opacity(isEnabled ? 1 : 0.5)
         .allowsHitTesting(isEnabled)
+    }
+
+    /// The people whose nickname fits the `@` being typed, to complete it with a tap.
+    @ViewBuilder
+    private var mentionBar: some View {
+        if !mentionNames.isEmpty, selection.length == 0,
+            let query = Mentions.query(in: text, caret: selection.location)
+        {
+            let names = Mentions.candidates(matching: query.text, among: mentionNames, excluding: ownNickname)
+            if !names.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(names, id: \.self) { name in
+                            Button {
+                                let result = Mentions.complete(query, with: name, in: text)
+                                field.apply(text: result.text, selection: NSRange(location: result.caret, length: 0))
+                            } label: {
+                                Text(verbatim: "@\(name)")
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+            }
+        }
     }
 
     private var editBanner: some View {
@@ -94,7 +132,8 @@ struct ComposerView: View {
             .disabled(isEditing)
             .accessibilityLabel(Text("Attach"))
 
-            MessageField(text: $text, isFocused: isFocused, onPasteMedia: onPasteMedia)
+            MessageField(
+                text: $text, isFocused: isFocused, selection: $selection, controller: field, onPasteMedia: onPasteMedia)
 
             if showsMicrophone {
                 Button(action: onRecord) {

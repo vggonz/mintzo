@@ -70,6 +70,10 @@ All notable changes to this project are documented in this file. The format foll
 - Animated GIFs play in the chat while the message is on screen, and in the viewer. Playback stops, and the frames are
   released, when a message scrolls away, with Reduce Motion on, or in Low Power Mode; a "GIF" badge marks a GIF that is
   not playing. A GIF too long or too large to keep at a useful size stays a still picture.
+- Formatting commands in the message field: with text selected, a Format submenu offers bold, italic, strikethrough and
+  monospace, which write the directives of the text styling around the selection (or take them off).
+- Mentions in groups: typing `@` offers the people in the room, and a tap completes their nickname. In a message,
+  `@nickname` of an occupant and the user's own nickname are marked.
 
 ### Changed
 
