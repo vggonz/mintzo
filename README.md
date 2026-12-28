@@ -874,7 +874,11 @@ value in `project.yml`), `build_number` (empty = the run number, which must grow
 share extension; needs the App Group and the App ID and provisioning profile of each extension, on by default; it
 requires manual signing, so untick it to build without the extensions, for example with cloud signing).
 
-Repository secrets:
+The job runs in the `release` environment (Settings → Environments), which holds the secrets below, only lets `main`
+deploy to it, and can require a reviewer to approve each run before the secrets are released to it. Do not store these
+secrets as repository secrets.
+
+Environment secrets:
 
 | Secret | Purpose |
 |---|---|

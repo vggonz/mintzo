@@ -1,8 +1,9 @@
 name: Release to TestFlight
 
-# Manual only. Builds, signs and uploads the app to TestFlight; the required repository secrets are listed in the README
-# ("Build and CI"). By default signing is cloud-managed through an App Store Connect API key; when the DIST_* secrets are
-# set, the export uses a local distribution certificate and provisioning profiles instead.
+# Manual only. Builds, signs and uploads the app to TestFlight; the required secrets, stored in the `release`
+# environment, are listed in the README ("Build and CI"). By default signing is cloud-managed through an App Store
+# Connect API key; when the DIST_* secrets are set, the export uses a local distribution certificate and provisioning
+# profiles instead.
 on:
   workflow_dispatch:
     inputs:
@@ -44,6 +45,9 @@ env:
 
 jobs:
   release:
+    # The signing secrets live in this environment, not in the repository secrets, so only runs from the branches the
+    # environment allows (and approved by its reviewers) can read them.
+    environment: release
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     steps:
@@ -73,7 +77,7 @@ jobs:
           [ -n "$ASC_KEY" ] || missing="$missing APPSTORE_API_KEY"
           [ -n "$TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
           if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing"
+            echo "::error::Missing secrets in the release environment:$missing"
             exit 1
           fi
           # The three DIST_* secrets switch the export to a local distribution certificate.
