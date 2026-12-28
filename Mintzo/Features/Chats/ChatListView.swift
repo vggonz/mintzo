@@ -200,14 +200,6 @@ struct ChatListView: View {
             } message: { notice in
                 Text(notice.text)
             }
-            .confirmationDialog(
-                "Mute notifications", isPresented: .isPresent($muteTargetId),
-                titleVisibility: .visible, presenting: muteTargetId
-            ) { id in
-                MuteChoices(isMuted: false) { duration in
-                    Task { await model.setMuted(duration, conversationId: id) }
-                }
-            }
             // `onChange` rather than `task(id:)`: a task stops while a chat covers this list, and a link or a
             // notification tapped from inside that chat would wait until the list came back. `initial` covers the list
             // appearing after the request was made, as when it comes from another tab.
@@ -251,6 +243,12 @@ struct ChatListView: View {
             ConversationRow(
                 item: item, isTyping: model.typingJids.contains(item.conversation.jid),
                 supportsEncryption: model.supportsEncryption)
+        }
+        // A confirmation dialog opens next to the view it is attached to: this row, not the whole list.
+        .confirmationDialog("Mute notifications", isPresented: isMuting(item), titleVisibility: .visible) {
+            MuteChoices(isMuted: false) { duration in
+                Task { await model.setMuted(duration, conversationId: item.id) }
+            }
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -296,6 +294,13 @@ struct ChatListView: View {
                 .tint(.indigo)
             }
         }
+    }
+
+    /// Only the row being muted shows the dialog, since every row carries one.
+    private func isMuting(_ item: ConversationListItem) -> Binding<Bool> {
+        Binding(
+            get: { muteTargetId == item.id },
+            set: { if !$0 && muteTargetId == item.id { muteTargetId = nil } })
     }
 
     private func markRead(_ item: ConversationListItem) {

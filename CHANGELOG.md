@@ -161,6 +161,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The "Mute notifications" choices of the chat list's swipe now open next to the chat being muted, not over the whole list.
 - A push that the notification extension cannot read anything about (for example when it could not resume the app's
   session and the server refuses it the archive of a group) left a generic alert that said nothing, and a burst of
   pushes was a burst of them. On builds that may drop alerts such a push, and any other that nothing explains, is now
