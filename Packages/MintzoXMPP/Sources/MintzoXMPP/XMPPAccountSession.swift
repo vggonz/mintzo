@@ -44,6 +44,9 @@ public final class XMPPAccountSession {
     public internal(set) var ownStatus = OwnStatus()
     /// Short connection history for troubleshooting (state changes only, never stanzas or credentials).
     public private(set) var log: [LogEntry] = []
+    /// Told what became of the session the app leaves for the notification extension, so that it can be kept where a
+    /// process the system ends cannot lose it.
+    @ObservationIgnored public var onStreamStateEvent: ((String) -> Void)?
 
     /// Bare addresses of people who asked to see our presence and wait for an answer.
     public internal(set) var subscriptionRequests: [String] = []
@@ -221,7 +224,7 @@ public final class XMPPAccountSession {
         streams.onEnabled = { [weak self] seconds in
             let text = seconds.map { "Stream management: the server keeps a lost session for \($0) s" }
                 ?? "Stream management: the server announced no limit for a lost session"
-            Task { @MainActor [weak self] in self?.record(text) }
+            Task { @MainActor [weak self] in self?.recordStreamState(text) }
         }
         transport.log = { [weak self] text in self?.record(text) }
         rooms.log = { [weak self] text in self?.record(text) }
@@ -378,20 +381,31 @@ public final class XMPPAccountSession {
     private func saveStreamState(_ held: SharedStreamManagement.Held?, boundJid: String?, isSettled: Bool) {
         guard let streamStateStore else { return }
         guard let held, let boundJid else {
+            recordStreamState(
+                "Nothing left for the notification extension: "
+                    + (held == nil ? "the server holds no session that can be resumed" : "the session has no address"))
             clearStreamState()
             return
         }
         guard isSettled else {
+            recordStreamState("Nothing left for the notification extension: the server did not confirm what was sent")
             writeLiveRecord()
             return
         }
         lastStreamPhase = .suspended
         let generation = streamStateStore.load()?.generation ?? 0
         lastStreamGeneration = generation
+        let handled = max(held.h, streams.handledCount)
         streamStateStore.save(
             StreamResumptionRecord(
-                phase: .suspended, id: held.id, boundJid: boundJid, h: max(held.h, streams.handledCount),
-                maxSeconds: held.maxSeconds, updatedAt: Date(), generation: generation))
+                phase: .suspended, id: held.id, boundJid: boundJid, h: handled, maxSeconds: held.maxSeconds,
+                updatedAt: Date(), generation: generation))
+        recordStreamState("Session left for the notification extension (\(handled) stanzas handled)")
+    }
+
+    private func recordStreamState(_ text: String) {
+        record(text)
+        onStreamStateEvent?(text)
     }
 
     /// Takes the session back before the app connects, when it was left to the extension: the extension may have used
@@ -404,10 +418,10 @@ public final class XMPPAccountSession {
             break
         case .adopt(let left):
             streams.adopt(left)
-            record("Took the session back from the notification extension (\(left.h) stanzas handled)")
+            recordStreamState("Took the session back from the notification extension (\(left.h) stanzas handled)")
         case .signInAnew:
             streams.forgetSession()
-            record("The notification extension left nothing to resume; signing in anew")
+            recordStreamState("The notification extension left nothing to resume; signing in anew")
         }
         // Before the lock goes, so that the extension that comes next finds the session taken.
         writeLiveRecord()
@@ -442,7 +456,7 @@ public final class XMPPAccountSession {
             if holds {
                 self.claimStream()
             } else {
-                self.record("The notification extension did not let go of the session; signing in anew")
+                self.recordStreamState("The notification extension did not let go of the session; signing in anew")
                 self.streams.forgetSession()
                 self.writeLiveRecord()
             }

@@ -683,10 +683,12 @@ The extension is given about 30 seconds in a separate process with a small memor
    - **generic**: the catch-up could not finish (no network, the app is synchronizing, a decryption failure), or it
      found nothing that explains the push and the extension may not drop alerts. The generic alert stays (with the badge
      at least 1 in the second case): an alert that is dropped cannot be taken back, so it is never dropped without a
-     reason. When the extension may drop alerts, a push that explains nothing is suppressed too, since a server without
-     a push filter sends one for every presence, receipt, typing or reaction stanza; the cost is that a message that
-     reaches the archive only after the retries is not alerted until the app is opened, which the notification log shows
-     as `found false`.
+     reason. When the catch-up could not finish and the extension may drop alerts, only the first such push leaves the
+     server's alert: while it is standing (until the app is opened, or for 30 minutes; `BadgeLedger`) the ones that
+     follow are suppressed, since one more alert that says nothing is noise. When the extension may drop alerts, a push
+     that explains nothing is suppressed too, since a server without a push filter sends one for every presence,
+     receipt, typing or reaction stanza; the cost is that a message that reaches the archive only after the retries is
+     not alerted until the app is opened, which the notification log shows as `found false`.
 
    When nothing is found and the app has not stored anything recently, the archive is asked again on the same
    connection about 2 and about 5 seconds after the first query, because a push can arrive before its message is in

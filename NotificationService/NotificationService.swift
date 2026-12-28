@@ -111,9 +111,12 @@ final class NotificationService: UNNotificationServiceExtension {
             let found = outcome?.explainsPush ?? false
             let handled = appHadIt || earlierRunHadIt
             let earlierGeneric = badgeLedger.genericAlerts
+            let standing = badgeLedger.hasStandingUnreadablePush()
             let decision = PushPlanner.decide(
                 news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge,
-                earlierGeneric: earlierGeneric)
+                earlierGeneric: earlierGeneric, standingUnreadable: standing)
+            // The alert of a push that could not be read stands for the ones that follow it.
+            if !fetched, case .generic = decision { badgeLedger.noteUnreadablePush() }
             // The alert that stays as the server worded it stands for a message nobody found; the icon keeps count.
             if PushPlanner.leavesGenericAlert(
                 news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress)
@@ -122,7 +125,8 @@ final class NotificationService: UNNotificationServiceExtension {
             }
             ExtensionLog.add(
                 "planned: \(plans.count) alert(s) of \(notices.count) new, found \(found), app \(appHadIt), "
-                    + "earlier run \(earlierRunHadIt), unread \(badge), generic before \(earlierGeneric)")
+                    + "earlier run \(earlierRunHadIt), unread \(badge), generic before \(earlierGeneric), "
+                    + "unreadable alert standing \(standing)")
             return decision
         }
 

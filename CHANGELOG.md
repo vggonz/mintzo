@@ -157,6 +157,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- A push that the notification extension cannot read anything about (for example when it could not resume the app's
+  session and the server refuses it the archive of a group) left a generic alert every time, so a burst of pushes was a
+  burst of alerts that said nothing. While the alert for such a push is standing (until the app is opened, or for 30
+  minutes), the ones that follow stay quiet on builds that may drop alerts; a push that can be read is never held back.
+  The extension and the app now also write to the diagnostics log why the session was or was not left for the extension
+  to resume.
 - The app could lock itself out of an account on servers that cap the sessions per account (often at 10): each
   connection that could not resume its stream, for example after iOS closed the app, bound a new random resource while the
   server kept the old session for several minutes, until every new connection was refused with "policy-violation: Too

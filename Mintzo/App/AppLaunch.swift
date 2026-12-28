@@ -458,6 +458,7 @@ final class AppLaunch {
             streamStateURL: SharedContainer.isShared ? SharedContainer.streamStateURL : nil,
             streamLockURL: SharedContainer.isShared ? SharedContainer.streamLockURL : nil,
             resource: Self.sessionResource)
+        session.onStreamStateEvent = { ExtensionLog.add("session: \($0)") }
         let saver = MediaLibrarySaver(store: store, files: files)
         let coordinator = AttachmentCoordinator(
             files: files, ownDomain: JID(account.jid)?.domain ?? "",

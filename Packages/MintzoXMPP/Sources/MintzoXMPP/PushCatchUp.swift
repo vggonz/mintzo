@@ -555,7 +555,10 @@ public final class PushCatchUp {
     private static let flushTimeout: TimeInterval = 1.5
 
     private func makeResumption() -> Resumption? {
-        guard let streamStateURL, let streamLockURL else { return nil }
+        guard let streamStateURL, let streamLockURL else {
+            log("No session to resume: no shared container")
+            return nil
+        }
         // The app may be taking the session over this very moment, or an earlier run may be letting go of it.
         let streamLock = ProcessLock(url: streamLockURL)
         guard streamLock.tryAcquire() else {
@@ -564,8 +567,16 @@ public final class PushCatchUp {
         }
         // Read with the lock held: what the app or an earlier run left is final by then.
         let store = StreamResumptionStore(url: streamStateURL)
-        guard let record = store.load(), record.isResumable else {
+        guard let record = store.load() else {
             streamLock.release()
+            log("No session to resume: the app left none")
+            return nil
+        }
+        guard record.isResumable else {
+            streamLock.release()
+            let reason = record.phase == .live
+                ? "the app has not let go of its session" : "the record lacks its \(record.id?.isEmpty == false ? "address" : "id")"
+            log("No session to resume: \(reason)")
             return nil
         }
         let module = SharedStreamManagement(role: .notificationExtension)

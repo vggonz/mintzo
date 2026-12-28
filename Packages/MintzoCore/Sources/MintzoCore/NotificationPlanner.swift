@@ -100,11 +100,18 @@ public enum PushPlanner {
     ///   - badge: the unread count to show on the icon.
     ///   - earlierGeneric: the alerts left as the server worded them since the app was last open (`BadgeLedger`). Each
     ///     stands for a message that could not be found, so the icon counts it on top of the unread messages.
+    ///   - standingUnreadable: an alert left as the server worded it for an earlier push nothing could be found out about
+    ///     still stands (`BadgeLedger.hasStandingUnreadablePush`).
     public static func decide(
         news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool, canSuppress: Bool, badge: Int,
-        earlierGeneric: Int = 0
+        earlierGeneric: Int = 0, standingUnreadable: Bool = false
     ) -> PushDecision {
-        guard fetched else { return .generic(badge: nil) }
+        guard fetched else {
+            // A push that cannot be read says no more than the one before it, which is still on the screen: repeating
+            // it would only be noise, and the app reads everything when it opens.
+            if canSuppress, standingUnreadable { return .suppress(badge: badge + earlierGeneric) }
+            return .generic(badge: nil)
+        }
         let shown = badge + earlierGeneric
         if let latest = news.last {
             let earlier = Array(news.dropLast().suffix(maxEarlier))
