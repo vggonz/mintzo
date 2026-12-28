@@ -10,16 +10,34 @@ struct MediaViewerItem: Identifiable, Equatable {
     var id: URL { url }
 }
 
+/// Several pictures and videos to page through, opened at one of them. `items` is never empty.
+struct MediaViewerSelection: Identifiable {
+    let id = UUID()
+    let items: [MediaViewerItem]
+    let start: Int
+}
+
 /// Full-screen view of a picture or video: pinch or double-tap to zoom, drag down to close, share or save to Photos.
+/// With more than one item, swiping sideways moves between them.
 struct MediaViewer: View {
-    let item: MediaViewerItem
+    let items: [MediaViewerItem]
 
     @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var failedToLoad = false
+    @State private var index: Int
     @State private var showsChrome = true
     @State private var dragProgress: CGFloat = 0
     @State private var notice: Notice?
+
+    init(item: MediaViewerItem) {
+        self.init(items: [item], start: 0)
+    }
+
+    init(items: [MediaViewerItem], start: Int) {
+        self.items = items
+        _index = State(initialValue: min(max(start, 0), items.count - 1))
+    }
+
+    private var item: MediaViewerItem { items[min(index, items.count - 1)] }
 
     private enum Notice: Equatable {
         case saved, denied, failed
@@ -62,24 +80,26 @@ struct MediaViewer: View {
         .statusBarHidden(!item.isVideo && !showsChrome)
         .animation(.easeInOut(duration: 0.2), value: showsButtons)
         .animation(.easeInOut(duration: 0.2), value: notice)
-        .task { await loadImage() }
     }
 
     @ViewBuilder
     private var content: some View {
-        if item.isVideo {
-            ViewerVideoPlayer(url: item.url, onDragProgress: reportDrag, onDismiss: close)
-        } else if let image {
-            ZoomableImage(
-                image: image, onTap: { showsChrome.toggle() }, onDragProgress: reportDrag, onDismiss: close
-            )
-            .accessibilityLabel(Text("Photo"))
-        } else if failedToLoad {
-            Label("This photo can't be shown.", systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.white)
+        if items.count == 1 {
+            page(at: 0)
         } else {
-            ProgressView().tint(.white)
+            TabView(selection: $index) {
+                ForEach(items.indices, id: \.self) { position in
+                    page(at: position).tag(position)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
         }
+    }
+
+    private func page(at position: Int) -> some View {
+        MediaViewerPage(
+            item: items[position], isCurrent: position == index, isNear: abs(position - index) <= 1,
+            onTap: { showsChrome.toggle() }, onDragProgress: reportDrag, onDismiss: close)
     }
 
     private var buttons: some View {
@@ -117,17 +137,6 @@ struct MediaViewer: View {
         withTransaction(transaction) { dismiss() }
     }
 
-    private func loadImage() async {
-        guard !item.isVideo else { return }
-        // A small version, usually already made for the chat, shows at once while the full one is prepared.
-        image = await Thumbnails.image(at: item.url, maxPixel: 720)
-        if let full = await ViewerImages.load(item.url) {
-            image = full
-        } else if image == nil {
-            failedToLoad = true
-        }
-    }
-
     private func save() async {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
@@ -143,6 +152,77 @@ struct MediaViewer: View {
             notice = .saved
         } catch {
             notice = .failed
+        }
+    }
+}
+
+/// One picture or video of the viewer. Only the page on the screen plays a video, and only it and its neighbours hold
+/// a picture, so paging through a long list keeps memory in check.
+private struct MediaViewerPage: View {
+    let item: MediaViewerItem
+    let isCurrent: Bool
+    let isNear: Bool
+    var onTap: () -> Void
+    var onDragProgress: (CGFloat) -> Void
+    var onDismiss: () -> Void
+
+    @State private var image: UIImage?
+    /// Whether `image` is the full-size one rather than the small preview.
+    @State private var hasFullImage = false
+    @State private var failedToLoad = false
+
+    private struct Load: Equatable {
+        var isNear: Bool
+        var isCurrent: Bool
+    }
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task(id: Load(isNear: isNear, isCurrent: isCurrent)) { await loadImage() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if item.isVideo {
+            if isCurrent {
+                ViewerVideoPlayer(url: item.url, onDragProgress: onDragProgress, onDismiss: onDismiss)
+            } else {
+                Color.clear
+            }
+        } else if let image {
+            ZoomableImage(image: image, onTap: onTap, onDragProgress: onDragProgress, onDismiss: onDismiss)
+                .accessibilityLabel(Text("Photo"))
+        } else if failedToLoad {
+            Label("This photo can't be shown.", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.white)
+        } else if isNear {
+            ProgressView().tint(.white)
+        }
+    }
+
+    /// The small preview, usually made for the chat already, is all a neighbour of the page on screen holds; the
+    /// full-size picture is only decoded for the page the person is on, so flipping through many does not decode them all.
+    private func loadImage() async {
+        guard !item.isVideo else { return }
+        guard isNear else {
+            image = nil
+            hasFullImage = false
+            return
+        }
+        if image == nil {
+            let preview = await Thumbnails.image(at: item.url, maxPixel: 720)
+            guard !Task.isCancelled else { return }
+            image = preview
+        }
+        guard isCurrent, !hasFullImage else { return }
+        if let full = await ViewerImages.load(item.url) {
+            // The page was left behind while the picture loaded: it is not kept.
+            guard !Task.isCancelled else { return }
+            image = full
+            hasFullImage = true
+        } else if image == nil, !Task.isCancelled {
+            failedToLoad = true
         }
     }
 }

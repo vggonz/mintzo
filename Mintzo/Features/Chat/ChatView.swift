@@ -10,6 +10,7 @@ struct ChatView: View {
     @State private var showsAttachments = false
     @State private var showsEncryptionDetails = false
     @State private var showsGroupInfo = false
+    @State private var showsMedia = false
     @State private var showsContactProfile = false
     @State private var showsNotificationKinds = false
     @State private var confirmsBlock = false
@@ -289,6 +290,11 @@ struct ChatView: View {
         .sheet(isPresented: $showsNotificationKinds) {
             DoneSheet(onDone: { showsNotificationKinds = false }) {
                 ChatNotificationsView(model: viewModel.model, conversation: viewModel.conversation)
+            }
+        }
+        .sheet(isPresented: $showsMedia) {
+            DoneSheet(onDone: { showsMedia = false }) {
+                ChatMediaView(model: viewModel.model, conversationId: viewModel.conversation.id ?? 0)
             }
         }
         .onChange(of: viewModel.draft) { viewModel.draftChanged() }
@@ -617,6 +623,7 @@ struct ChatView: View {
             } else {
                 Button { showsContactProfile = true } label: { Label("Contact info", systemImage: "person.crop.circle") }
             }
+            Button { showsMedia = true } label: { Label("Media and files", systemImage: "photo.on.rectangle") }
             if viewModel.conversation.isPinned {
                 Button { viewModel.togglePinned() } label: { Label("Unpin", systemImage: "pin.slash") }
             } else {

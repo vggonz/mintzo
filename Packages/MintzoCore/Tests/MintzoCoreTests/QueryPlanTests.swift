@@ -148,4 +148,19 @@ final class QueryPlanTests: XCTestCase {
         let rows = try await store.messageRows(conversationId: stored.conversationId, myKey: "me@example.org")
         XCTAssertEqual(rows.compactMap { $0.replyTo?.targetMessageId }, [stored.id, stored.id])
     }
+
+    func testTheGalleryReadsOnlyTheChatsOwnMessages() async throws {
+        let stored = try await store.ingest(IncomingMessage(
+            accountId: account.id!, conversationJid: bob, kind: .chat, stanzaId: "g1", senderJid: bob,
+            direction: .incoming, body: "", sentAt: t0,
+            attachments: [AttachmentDraft(url: "https://up.example.org/g", mimeType: "image/jpeg")]))
+        let statements = Statements()
+        try await record(statements)
+        let items = try await store.galleryItems(conversationId: stored.message.conversationId)
+        XCTAssertEqual(items.count, 1)
+
+        let lookups = statements.all.filter { $0.contains("gallerySentAt") }
+        XCTAssertEqual(lookups.count, 1)
+        try await assertNoFullScan(of: ["message", "attachment"], in: lookups)
+    }
 }

@@ -227,6 +227,79 @@ final class StorageTests: XCTestCase {
         XCTAssertNil(current.freedAt)
     }
 
+    // MARK: Gallery
+
+    private func conversationId(_ jid: String) async throws -> Int64 {
+        try await store.conversation(accountId: account.id!, jid: jid, kind: .chat).id!
+    }
+
+    func testTheGalleryListsOneChatNewestFirstAndKeepsWhatWasFreed() async throws {
+        let photo = try await receive("p", name: "p.jpg", at: 0)
+        let document = try await receive("d", name: "d.pdf", mime: "application/pdf", at: 10, direction: .outgoing)
+        let clip = try await receive("v", name: "v.mp4", mime: "video/mp4", at: 20)
+        try await receive("c", name: "c.jpg", conversation: "carol@example.org", at: 30)
+        _ = try await store.freeLocalFiles(attachmentIds: [photo.id!], now: t0 + 100)
+
+        let items = try await store.galleryItems(conversationId: try await conversationId("bob@example.org"))
+        XCTAssertEqual(items.map(\.id), [clip.id, document.id, photo.id])
+        XCTAssertEqual(items.map(\.sentAt), [t0 + 20, t0 + 10, t0])
+        XCTAssertEqual(items.map(\.isOutgoing), [false, true, false])
+        XCTAssertNil(items[2].attachment.localPath)
+        XCTAssertEqual(items[2].attachment.freedAt, t0 + 100, "a freed file is still listed, to be fetched again")
+    }
+
+    func testAMessageTakenBackLeavesNothingInTheGallery() async throws {
+        let sent = try await receive("s", name: "s.jpg", direction: .outgoing)
+        try await receive("k", name: "k.jpg", at: 5)
+        let id = try await conversationId("bob@example.org")
+        var items = try await store.galleryItems(conversationId: id)
+        XCTAssertEqual(items.count, 2)
+
+        try await store.retractOutgoing(messageId: sent.messageId)
+        items = try await store.galleryItems(conversationId: id)
+        XCTAssertEqual(items.map(\.attachment.fileName), ["x"])
+        XCTAssertEqual(items.map(\.sentAt), [t0 + 5])
+    }
+
+    func testTheGalleryStreamFollowsAFileComingToTheDevice() async throws {
+        let remote = try await receive("r", name: nil)
+        let id = try await conversationId("bob@example.org")
+        var seen: [[String?]] = []
+        for try await items in store.galleryStream(conversationId: id) {
+            seen.append(items.map(\.attachment.localPath))
+            if seen.count == 1 {
+                try await store.setAttachmentLocalPath(id: remote.id!, localPath: "r.jpg")
+            } else {
+                break
+            }
+        }
+        XCTAssertEqual(seen, [[nil], ["r.jpg"]])
+    }
+
+    func testTheGalleryGroupsByMonthAndSplitsMediaFromFiles() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func item(_ id: Int64, _ mime: String, _ sentAt: Date) -> GalleryItem {
+            GalleryItem(
+                attachment: Attachment(id: id, messageId: id, url: "u", mimeType: mime), sentAt: sentAt, isOutgoing: false)
+        }
+        func date(_ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 12))!
+        }
+        let items = [
+            item(1, "image/png", date(12, 20)), item(2, "audio/mp4", date(12, 10)), item(3, "video/mp4", date(12, 1)),
+            item(4, "application/pdf", date(11, 30)), item(5, "image/gif", date(11, 2)),
+        ]
+        let media = MediaGallery.months(of: items, in: .media, calendar: calendar)
+        XCTAssertEqual(media.map { $0.items.map(\.id) }, [[1, 3], [5]])
+        let firstOfDecember = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1))!
+        let firstOfNovember = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
+        XCTAssertEqual(media.map(\.start), [firstOfDecember, firstOfNovember])
+        let files = MediaGallery.months(of: items, in: .files, calendar: calendar)
+        XCTAssertEqual(files.map { $0.items.map(\.id) }, [[2], [4]])
+        XCTAssertTrue(MediaGallery.months(of: [], in: .media, calendar: calendar).isEmpty)
+    }
+
     func testLinkPreviewTotalsCountWhatIsStored() async throws {
         var totals = try await store.linkPreviewTotals()
         XCTAssertEqual(totals, .zero)

@@ -72,6 +72,9 @@ All notable changes to this project are documented in this file. The format foll
   not playing. A GIF too long or too large to keep at a useful size stays a still picture.
 - Formatting commands in the message field: with text selected, a Format submenu offers bold, italic, strikethrough and
   monospace, which write the directives of the text styling around the selection (or take them off).
+- "Media and files" in the menu of a chat: the pictures and videos shared in that chat in a grid grouped by month, and
+  its other files (audio too) as a list. A tap on a picture or video opens the viewer, which now swipes between the
+  items of the grid; a file that is not on the device (or was freed) shows its size and downloads on a tap.
 - Mentions in groups: typing `@` offers the people in the room, and a tap completes their nickname. In a message,
   `@nickname` of an occupant and the user's own nickname are marked.
 - Notifications by kind: Settings → Notifications chooses what alerts, among new messages, mentions, replies and

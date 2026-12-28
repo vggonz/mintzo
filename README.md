@@ -48,7 +48,8 @@ implements.
   encrypted in OMEMO conversations. Pictures and videos open in a full-screen viewer with zoom, a drag-down gesture to
   close it, and sharing or saving to Photos. Animated GIFs play while they are on screen, within a memory budget, and
   keep their animation when they are pasted or shared into Mintzo. Pictures and videos on the clipboard can be pasted
-  into the message field and are sent after a preview.
+  into the message field and are sent after a preview. "Media and files" in the chat menu gathers what was shared in
+  the chat: pictures and videos in a grid by month, other files in a list.
 - **Storage.** Settings shows how much space the files of the chats, the message database, profile pictures and link
   previews take, and frees the files of the chats by type, age and chat while keeping every message. A file that was
   freed is marked as removed from the device and is downloaded again when it is tapped, as long as the server still
@@ -440,7 +441,15 @@ An attachment row belongs to a message. A file message has an empty body; the st
   (at most 4096 px, so a 48-megapixel photo fits in memory) in a scroll view with pinch and double-tap zoom. A vertical
   drag at normal zoom moves the picture, fades the background and closes the viewer past a distance or speed threshold,
   or springs back. Videos play in the system player inside the same viewer. The viewer offers sharing and saving to
-  Photos, which only adds to the library. Other documents open in Quick Look.
+  Photos, which only adds to the library. Other documents open in Quick Look. Given several items (from the gallery),
+  the viewer pages between them with a `TabView`: only the page on screen plays a video, and only it and its
+  neighbours hold a decoded picture.
+- **Gallery.** "Media and files" in the chat menu (`ChatMediaView`) lists every attachment of the chat from
+  `ChatStore.galleryStream`, an observation that follows downloads and freed files. `MediaGallery.months` (MintzoCore,
+  pure) splits the list into pictures and videos (a grid) and other files, audio included (rows), grouped by the month
+  of the message. Retracting a message deletes its attachment rows, so taken-back files never show up. A file that is
+  not on the device (never fetched, or freed) is listed with its size and fetched on a tap through the same
+  `AttachmentCoordinator` the chat uses.
 - **Picking and capture.** Photos and videos come from the system picker (no photo-library permission is needed) or the
   camera. Photos are re-encoded, which removes EXIF and GPS metadata. Voice notes are AAC recordings of up to five
   minutes.
