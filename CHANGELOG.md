@@ -139,6 +139,13 @@ All notable changes to this project are documented in this file. The format foll
   the background it waits (up to two seconds) for the server to confirm what it sent, so the session it leaves behind
   can be taken up without losing or repeating anything; if that confirmation does not arrive, the extension uses the
   archive-only catch-up instead.
+- The app and the notification extension hand the stream over to each other explicitly. The extension holds a lock on
+  the stream while it works with it, and does not resume if the app is using it. When the app opens while the
+  extension is still reading, it asks the extension to stop (a notification between the two processes); the extension
+  stops after the stanzas it already has, leaves the session as it is and releases the lock, and the app takes the
+  stream up again with the counters the extension left, or signs in anew when the extension consumed something only
+  the app can reconcile. If the extension does not let go within a few seconds, the app signs in anew. An extension
+  that is told to stop before finding anything keeps the server's generic alert instead of suppressing it.
 
 ### Fixed
 

@@ -32,6 +32,8 @@ enum SharedContainer {
     static var omemoLockURL: URL { directory.appending(path: "omemo.lock") }
     /// How the app's stream can be resumed while the app sleeps (XEP-0198), for the notification extension.
     static var streamStateURL: URL { directory.appending(path: "stream-state.json") }
+    /// The lock of that session: whoever holds it, the app or the notification extension, is the one to use the session.
+    static var streamLockURL: URL { directory.appending(path: "stream.lock") }
     /// The lock that decides which process sends the queued messages: the app, or the share extension.
     static var outboxLockURL: URL { directory.appending(path: "outbox.lock") }
     /// What the extension reports about its runs, for Settings → Diagnostics.

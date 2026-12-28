@@ -495,7 +495,13 @@ the real alert. Most of its logic is in MintzoCore and MintzoXMPP, where it can 
   more than it handled and records its count before telling the server. It does not answer what the server replays
   (presence, queries) but marks the record stale, and the app then signs in anew instead of resuming. Before the app is
   suspended it waits for the server to confirm what it sent, and leaves no record for the extension if it does not,
-  because the extension could not send those stanzas again.
+  because the extension could not send those stanzas again. Only one process uses the stream at a time: the extension
+  holds `stream.lock` while it reads and does not resume when the lock is taken; when the app starts while the
+  extension holds it, the app posts `StreamHandoffSignal` (a Darwin notification), the extension stops after the
+  stanzas already read, leaves the session and releases the lock, and the app then decides with
+  `StreamTakeover.decide`: keep its own counters when nothing happened in between, adopt the extension's record when
+  it left the stream resumable and not stale, or sign in anew. If the lock is not released within a few seconds the
+  app signs in anew, which ends the old session because the resource is fixed.
 - **`Mintzo/Shared`:** sources compiled into the app and both extensions: `SharedContainer`, `CredentialVault`,
   `PreviewText`, `DatabaseChangeSignal` (a Darwin notification telling the app to re-read what an extension wrote, since
   GRDB cannot see another process's writes) and `ExtensionLog`.

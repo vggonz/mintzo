@@ -403,6 +403,7 @@ final class AppLaunch {
                 accountId: accountId, jid: account.jid, password: password, store: store,
                 lockURL: SharedContainer.omemoLockURL,
                 streamStateURL: SharedContainer.isShared ? SharedContainer.streamStateURL : nil,
+                streamLockURL: SharedContainer.isShared ? SharedContainer.streamLockURL : nil,
                 appInfo: Self.appInfo, log: { ExtensionLog.add("refresh: \($0)") })
             // A call found minutes or hours late would not ring any more, so none is handed over.
             let outcome = try await catchUp.run(timeout: 20)
@@ -455,6 +456,7 @@ final class AppLaunch {
             omemoLockURL: SharedContainer.isShared ? SharedContainer.omemoLockURL : nil,
             outboxLockURL: SharedContainer.isShared ? SharedContainer.outboxLockURL : nil,
             streamStateURL: SharedContainer.isShared ? SharedContainer.streamStateURL : nil,
+            streamLockURL: SharedContainer.isShared ? SharedContainer.streamLockURL : nil,
             resource: Self.sessionResource)
         let saver = MediaLibrarySaver(store: store, files: files)
         let coordinator = AttachmentCoordinator(

@@ -22,6 +22,8 @@ public final class PushCatchUp {
         case timedOut
         /// Nothing new was found, but some group could not be read to the end, so that proves nothing.
         case incomplete
+        /// The app asked for the session before the run found anything.
+        case handedOver
 
         public var description: String {
             switch self {
@@ -31,6 +33,7 @@ public final class PushCatchUp {
             case .noArchive: return "the server has no message archive"
             case .timedOut: return "ran out of time"
             case .incomplete: return "some groups could not be read"
+            case .handedOver: return "the app took the session over"
             }
         }
     }
@@ -165,6 +168,12 @@ public final class PushCatchUp {
         private func write(_ phase: StreamResumptionRecord.Phase, h: UInt32, stale: Bool, closing: Bool = false) {
             lock.withLock {
                 guard !isClosed else { return }
+                // The app took the session over without waiting for the lock: the session is its now, and what it
+                // wrote is not for the extension to overwrite.
+                if store.load()?.phase == .live {
+                    isClosed = true
+                    return
+                }
                 record.phase = phase
                 record.h = h
                 record.staleForApp = record.staleForApp || stale
@@ -212,6 +221,15 @@ public final class PushCatchUp {
         var count: Int { lock.withLock { items } }
     }
 
+    /// Whether the app asked for the session. Set from the notification of another process, on whichever thread.
+    private final class HandoffRequest: @unchecked Sendable {
+        private let lock = NSLock()
+        private var requested = false
+
+        func request() { lock.withLock { requested = true } }
+        var isRequested: Bool { lock.withLock { requested } }
+    }
+
     /// The newest items asked from the archive. Receipts and markers are archived too, so it is more than the
     /// handful of messages worth showing.
     private static let pageSize = 30
@@ -241,9 +259,10 @@ public final class PushCatchUp {
     private let password: String
     private let store: MintzoCore.ChatStore
     private let lockURL: URL
-    /// Where the app notes how its session can be resumed; `nil` when there is none (no App Group), and then the
-    /// session is not resumed and the archives are read.
+    /// Where the app notes how its session can be resumed, and the lock that says who may use it; `nil` when there is
+    /// none (no App Group), and then the session is not resumed and the archives are read.
     private let streamStateURL: URL?
+    private let streamLockURL: URL?
     private let appInfo: XMPPAccountSession.AppInfo
     private let log: @Sendable (String) -> Void
 
@@ -262,7 +281,8 @@ public final class PushCatchUp {
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, lockURL: URL,
-        streamStateURL: URL? = nil, appInfo: XMPPAccountSession.AppInfo, log: @escaping @Sendable (String) -> Void = { _ in }
+        streamStateURL: URL? = nil, streamLockURL: URL? = nil, appInfo: XMPPAccountSession.AppInfo,
+        log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.accountId = accountId
         self.jid = jid
@@ -270,6 +290,7 @@ public final class PushCatchUp {
         self.store = store
         self.lockURL = lockURL
         self.streamStateURL = streamStateURL
+        self.streamLockURL = streamLockURL
         self.appInfo = appInfo
         self.log = log
     }
@@ -294,6 +315,8 @@ public final class PushCatchUp {
         let (client, selector) = MinimalSession.makeClient(jid: jid, password: password, log: log)
         let domain = BareJID(jid).domain
         let resumption = makeResumption()
+        defer { resumption?.release() }
+        let handoff = resumption?.handoff
 
         // Encrypted room messages name their sender by nickname only; what the app learned about who is who is needed.
         let directory = RoomDirectory(store: store, accountId: accountId)
@@ -350,20 +373,22 @@ public final class PushCatchUp {
         func isUnexplained() -> Bool {
             news.isEmpty && stored == 0 && call == nil && callWatch.recentCount == 0 && ownNotes == 0
         }
+        // The app wants the session, so what is left to read is left to it.
+        func isHandedOver() -> Bool { handoff?.isRequested == true }
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
             let replayed = await readReplay(resumption)
             if replayed {
                 announceSync()
                 // What the session held is read one stanza at a time, so what the next one needs is stored by then.
-                await settle(live, deadline: deadline)
+                await settle(live, deadline: deadline, handoff: handoff)
                 call = await ringingCall(callWatch)
                 if let call, let onCall { callHandled = await onCall(call) }
             }
             // What the session held is all there is to read, unless it did not explain the push: the archives are asked
             // too, on the same connection (a push can come ahead of the stanza).
             var pendingDelays = retryDelays[...]
-            while !replayed || isUnexplained() {
+            while (!replayed || isUnexplained()) && !isHandedOver() {
                 callWatch.beginPass()
                 archiveTally.beginPass()
                 announceSync()
@@ -375,20 +400,22 @@ public final class PushCatchUp {
                     if let call, let onCall { callHandled = await onCall(call) }
                 }
                 // A phone that is ringing leaves the rooms to the app, which is about to start.
-                if !callHandled {
+                if !callHandled, !isHandedOver() {
                     await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline, isUnexplained: isUnexplained)
                 }
                 // What was just read may still be decrypted or stored, so the wait comes before the check.
                 guard let delay = pendingDelays.first, isUnexplained(), Date().addingTimeInterval(delay + 3) < deadline
                 else { break }
                 pendingDelays = pendingDelays.dropFirst()
-                try await Task.sleep(for: .seconds(delay))
+                try await pause(delay, handoff: handoff)
                 guard isUnexplained() else { break }
                 retries += 1
             }
         } catch {
             failure = error
         }
+        // A request that comes later, while the extension leaves the session, cuts nothing short.
+        let wasCutShort = isHandedOver()
         liveContinuation.finish()
         await reader?.value
         continuation.finish()
@@ -397,16 +424,19 @@ public final class PushCatchUp {
         if let omemo {
             // Keys used up by the messages just read are replaced and new sessions are confirmed to the sender.
             await omemo.archiveSyncFinishedAndWait()
-            if failure == nil, sawEncryptedContent {
-                try? await Task.sleep(for: .seconds(min(2, max(0, deadline.timeIntervalSinceNow))))
+            if failure == nil, sawEncryptedContent, !isHandedOver() {
+                try? await pause(min(2, max(0, deadline.timeIntervalSinceNow)), handoff: handoff)
             }
         }
         if let resumption { await leave(resumption) }
         try? await client.disconnect(force: true)
+        // Only now may the app use the session.
+        resumption?.release()
 
         if news.isEmpty, call == nil {
             if let failure { throw failure }
             if isIncomplete { throw Failure.incomplete }
+            if wasCutShort, isUnexplained() { throw Failure.handedOver }
         }
         // Messages of several conversations come in the order they were read, not the order they were written.
         let notices = news.enumerated()
@@ -422,10 +452,27 @@ public final class PushCatchUp {
 
     // MARK: Resumption
 
-    /// The app's session, to be taken up, when the app has left one asleep on the server.
-    private struct Resumption {
+    /// The app's session, to be taken up, when the app has left one asleep on the server. The run holds its lock, which
+    /// the app waits for, from before the record is read until the connection is down.
+    private final class Resumption {
         let module: SharedStreamManagement
         let writer: RecordWriter
+        let handoff = HandoffRequest()
+        private let lock: ProcessLock
+        private var observer: StreamHandoffSignal.Observer?
+
+        init(module: SharedStreamManagement, writer: RecordWriter, lock: ProcessLock) {
+            self.module = module
+            self.writer = writer
+            self.lock = lock
+            observer = StreamHandoffSignal.Observer { [handoff] in handoff.request() }
+        }
+
+        /// The app may use the session from here on.
+        func release() {
+            observer = nil
+            lock.release()
+        }
     }
 
     /// The server hands over what it holds for the phone within moments of the resumption; a session that does not
@@ -436,15 +483,25 @@ public final class PushCatchUp {
     private static let flushTimeout: TimeInterval = 1.5
 
     private func makeResumption() -> Resumption? {
-        guard let streamStateURL else { return nil }
+        guard let streamStateURL, let streamLockURL else { return nil }
+        // The app may be taking the session over this very moment, or an earlier run may be letting go of it.
+        let streamLock = ProcessLock(url: streamLockURL)
+        guard streamLock.tryAcquire() else {
+            log("The app's session is in use; the archives are read instead")
+            return nil
+        }
+        // Read with the lock held: what the app or an earlier run left is final by then.
         let store = StreamResumptionStore(url: streamStateURL)
-        guard let record = store.load(), record.isResumable else { return nil }
+        guard let record = store.load(), record.isResumable else {
+            streamLock.release()
+            return nil
+        }
         let module = SharedStreamManagement(role: .notificationExtension)
         module.adopt(record)
         let writer = RecordWriter(store: store, base: record)
         // The record states what the server is about to be told, and is written before it is.
         module.onAcknowledge = { h, stale in writer.holding(h: h, stale: stale) }
-        return Resumption(module: module, writer: writer)
+        return Resumption(module: module, writer: writer, lock: streamLock)
     }
 
     /// Lets go of the session, which the app takes up again: what was handled is acknowledged and recorded, and the
@@ -472,8 +529,16 @@ public final class PushCatchUp {
     }
 
     /// Waits until the stanzas of the resumed session that arrived are read and stored.
-    private func settle(_ live: LiveState, deadline: Date) async {
-        while !live.isIdle, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+    private func settle(_ live: LiveState, deadline: Date, handoff: HandoffRequest?) async {
+        while !live.isIdle, Date() < deadline, handoff?.isRequested != true {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Waits for `seconds`, or less when the app asks for the session.
+    private func pause(_ seconds: TimeInterval, handoff: HandoffRequest?) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end, handoff?.isRequested != true { try await Task.sleep(for: .milliseconds(100)) }
     }
 
     /// Whether the app's session was taken up and the server has handed over all it holds for the phone. If not, the

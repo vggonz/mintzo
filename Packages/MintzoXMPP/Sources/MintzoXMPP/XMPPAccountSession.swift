@@ -71,7 +71,11 @@ public final class XMPPAccountSession {
     /// The stream management of the session (XEP-0198), which can be handed to the notification extension while the app sleeps.
     private let streams: SharedStreamManagement
     private let streamStateStore: StreamResumptionStore?
+    /// The lock that says who may use the session; while the app holds it the notification extension keeps away.
+    private let streamLockURL: URL?
     @ObservationIgnored private var lastStreamPhase: StreamResumptionRecord.Phase?
+    /// The generation of the record the app last left for the extension; another one means the extension used the session.
+    @ObservationIgnored private var lastStreamGeneration = 0
     let presenceStore: DefaultPresenceStore
     private let policy: ReconnectPolicy
     private let logger = Logger(subsystem: "com.denibol.mintzo", category: "session")
@@ -106,7 +110,8 @@ public final class XMPPAccountSession {
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, appInfo: AppInfo,
         attachments: AttachmentFiles, avatarFiles: AttachmentFiles, omemoLockURL: URL? = nil, outboxLockURL: URL? = nil,
-        streamStateURL: URL? = nil, policy: ReconnectPolicy = ReconnectPolicy(), resource: String? = nil
+        streamStateURL: URL? = nil, streamLockURL: URL? = nil, policy: ReconnectPolicy = ReconnectPolicy(),
+        resource: String? = nil
     ) {
         self.accountId = accountId
         self.jid = jid
@@ -206,6 +211,7 @@ public final class XMPPAccountSession {
         self.endpoints = selector
         self.streams = streams
         self.streamStateStore = streamStateURL.map { StreamResumptionStore(url: $0) }
+        self.streamLockURL = streamLockURL
         self.presenceStore = presenceStore
         calls.attach(client: client, presence: presenceStore, capabilities: capabilitiesCache, gate: callGate)
 
@@ -313,6 +319,14 @@ public final class XMPPAccountSession {
         isSuspended = true
         retryTask?.cancel()
         livenessTask?.cancel()
+        // Still waiting to take the session back: the record is the extension's now, and the app's own count is out of
+        // date, so saving it would hide what the extension did.
+        if lastStreamPhase == .suspended {
+            if case .failed = status { return }
+            status = .offline
+            record("Suspended")
+            return
+        }
         // Whoever takes the session over cannot send again what the server has not acknowledged yet.
         let isSettled = await streams.flush(timeout: 2)
         guard isSuspended else { return }
@@ -372,11 +386,73 @@ public final class XMPPAccountSession {
             return
         }
         lastStreamPhase = .suspended
+        let generation = streamStateStore.load()?.generation ?? 0
+        lastStreamGeneration = generation
         streamStateStore.save(
             StreamResumptionRecord(
                 phase: .suspended, id: held.id, boundJid: boundJid, h: max(held.h, streams.handledCount),
-                maxSeconds: held.maxSeconds, updatedAt: Date(), generation: streamStateStore.load()?.generation ?? 0))
+                maxSeconds: held.maxSeconds, updatedAt: Date(), generation: generation))
     }
+
+    /// Takes the session back before the app connects, when it was left to the extension: the extension may have used
+    /// it, and then what it acknowledged is more than the app's own count says. Call it holding the stream lock, so
+    /// that the extension is not using the session, and it will not start to.
+    private func claimStream() {
+        guard let streamStateStore, lastStreamPhase == .suspended else { return }
+        switch StreamTakeover.decide(found: streamStateStore.load(), leftGeneration: lastStreamGeneration) {
+        case .keepOwn:
+            break
+        case .adopt(let left):
+            streams.adopt(left)
+            record("Took the session back from the notification extension (\(left.h) stanzas handled)")
+        case .signInAnew:
+            streams.forgetSession()
+            record("The notification extension left nothing to resume; signing in anew")
+        }
+        // Before the lock goes, so that the extension that comes next finds the session taken.
+        writeLiveRecord()
+    }
+
+    /// The lock is not free: the extension is using the session. It is asked to let go, and the connection starts when
+    /// it has; if it does not in time, the session is given up and a new one signed in (the server ends the old one when
+    /// the same resource signs in).
+    private func connectAfterHandoff(_ lock: ProcessLock) {
+        status = .connecting
+        record("Waiting for the notification extension to let go of the session")
+        retryTask = Task { [weak self] in
+            var holds = false
+            let deadline = Date().addingTimeInterval(Self.handoffTimeout)
+            var nextRequest = Date.distantPast
+            while !Task.isCancelled {
+                holds = lock.tryAcquire()
+                if holds || Date() >= deadline { break }
+                // The extension that gets the lock next did not hear the first request.
+                if Date() >= nextRequest {
+                    StreamHandoffSignal.post()
+                    nextRequest = Date().addingTimeInterval(0.5)
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, !Task.isCancelled, self.wantsConnection, !self.isSuspended,
+                self.client.state == .disconnected()
+            else {
+                lock.release()
+                return
+            }
+            if holds {
+                self.claimStream()
+            } else {
+                self.record("The notification extension did not let go of the session; signing in anew")
+                self.streams.forgetSession()
+                self.writeLiveRecord()
+            }
+            lock.release()
+            self.login()
+        }
+    }
+
+    /// How long the app waits for the extension to let go of the session.
+    private static let handoffTimeout: TimeInterval = 4
 
     private func clearStreamState() {
         lastStreamPhase = nil
@@ -390,13 +466,29 @@ public final class XMPPAccountSession {
         retryTask?.cancel()
         retryTask = nil
         guard client.state == .disconnected() else { return false }
+        // A session left to the notification extension is taken back first, unless the extension is using it.
+        if lastStreamPhase == .suspended, let streamLockURL {
+            let lock = ProcessLock(url: streamLockURL)
+            if lock.tryAcquire() {
+                claimStream()
+                lock.release()
+            } else {
+                StreamHandoffSignal.post()
+                connectAfterHandoff(lock)
+                return true
+            }
+        }
+        login()
+        return true
+    }
+
+    private func login() {
         markStreamLive()
         status = .connecting
         record("Connecting to \(BareJID(jid).domain)")
         attemptStarted = Date()
         attemptConnected = false
         client.login()
-        return true
     }
 
     private func handle(_ state: XMPPClient.State) {

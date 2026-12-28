@@ -90,4 +90,29 @@ final class StreamResumptionTests: XCTestCase {
         store.clear(ifMatching: StreamResumptionRecord(phase: .suspended, id: "abc", h: 2, updatedAt: other.updatedAt))
         XCTAssertEqual(store.load()?.h, 1)
     }
+
+    func testTheAppTakesBackTheSessionAccordingToWhatTheExtensionLeft() {
+        let address = "me@example.org/Mintzo-1"
+        func record(
+            _ phase: StreamResumptionRecord.Phase, generation: Int, id: String? = "abc", stale: Bool = false
+        ) -> StreamResumptionRecord {
+            StreamResumptionRecord(
+                phase: phase, id: id, boundJid: address, h: 9, generation: generation, staleForApp: stale)
+        }
+
+        // The app's own record, untouched: its own count of the session stands.
+        XCTAssertEqual(StreamTakeover.decide(found: record(.suspended, generation: 4), leftGeneration: 4), .keepOwn)
+
+        // The extension used the session, so it gave the record the next generation, whatever phase it left it in.
+        let finished = record(.suspended, generation: 5)
+        XCTAssertEqual(StreamTakeover.decide(found: finished, leftGeneration: 4), .adopt(finished))
+        let cutShort = record(.extensionHeld, generation: 5)
+        XCTAssertEqual(StreamTakeover.decide(found: cutShort, leftGeneration: 4), .adopt(cutShort))
+
+        // The extension took in what only the app can learn again, or the server's session is gone, or nothing is there.
+        XCTAssertEqual(StreamTakeover.decide(found: record(.suspended, generation: 5, stale: true), leftGeneration: 4), .signInAnew)
+        XCTAssertEqual(StreamTakeover.decide(found: record(.suspended, generation: 5, id: nil), leftGeneration: 4), .signInAnew)
+        XCTAssertEqual(StreamTakeover.decide(found: record(.live, generation: 5), leftGeneration: 4), .signInAnew)
+        XCTAssertEqual(StreamTakeover.decide(found: nil, leftGeneration: 4), .signInAnew)
+    }
 }

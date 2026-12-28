@@ -69,6 +69,7 @@ final class NotificationService: UNNotificationServiceExtension {
             accountId: accountId, jid: account.jid, password: password, store: store,
             lockURL: SharedContainer.omemoLockURL,
             streamStateURL: SharedContainer.isShared ? SharedContainer.streamStateURL : nil,
+            streamLockURL: SharedContainer.isShared ? SharedContainer.streamLockURL : nil,
             appInfo: .forExtension, log: { ExtensionLog.add($0) })
         let appLedger = SharedSettings.alertLedger
         let runLedger = SharedSettings.pushRunLedger

@@ -74,6 +74,28 @@ public struct StreamResumptionRecord: Codable, Sendable, Equatable {
     }
 }
 
+/// What the app does with the session before it connects again, after it left the session to the extension.
+public enum StreamTakeover: Equatable, Sendable {
+    /// The extension did not use the session: the app's own count of it is right.
+    case keepOwn
+    /// The extension used it, so what it acknowledged is more than the app's count says: resume from its record.
+    case adopt(StreamResumptionRecord)
+    /// There is nothing to resume, or the extension took in what only the app can learn again: sign in anew.
+    case signInAnew
+
+    /// - Parameters:
+    ///   - found: the record in the file, read while holding the stream lock.
+    ///   - leftGeneration: the generation of the record the app wrote when it let go of the session. The extension gives
+    ///     every record it writes the next one, so any other value means it used the session (or that the file was
+    ///     replaced), and the app cannot tell what it did to the count.
+    public static func decide(found: StreamResumptionRecord?, leftGeneration: Int) -> StreamTakeover {
+        guard let found else { return .signInAnew }
+        if found.phase == .suspended, found.generation == leftGeneration { return .keepOwn }
+        if found.isResumable, !found.staleForApp { return .adopt(found) }
+        return .signInAnew
+    }
+}
+
 /// The record in a file of the shared container. Every failure reads as "no record": the extension then goes the long
 /// way round, which is always right.
 public struct StreamResumptionStore: Sendable {
