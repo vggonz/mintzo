@@ -91,7 +91,7 @@ extension MediaImporter {
         guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else {
             throw MediaImportError.unreadable
         }
-        return try await Self.representation(of: provider, type: UTType.image.identifier) { try self.photo(at: $0) }
+        return try await Self.representation(of: provider, type: Self.imageType(of: provider)) { try self.photo(at: $0) }
     }
 
     /// The file the pasteboard offers lives in a temporary place that is removed when the callback returns, so `work`

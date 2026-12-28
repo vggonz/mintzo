@@ -67,6 +67,9 @@ All notable changes to this project are documented in this file. The format foll
 - Privacy manifests (`PrivacyInfo.xcprivacy`) for the app and its two extensions: no tracking and no collected data;
   the reasons for the `UserDefaults` and file-date APIs the app uses.
 - A group invitation shows the domain of the room it comes from under the room's name.
+- Animated GIFs play in the chat while the message is on screen, and in the viewer. Playback stops, and the frames are
+  released, when a message scrolls away, with Reduce Motion on, or in Low Power Mode; a "GIF" badge marks a GIF that is
+  not playing. A GIF too long or too large to keep at a useful size stays a still picture.
 
 ### Changed
 
@@ -94,6 +97,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- The title of a chat with a long group subject overflowed its centre position after a swipe back that was cancelled:
+  the subject now stays within the space between the toolbar buttons.
 - A note to yourself sent from Mintzo did not show up in another client (for example a web client) unless that client was
   open when it was sent. The server removes the recipient from a message addressed to your own address, which some
   clients refuse to handle once they read it back from the archive. Notes are now addressed to your own full address (the

@@ -207,6 +207,11 @@ private struct MediaThumbnail: View {
     let isUploading: Bool
 
     @State private var image: UIImage?
+    /// The playing animation of a GIF, held only while the row is on the screen.
+    @State private var animation: UIImage?
+    @State private var isGIF = false
+    @State private var isOnScreen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// A thumbnail already made is there from the first frame, so that the row doesn't change size when it comes back
     /// into view.
@@ -234,13 +239,30 @@ private struct MediaThumbnail: View {
         return false
     }
 
+    private var imageURL: URL? {
+        if case .image(let url) = source { return url }
+        return nil
+    }
+
+    /// A GIF plays in the chat while it is on the screen, unless the person asked for less motion or for saving power;
+    /// it then shows its first frame, and plays in the viewer.
+    private var playsGIF: Bool { !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled }
+
+    private struct PlaybackKey: Equatable {
+        var url: URL?
+        var isOnScreen: Bool
+        var plays: Bool
+    }
+
     var body: some View {
         Color.clear
             .aspectRatio(ratio, contentMode: .fit)
             .frame(maxWidth: 240)
             .background(.quaternary)
             .overlay {
-                if let image {
+                if let animation {
+                    AnimatedImageView(image: animation)
+                } else if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 }
             }
@@ -254,12 +276,35 @@ private struct MediaThumbnail: View {
                         .shadow(radius: 4)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if isGIF, animation == nil {
+                    Text(verbatim: "GIF")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(6)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            .onScrollVisibilityChange(threshold: 0.3) { isOnScreen = $0 }
             .taskWhenVisible(id: source) {
                 switch source {
                 case .image(let url): image = await Thumbnails.image(at: url, maxPixel: 720)
                 case .video(let url): image = await Thumbnails.poster(forVideoAt: url)
                 }
+            }
+            .task(id: PlaybackKey(url: imageURL, isOnScreen: isOnScreen, plays: playsGIF)) {
+                guard let url = imageURL, isOnScreen else {
+                    animation = nil
+                    return
+                }
+                guard await AnimatedImages.isAnimated(at: url), !Task.isCancelled else { return }
+                isGIF = true
+                let playing = playsGIF ? await AnimatedImages.forChat(at: url) : nil
+                // A row that left the screen meanwhile must not keep the frames.
+                if !Task.isCancelled { animation = playing }
             }
     }
 }

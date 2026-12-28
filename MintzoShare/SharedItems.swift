@@ -84,7 +84,9 @@ struct SharedItems {
     private static func copy(_ item: FileItem, with importer: MediaImporter) async throws -> PickedFile {
         switch item.kind {
         case .image:
-            return try await representation(of: item.provider, type: UTType.image.identifier) { try importer.photo(at: $0) }
+            return try await representation(of: item.provider, type: MediaImporter.imageType(of: item.provider)) {
+                try importer.photo(at: $0)
+            }
         case .video:
             let stored = try await representation(of: item.provider, type: UTType.movie.identifier) {
                 try importer.storeMovie(at: $0, copy: true)

@@ -219,7 +219,8 @@ enum ViewerImages {
     static let maxPixel = 4096
 
     static func load(_ url: URL) async -> UIImage? {
-        await Task.detached(priority: .userInitiated) { () -> UIImage? in
+        if let animation = await AnimatedImages.forViewer(at: url) { return animation }
+        return await Task.detached(priority: .userInitiated) { () -> UIImage? in
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
             let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? maxPixel

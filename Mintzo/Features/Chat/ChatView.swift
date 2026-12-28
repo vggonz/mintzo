@@ -22,6 +22,8 @@ struct ChatView: View {
     /// instead of scrolling there.
     @State private var awaitsLanding: Bool
     @State private var composerFocused = false
+    /// The width of the chat, to cap the title in the bar (see `titleWidthCap`).
+    @State private var viewWidth: CGFloat = 0
     @AppStorage(Preferences.reactionPaletteKey) private var reactionPaletteData = Data()
     @AppStorage(Preferences.linkPreviewsKey) private var showsLinkPreviews = false
     /// A document opened from a message, shown by the system's preview.
@@ -164,6 +166,7 @@ struct ChatView: View {
 
     var body: some View {
         list
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewWidth = $0 }
         .environment(\.attachmentViewer, attachmentViewer)
         .quickLookPreview($viewingFile)
         .fullScreenCover(item: $viewingMedia) { MediaViewer(item: $0) }
@@ -536,26 +539,39 @@ struct ChatView: View {
         .accessibilityLabel(Text("Call"))
     }
 
-    /// The title is left at its own size, so that the bar keeps it centred; a little room at each side makes it easier
-    /// to hit. A tap on the empty part of the bar does nothing: the conversation doesn't scroll to the top from it.
+    /// What the bar leaves for the title between the back button and the buttons at the other side, which the bar keeps
+    /// symmetric so that the title stays centred. After a back swipe that is cancelled the bar lays the title out
+    /// without a width, and a long subject (a group's description) then overflows the screen: the title view caps its
+    /// own width at this.
+    private var titleWidthCap: CGFloat {
+        guard viewWidth > 0 else { return 200 }
+        let hasCall = !viewModel.isGroup && !viewModel.isSelfChat && viewModel.model.calls != nil
+        return max(120, viewWidth - 2 * (hasCall ? 112 : 68))
+    }
+
+    /// A little room at each side of the title makes it easier to hit. A tap on the empty part of the bar does
+    /// nothing: the conversation doesn't scroll to the top from it.
     private var titleView: some View {
         Button {
             if viewModel.isGroup { showsGroupInfo = true } else { showsContactProfile = true }
         } label: {
-            VStack(spacing: 0) {
-                Text(verbatim: viewModel.conversation.displayTitle)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                TimelineView(.everyMinute) { context in
-                    Text(verbatim: subtitle(now: context.date))
-                        .font(.caption)
-                        .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)
+            WidthCap(limit: titleWidthCap) {
+                VStack(spacing: 0) {
+                    Text(verbatim: viewModel.conversation.displayTitle)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    TimelineView(.everyMinute) { context in
+                        Text(verbatim: subtitle(now: context.date))
+                            .font(.caption)
+                            .foregroundStyle(viewModel.isPeerTyping ? Color.accentColor : Color.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
+                .padding(.horizontal, 12)
             }
-            .padding(.horizontal, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -629,6 +645,21 @@ struct ChatView: View {
         } label: {
             Image(systemName: "ellipsis.circle")
         }
+    }
+}
+
+/// Offers its content at most `limit` of width, even when it is laid out without a width to fit in (which makes a
+/// line of text ask for as much as it needs instead of truncating).
+private struct WidthCap: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        return content.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? limit, limit), height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

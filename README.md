@@ -46,8 +46,9 @@ implements.
   while the app is closed.
 - **Files and media.** Photo library, camera, documents, voice notes and location, uploaded with HTTP File Upload and
   encrypted in OMEMO conversations. Pictures and videos open in a full-screen viewer with zoom, a drag-down gesture to
-  close it, and sharing or saving to Photos. Pictures and videos on the clipboard can be pasted into the message
-  field and are sent after a preview.
+  close it, and sharing or saving to Photos. Animated GIFs play while they are on screen, within a memory budget, and
+  keep their animation when they are pasted or shared into Mintzo. Pictures and videos on the clipboard can be pasted
+  into the message field and are sent after a preview.
 - **Storage.** Settings shows how much space the files of the chats, the message database, profile pictures and link
   previews take, and frees the files of the chats by type, age and chat while keeping every message. A file that was
   freed is marked as removed from the device and is downloaded again when it is tapped, as long as the server still

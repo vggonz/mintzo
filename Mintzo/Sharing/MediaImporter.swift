@@ -68,6 +68,12 @@ struct MediaImporter: Sendable {
         return try photo(data)
     }
 
+    /// The type to ask a provider for its picture in. Asked as a plain image, a provider may hand over a still copy of
+    /// a GIF (the first type it holds that fits, often a PNG), so a GIF is asked for by its own type.
+    static func imageType(of provider: NSItemProvider) -> String {
+        provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier) ? UTType.gif.identifier : UTType.image.identifier
+    }
+
     /// `keepOriginal` stores the source untouched at the given place; it is used for GIFs, which would lose their animation.
     private func photo(
         from source: CGImageSource, byteCount: Int64, keepOriginal: (URL) throws -> Void
@@ -82,9 +88,11 @@ struct MediaImporter: Sendable {
                 files.remove(name)
                 throw MediaImportError.unreadable
             }
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
             return PickedFile(
                 localPath: name, mimeType: "image/gif", fileName: "image.gif", byteSize: byteCount,
-                width: nil, height: nil, durationMs: nil)
+                width: properties?[kCGImagePropertyPixelWidth] as? Int,
+                height: properties?[kCGImagePropertyPixelHeight] as? Int, durationMs: nil)
         }
 
         guard let image = Thumbnail.cgImage(from: source, maxPixel: Self.maxPhotoSide, decodeImmediately: false) else {
