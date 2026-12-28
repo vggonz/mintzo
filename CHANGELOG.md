@@ -146,6 +146,13 @@ All notable changes to this project are documented in this file. The format foll
   stream up again with the counters the extension left, or signs in anew when the extension consumed something only
   the app can reconcile. If the extension does not let go within a few seconds, the app signs in anew. An extension
   that is told to stop before finding anything keeps the server's generic alert instead of suppressing it.
+- The notification extension keeps its connection open after it has found what a push is about, on builds that may
+  suppress the server's alert. It tells what it found as local notifications (with the sound and the badge), drops
+  the server's alert, and goes on reading and storing what the session receives for up to ten seconds after the latest
+  push, and at most eighteen from the first, telling each new message as it is stored. A push that arrives meanwhile
+  finds the work done and is dropped at once; one that arrives while the extension is still reading, or in the last
+  seconds of the window, waits and is then served by a session of its own. The connection is let go as soon as the
+  app opens, the connection drops, or a call comes in (which the extension hands to the phone, or announces).
 
 ### Fixed
 

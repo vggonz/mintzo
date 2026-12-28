@@ -13,6 +13,10 @@ final class NotificationService: UNNotificationServiceExtension {
     /// finish its work; the watchdog hands the alert over before the system takes the extension away.
     private static let catchUpTimeout: TimeInterval = 17
     private static let watchdogDelay: TimeInterval = 24
+    /// A push that waited for the session in use still has to be over, with the session left, before the watchdog:
+    /// what its run may take is counted from the push's arrival, and a run with less than this is not worth starting.
+    private static let catchUpBudget: TimeInterval = 20
+    private static let shortestCatchUp: TimeInterval = 5
     /// A push can come ahead of its message in the archive: when nothing is found the archive is asked again, about
     /// two and about five seconds after the first query.
     private static let archiveRetryDelays: [TimeInterval] = [2, 3]
@@ -28,23 +32,24 @@ final class NotificationService: UNNotificationServiceExtension {
 
         let pending = pending
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.watchdogDelay) {
-            if pending.complete(.generic(badge: nil)) { ExtensionLog.add("gave up: ran out of time") }
+            if pending.completeWithFallback() { ExtensionLog.add("gave up: ran out of time") }
         }
         Task { @MainActor in
-            let decision = await Self.decide()
+            let decision = await SessionHost.decide(for: pending)
             if case .show(_, let earlier, _) = decision, !pending.isFinished { await Self.post(earlier) }
             if pending.complete(decision) { ExtensionLog.add("alert delivered: \(decision.summary)") }
         }
     }
 
     override func serviceExtensionTimeWillExpire() {
-        if pending.complete(.generic(badge: nil)) { ExtensionLog.add("gave up: the system ended the extension") }
+        if pending.completeWithFallback() { ExtensionLog.add("gave up: the system ended the extension") }
     }
 
     // MARK: Work
 
+    /// Works out what to tell about this push. Only one push at a time does this for the process (see `SessionHost`).
     @MainActor
-    private static func decide() async -> PushDecision {
+    fileprivate static func decide(session: SessionHost.Session, pending: PendingPush) async -> PushDecision {
         let canSuppress = Bundle.main.object(forInfoDictionaryKey: "MintzoCanSuppress") as? Bool ?? false
         // The app needs to know whether it may count on this extension to drop the server's alert.
         SharedSettings.noteExtension(canSuppress: canSuppress)
@@ -73,14 +78,106 @@ final class NotificationService: UNNotificationServiceExtension {
             appInfo: .forExtension, log: { ExtensionLog.add($0) })
         let appLedger = SharedSettings.alertLedger
         let runLedger = SharedSettings.pushRunLedger
+        let badgeLedger = SharedSettings.badgeLedger
         // The app is the one holding the keys while it is alive, and it is not waited for: only when it has not been
         // seen a moment ago is the archive asked again for a message that may still be on its way there. What an
         // earlier push run stored does not stop the retry: the message of this push may be behind it.
         let retryDelays: [TimeInterval] = appLedger.hasRecent() ? [] : archiveRetryDelays
+
+        func callPlan(_ call: PushCall) async -> NotificationPlan {
+            let title = (try? await store.notificationTitle(accountId: accountId, jid: call.peer)) ?? call.peer
+            return NotificationPlan(conversationJid: call.peer, title: title, body: .incomingCall(call.media))
+        }
+
+        /// What the user is told about what the run found.
+        func conclude(_ outcome: PushCatchUp.Outcome?, fetched: Bool) async -> PushDecision {
+            let notices = outcome?.notices ?? []
+            if !notices.isEmpty { DatabaseChangeSignal.post() }
+            // Asked after the run, as the app may have stored a message while it went on; and before this run is noted.
+            let appHadIt = appLedger.hasRecent()
+            let earlierRunHadIt = runLedger.hasRecent()
+            // A push that follows right behind this one (a burst) finds what was stored here already, and must be able
+            // to tell that it was dealt with.
+            if let outcome, outcome.stats.stored > 0 || !notices.isEmpty { runLedger.record() }
+
+            var plans = await NoticePlans.make(
+                from: notices, store: store, accountId: accountId, showsPreview: SharedSettings.showsNotificationPreviews,
+                kinds: SharedSettings.notificationKinds)
+            // A call the phone is not going to ring for is announced, as the newest thing there is. Muting a chat does
+            // not silence its calls: the other side is waiting.
+            if let outcome, let call = outcome.call, !outcome.callHandled { plans.append(await callPlan(call)) }
+            // Without the count, the icon keeps what it shows rather than a wrong number.
+            guard let badge = try? await store.unreadBadgeCount(accountId: accountId) else { return .generic(badge: nil) }
+            let found = outcome?.explainsPush ?? false
+            let handled = appHadIt || earlierRunHadIt
+            let earlierGeneric = badgeLedger.genericAlerts
+            let decision = PushPlanner.decide(
+                news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge,
+                earlierGeneric: earlierGeneric)
+            // The alert that stays as the server worded it stands for a message nobody found; the icon keeps count.
+            if PushPlanner.leavesGenericAlert(
+                news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress)
+            {
+                badgeLedger.addGenericAlert()
+            }
+            ExtensionLog.add(
+                "planned: \(plans.count) alert(s) of \(notices.count) new, found \(found), app \(appHadIt), "
+                    + "earlier run \(earlierRunHadIt), unread \(badge), generic before \(earlierGeneric)")
+            return decision
+        }
+
+        // Where the run leaves the session open for the messages that follow, they are told one by one as they are
+        // stored; the push itself is then dropped, as every alert it could have been is a notification of its own.
+        let kept = KeptConnection()
+        let linger: PushCatchUp.Linger? =
+            canSuppress
+            ? PushCatchUp.Linger(
+                settled: { found in
+                    let decision = await conclude(found, fetched: true)
+                    kept.concluded = decision
+                    switch decision {
+                    case .generic:
+                        return false
+                    case .suppress:
+                        break
+                    case .show(let latest, let earlier, let badge):
+                        await post(earlier + [latest], badge: badge, soundsLast: true)
+                        kept.told += earlier.count + 1
+                    }
+                    kept.isKept = true
+                    // From here on the server's alert is not wanted, whichever way this push ends.
+                    pending.settle(on: .suppress(badge: 0))
+                    session.isHolding = true
+                    return true
+                },
+                until: { session.until },
+                notice: { notice in
+                    let previous = kept.alerts
+                    kept.alerts = Task { @MainActor in
+                        await previous?.value
+                        DatabaseChangeSignal.post()
+                        let plans = await NoticePlans.make(
+                            from: [notice], store: store, accountId: accountId,
+                            showsPreview: SharedSettings.showsNotificationPreviews, kinds: SharedSettings.notificationKinds)
+                        guard !plans.isEmpty, let badge = try? await store.unreadBadgeCount(accountId: accountId) else {
+                            return
+                        }
+                        await post(plans, badge: badge + badgeLedger.genericAlerts, soundsLast: true)
+                        kept.told += plans.count
+                    }
+                },
+                ended: { session.isHolding = false })
+            : nil
+
         var outcome: PushCatchUp.Outcome?
         var fetched = true
+        let timeout = min(catchUpTimeout, catchUpBudget - Date().timeIntervalSince(session.window.began))
+        guard timeout >= shortestCatchUp else {
+            ExtensionLog.add("too late to read: the push waited for the session in use")
+            return .generic(badge: nil)
+        }
         do {
-            outcome = try await catchUp.run(timeout: catchUpTimeout, retryDelays: retryDelays) { call in
+            outcome = try await catchUp.run(timeout: timeout, retryDelays: retryDelays, linger: linger) { call in
                 await ring(call, canSuppress: canSuppress, store: store, accountId: accountId)
             }
             ExtensionLog.add("caught up: \(outcome?.notices.count ?? 0) new message(s); \(outcome?.stats.description ?? "")")
@@ -88,43 +185,21 @@ final class NotificationService: UNNotificationServiceExtension {
             fetched = false
             ExtensionLog.add("catch-up failed: \(describe(error))")
         }
-        let notices = outcome?.notices ?? []
-        if !notices.isEmpty { DatabaseChangeSignal.post() }
-        // Asked after the run, as the app may have stored a message while it went on; and before this run is noted.
-        let appHadIt = appLedger.hasRecent()
-        let earlierRunHadIt = runLedger.hasRecent()
-        // A push that follows right behind this one (a burst) finds what was stored here already, and must be able to
-        // tell that it was dealt with.
-        if let outcome, outcome.stats.stored > 0 || !notices.isEmpty { runLedger.record() }
 
-        var plans = await NoticePlans.make(
-            from: notices, store: store, accountId: accountId, showsPreview: SharedSettings.showsNotificationPreviews,
-            kinds: SharedSettings.notificationKinds)
-        // A call the phone is not going to ring for is announced, as the newest thing there is. Muting a chat does not
-        // silence its calls: the other side is waiting.
+        guard kept.isKept else {
+            // What the run found was worked out when it was done reading, unless it failed after that.
+            if fetched, let concluded = kept.concluded { return concluded }
+            return await conclude(outcome, fetched: fetched)
+        }
+        await kept.alerts?.value
         if let outcome, let call = outcome.call, !outcome.callHandled {
-            let title = (try? await store.notificationTitle(accountId: accountId, jid: call.peer)) ?? call.peer
-            plans.append(NotificationPlan(conversationJid: call.peer, title: title, body: .incomingCall(call.media)))
+            await post([await callPlan(call)], badge: nil, soundsLast: true)
         }
-        // Without the count, the icon keeps what it shows rather than a wrong number.
-        guard let badge = try? await store.unreadBadgeCount(accountId: accountId) else { return .generic(badge: nil) }
-        let found = outcome?.explainsPush ?? false
-        let handled = appHadIt || earlierRunHadIt
-        let badgeLedger = SharedSettings.badgeLedger
-        let earlierGeneric = badgeLedger.genericAlerts
-        let decision = PushPlanner.decide(
-            news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge,
-            earlierGeneric: earlierGeneric)
-        // The alert that stays as the server worded it stands for a message nobody found; the icon keeps count.
-        if PushPlanner.leavesGenericAlert(
-            news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress)
-        {
-            badgeLedger.addGenericAlert()
-        }
-        ExtensionLog.add(
-            "planned: \(plans.count) alert(s) of \(notices.count) new, found \(found), app \(appHadIt), "
-                + "earlier run \(earlierRunHadIt), unread \(badge), generic before \(earlierGeneric)")
-        return decision
+        if let outcome, outcome.stats.stored > 0 { runLedger.record() }
+        ExtensionLog.add("connection kept: \(kept.told) more alert(s) told by the extension")
+        // Whatever the push was about is told already: the icon is right, and the alert of the server is dropped.
+        let unread = (try? await store.unreadBadgeCount(accountId: accountId)) ?? 0
+        return .suppress(badge: unread + badgeLedger.genericAlerts)
     }
 
     /// Hands a call to the system's call screen: it starts the app, which reports the call to CallKit and rings.
@@ -154,13 +229,16 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
-    /// The alerts for the messages before the newest one; the push itself is rewritten to show that one.
+    /// Tells the user through notifications of the extension's own. Without `badge`, the icon is left as it is. The
+    /// last one has the sound when `soundsLast`: the alert of the server, which brings it, is not the one shown.
     @MainActor
-    private static func post(_ plans: [NotificationPlan]) async {
+    private static func post(_ plans: [NotificationPlan], badge: Int? = nil, soundsLast: Bool = false) async {
         let center = UNUserNotificationCenter.current()
-        for plan in plans {
+        for (index, plan) in plans.enumerated() {
             let content = UNMutableNotificationContent()
             NoticePlans.apply(plan, to: content)
+            if let badge { content.badge = NSNumber(value: badge) }
+            if soundsLast, index == plans.count - 1 { content.sound = .default }
             try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
     }
@@ -173,6 +251,59 @@ final class NotificationService: UNNotificationServiceExtension {
         default: return String(describing: type(of: error))
         }
     }
+}
+
+/// The session this process keeps open between pushes. A push that comes while a run that took up the app's session
+/// keeps it open finds the work done, or being done as the messages arrive: it is dropped, and what the connection
+/// receives from then on is told by the run that holds it. Any other push waits for the run in progress, as it
+/// would have waited for the lock, and reads for itself once it is over.
+@MainActor
+private enum SessionHost {
+    @MainActor
+    final class Session {
+        var window: LingerWindow
+        /// The run has found what the first push was about and keeps the connection open.
+        var isHolding = false
+
+        init(began: Date) { window = LingerWindow(began: began) }
+
+        var until: Date { window.until }
+        var canTakePush: Bool { isHolding && window.canTakePush() }
+    }
+
+    private static var current: Session?
+
+    static func decide(for pending: PendingPush) async -> PushDecision {
+        while let session = current {
+            if session.canTakePush {
+                session.window.notePush()
+                pending.settle(on: .suppress(badge: 0))
+                ExtensionLog.add("connection reused: this push is served by the session that is open")
+                return .suppress(badge: 0)
+            }
+            guard !pending.isFinished else { return .generic(badge: nil) }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        // The watchdog may have ended this push while it waited: the databases are closed by then, and nothing here
+        // would close them again.
+        guard !pending.isFinished else { return .generic(badge: nil) }
+        let session = Session(began: pending.arrivedAt)
+        current = session
+        defer { current = nil }
+        return await NotificationService.decide(session: session, pending: pending)
+    }
+}
+
+/// What a run that keeps its connection has told, shared with the closures the run calls.
+@MainActor
+private final class KeptConnection {
+    /// What was concluded when the run was done reading.
+    var concluded: PushDecision?
+    /// The connection was kept, and the alerts are told by the extension itself.
+    var isKept = false
+    /// The alerts of the messages that arrived meanwhile, one after the other.
+    var alerts: Task<Void, Never>?
+    var told = 0
 }
 
 /// How many alerts this process is working on. iOS may run several instances of the extension in one process, and
@@ -205,6 +336,8 @@ private final class PendingPush: @unchecked Sendable {
     private let lock = NSLock()
     private var handler: ((UNNotificationContent) -> Void)?
     private var base = UNMutableNotificationContent()
+    private var fallback = PushDecision.generic(badge: nil)
+    private(set) var arrivedAt = Date()
 
     var isFinished: Bool { lock.withLock { handler == nil } }
 
@@ -213,8 +346,16 @@ private final class PendingPush: @unchecked Sendable {
         lock.withLock {
             self.base = base
             self.handler = handler
+            arrivedAt = Date()
         }
     }
+
+    /// What the watchdog and the system's time limit hand over when the work is not done in time. It is the alert as
+    /// the server worded it, until the user has been told through alerts of the extension's own.
+    func settle(on decision: PushDecision) { lock.withLock { fallback = decision } }
+
+    @discardableResult
+    func completeWithFallback() -> Bool { complete(lock.withLock { fallback }) }
 
     /// Returns whether this call was the one that delivered the alert.
     @discardableResult

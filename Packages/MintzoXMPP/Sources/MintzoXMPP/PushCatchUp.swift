@@ -61,6 +61,31 @@ public final class PushCatchUp {
         }
     }
 
+    /// What a run does with its connection once it has found what the push is about. Instead of letting go at once it
+    /// may keep the session open for a while, so that the messages that follow are read and stored as they arrive and a
+    /// push that comes right behind this one finds the work done.
+    public struct Linger {
+        /// Called with what the run found. The answer says whether the connection is kept; when it is, the caller has
+        /// told the user what was found, and `notice` takes over for whatever comes next.
+        public var settled: @MainActor (Outcome) async -> Bool
+        /// Until when the connection is kept. Asked over and over, so that it can move.
+        public var until: @MainActor () -> Date
+        /// A message that arrived while the connection was kept, and is stored.
+        public var notice: @MainActor (IncomingNotice) -> Void
+        /// The connection is not kept any longer, whichever the reason: nothing that comes from now on is read.
+        public var ended: @MainActor () -> Void
+
+        public init(
+            settled: @escaping @MainActor (Outcome) async -> Bool, until: @escaping @MainActor () -> Date,
+            notice: @escaping @MainActor (IncomingNotice) -> Void, ended: @escaping @MainActor () -> Void
+        ) {
+            self.settled = settled
+            self.until = until
+            self.notice = notice
+            self.ended = ended
+        }
+    }
+
     /// What a run looked at, as counts only (it goes into the log; nothing here is text of a message).
     public struct Stats: Sendable, Equatable, CustomStringConvertible {
         /// Items of the account archive the last query handed over.
@@ -267,6 +292,8 @@ public final class PushCatchUp {
     private let log: @Sendable (String) -> Void
 
     private var news: [(sentAt: Date, notice: IncomingNotice)] = []
+    /// Set while the connection is kept: what is found from then on is told at once, not collected in `news`.
+    private var liveNotice: (@MainActor (IncomingNotice) -> Void)?
     private var sawEncryptedContent = false
     /// Some room could not be read to the end.
     private var isIncomplete = false
@@ -303,8 +330,12 @@ public final class PushCatchUp {
     ///
     /// A push can come ahead of the archive. While the run has found nothing that explains it, the archive is asked
     /// again on the same connection after each of `retryDelays` seconds (as long as the deadline leaves room).
+    ///
+    /// With `linger`, a run that took up the app's session and found what the push is about keeps the connection for
+    /// the messages that follow (see `Linger`), until the app asks for the session or the time is up.
     public func run(
-        timeout: TimeInterval = 20, retryDelays: [TimeInterval] = [], onCall: (@Sendable (PushCall) async -> Bool)? = nil
+        timeout: TimeInterval = 20, retryDelays: [TimeInterval] = [], linger: Linger? = nil,
+        onCall: (@Sendable (PushCall) async -> Bool)? = nil
     ) async throws -> Outcome {
         let deadline = Date().addingTimeInterval(timeout)
         guard try await store.archiveAnchor(accountId: accountId) != nil else { throw Failure.notSynced }
@@ -375,6 +406,18 @@ public final class PushCatchUp {
         }
         // The app wants the session, so what is left to read is left to it.
         func isHandedOver() -> Bool { handoff?.isRequested == true }
+        func makeOutcome() -> Outcome {
+            // Messages of several conversations come in the order they were read, not the order they were written.
+            let notices = news.enumerated()
+                .sorted { ($0.element.sentAt, $0.offset) < ($1.element.sentAt, $1.offset) }
+                .map { $0.element.notice }
+            var stats = Stats(
+                archiveItems: archiveTally.count, stored: stored, known: known, recentCallSignals: callWatch.recentCount,
+                ownNotes: ownNotes, rooms: roomsRead, mutedGroupsUnreadable: mutedGroupsUnreadable.count, retries: retries)
+            stats.resumed = resumption?.module.outcome == .resumed
+            (stats.liveHandled, stats.liveLeft) = live.counts
+            return Outcome(notices: notices, call: call, callHandled: callHandled, stats: stats)
+        }
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
             let replayed = await readReplay(resumption)
@@ -416,6 +459,29 @@ public final class PushCatchUp {
         }
         // A request that comes later, while the extension leaves the session, cuts nothing short.
         let wasCutShort = isHandedOver()
+
+        // What the run found is told, and the connection is kept for what comes next: the stanzas of the session are
+        // still read, stored and acknowledged one at a time by the reader, and each message that is news is told as it
+        // is stored. A run that will end with a failure has nothing to keep it for.
+        var isHeld = false
+        if let linger, failure == nil, call == nil, resumption?.module.outcome == .resumed,
+            !news.isEmpty || !(isIncomplete || (wasCutShort && isUnexplained()))
+        {
+            // The reader goes on while `settled` works, and what it stores then is not in what `settled` is given.
+            let toldBefore = news.count
+            if await linger.settled(makeOutcome()) {
+                isHeld = true
+                for later in news[toldBefore...] { linger.notice(later.notice) }
+                liveNotice = linger.notice
+                log("Keeping the connection for what follows")
+                let found = await hold(linger, client: client, calls: callWatch, handoff: handoff)
+                linger.ended()
+                if let found {
+                    call = found
+                    if let onCall { callHandled = await onCall(found) }
+                }
+            }
+        }
         liveContinuation.finish()
         await reader?.value
         continuation.finish()
@@ -433,21 +499,27 @@ public final class PushCatchUp {
         // Only now may the app use the session.
         resumption?.release()
 
-        if news.isEmpty, call == nil {
+        // Told already, whatever happened since: nothing is to be thrown away now.
+        if !isHeld, news.isEmpty, call == nil {
             if let failure { throw failure }
             if isIncomplete { throw Failure.incomplete }
             if wasCutShort, isUnexplained() { throw Failure.handedOver }
         }
-        // Messages of several conversations come in the order they were read, not the order they were written.
-        let notices = news.enumerated()
-            .sorted { ($0.element.sentAt, $0.offset) < ($1.element.sentAt, $1.offset) }
-            .map { $0.element.notice }
-        var stats = Stats(
-            archiveItems: archiveTally.count, stored: stored, known: known, recentCallSignals: callWatch.recentCount,
-            ownNotes: ownNotes, rooms: roomsRead, mutedGroupsUnreadable: mutedGroupsUnreadable.count, retries: retries)
-        stats.resumed = resumption?.module.outcome == .resumed
-        (stats.liveHandled, stats.liveLeft) = live.counts
-        return Outcome(notices: notices, call: call, callHandled: callHandled, stats: stats)
+        return makeOutcome()
+    }
+
+    /// Keeps the connection while the caller wants it, and until the app asks for the session. Returns a call that came
+    /// in meanwhile: ringing the phone is for the app, which is about to start.
+    private func hold(_ linger: Linger, client: XMPPClient, calls: CallWatch, handoff: HandoffRequest?) async -> PushCall? {
+        while Date() < linger.until(), handoff?.isRequested != true, !Task.isCancelled {
+            guard client.state == .connected() else {
+                log("The connection ended while it was kept")
+                return nil
+            }
+            if let call = await ringingCall(calls) { return call }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
     }
 
     // MARK: Resumption
@@ -867,7 +939,11 @@ public final class PushCatchUp {
     private func report(_ incoming: IncomingMessage, ownNickname: String? = nil) async {
         // Failing to tell what the message is must not lose its alert.
         let traits = (try? await store.noticeTraits(of: incoming, ownNickname: ownNickname)) ?? NoticeTraits()
-        news.append((incoming.sentAt, Self.notice(for: incoming, traits: traits)))
+        add(Self.notice(for: incoming, traits: traits), sentAt: incoming.sentAt)
+    }
+
+    private func add(_ notice: IncomingNotice, sentAt: Date) {
+        if let liveNotice { liveNotice(notice) } else { news.append((sentAt, notice)) }
     }
 
     /// Counts a change somebody else made to the reactions of a message, and reports it when it is a reaction to a
@@ -880,9 +956,11 @@ public final class PushCatchUp {
         stored += 1
         guard !update.added.isEmpty, let own = update.ownMessage, abs(date.timeIntervalSinceNow) < Self.roomNewsWindow
         else { return }
-        news.append((date, IncomingNotice(
-            conversationJid: conversationJid, body: own.body, isUnreadable: false, senderNick: senderNick,
-            attachmentKind: own.attachmentKind, reactedEmojis: update.added)))
+        add(
+            IncomingNotice(
+                conversationJid: conversationJid, body: own.body, isUnreadable: false, senderNick: senderNick,
+                attachmentKind: own.attachmentKind, reactedEmojis: update.added),
+            sentAt: date)
     }
 
     /// What goes into the log: the kind of failure, never anything the server or a person wrote.

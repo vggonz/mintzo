@@ -502,6 +502,13 @@ the real alert. Most of its logic is in MintzoCore and MintzoXMPP, where it can 
   `StreamTakeover.decide`: keep its own counters when nothing happened in between, adopt the extension's record when
   it left the stream resumable and not stale, or sign in anew. If the lock is not released within a few seconds the
   app signs in anew, which ends the old session because the resource is fixed.
+  With the notification filtering entitlement the extension also keeps the connection after it has found what the
+  push is about (`PushCatchUp.Linger`): it posts every alert itself as a local notification, completes the push with
+  an empty content, and keeps reading, storing and acknowledging the live stanzas, telling each new message as it is
+  stored (`NoticePlans`). `LingerWindow` fixes the time: ten seconds after the latest push, at most eighteen after the
+  first. The process-wide `SessionHost` lets a push that arrives while the connection is kept extend the window and
+  finish at once, and makes any other push wait until the session is over. The extension lets go as soon as the app
+  asks for the stream, the connection drops, or a call arrives.
 - **`Mintzo/Shared`:** sources compiled into the app and both extensions: `SharedContainer`, `CredentialVault`,
   `PreviewText`, `DatabaseChangeSignal` (a Darwin notification telling the app to re-read what an extension wrote, since
   GRDB cannot see another process's writes) and `ExtensionLog`.
