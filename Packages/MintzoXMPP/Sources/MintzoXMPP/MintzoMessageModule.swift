@@ -38,7 +38,9 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     private let onInbound: @Sendable (InboundMessage, MessageOrigin) -> Void
     private let omemo: OMEMOService?
     /// Live room messages are dropped before they are decrypted. The notification extension reads rooms from their
-    /// archives, and a message decrypted here and then dropped would use up its key for good.
+    /// archives, and a message decrypted here and then dropped would use up its key for good. A resumed session is the
+    /// exception (`processResumed`): what it holds for the app is taken in live, in order, and only what is stored is
+    /// acknowledged.
     private let ignoresLiveRooms: Bool
     /// Nothing that arrives is read. The share extension only writes; a message it decrypted and could not keep would be
     /// lost, because its key is used up.
@@ -65,9 +67,32 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
     // MARK: Receiving
 
     func process(stanza: Stanza) throws {
+        read(stanza, includingRooms: !ignoresLiveRooms, to: onInbound)
+    }
+
+    /// Reads a stanza of a session that was resumed, rooms included, and returns what it says instead of handing it to
+    /// the module's receiver: the extension reads these one at a time, and acknowledges each once it is stored. Nothing
+    /// else will hand the app what a room said while it was away, as the stanza is gone from the server by then.
+    func processResumed(stanza: Stanza) -> (message: InboundMessage, origin: MessageOrigin)? {
+        let found = Found()
+        read(stanza, includingRooms: true) { message, origin in found.keep(message, origin) }
+        return found.value
+    }
+
+    private final class Found: @unchecked Sendable {
+        private(set) var value: (message: InboundMessage, origin: MessageOrigin)?
+
+        func keep(_ message: InboundMessage, _ origin: MessageOrigin) {
+            if value == nil { value = (message, origin) }
+        }
+    }
+
+    private func read(
+        _ stanza: Stanza, includingRooms: Bool, to handler: @Sendable (InboundMessage, MessageOrigin) -> Void
+    ) {
         if let echoes, let message = stanza as? Martin.Message { echoes.consider(message) }
         guard !ignoresInbound, let message = stanza as? Martin.Message, let me = context?.userBareJid else { return }
-        if ignoresLiveRooms, message.type == .groupchat { return }
+        if !includingRooms, message.type == .groupchat { return }
 
         // Archive results are delivered through MessageArchiveManagementModule.
         if message.element.findChild(where: { Self.archiveNamespaces.contains($0.xmlns ?? "") }) != nil { return }
@@ -76,10 +101,10 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
 
         // A `<private/>` marker (XEP-0280 §6) only asks servers not to copy the message; it is still a normal message.
         if let carbon = message.element.findChild(where: { $0.xmlns == Self.carbonsNamespace && ($0.name == "received" || $0.name == "sent") }) {
-            processCarbon(carbon, wrapper: message, me: me)
+            processCarbon(carbon, wrapper: message, me: me, to: handler)
             return
         }
-        deliver(message, origin: .live)
+        deliver(message, origin: .live, to: handler)
     }
 
     /// The room that announced a change of its configuration with status 104 (XEP-0045), which is also how a room
@@ -92,7 +117,9 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
         return from.bareJid.description
     }
 
-    private func processCarbon(_ carbon: Element, wrapper: Martin.Message, me: BareJID) {
+    private func processCarbon(
+        _ carbon: Element, wrapper: Martin.Message, me: BareJID, to handler: @Sendable (InboundMessage, MessageOrigin) -> Void
+    ) {
         // Only our own server may forward messages to us; anything else is a contact pretending to be it.
         guard wrapper.from?.bareJid == me else { return }
         let origin: MessageOrigin
@@ -108,7 +135,7 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
             forwardCallSignal(Martin.Message(elem: inner), origin: origin, me: me)
             return
         }
-        deliver(Martin.Message(elem: inner), origin: origin)
+        deliver(Martin.Message(elem: inner), origin: origin, to: handler)
     }
 
     /// A call proposal (XEP-0353) reaches devices that are not the preferred one for our address only as a carbon, and
@@ -134,8 +161,10 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
         try? jingle.process(stanza: message)
     }
 
-    private func deliver(_ message: Martin.Message, origin: MessageOrigin) {
-        Self.deliver(message, origin: origin, omemo: omemo, to: onInbound)
+    private func deliver(
+        _ message: Martin.Message, origin: MessageOrigin, to handler: @Sendable (InboundMessage, MessageOrigin) -> Void
+    ) {
+        Self.deliver(message, origin: origin, omemo: omemo, to: handler)
     }
 
     /// Hands a stanza on as an `InboundMessage`, decrypting OMEMO content first. Also used for archive results.
@@ -214,6 +243,25 @@ final class MintzoMessageModule: XmppModuleBase, XmppModule {
             isTombstone: message.element.findChild(name: "retracted", xmlns: retractionNamespace) != nil,
             reply: reply(in: message),
             callSignal: callSignal(in: message))
+    }
+
+    /// XEP-0353: a call proposal, or what became of one, in a stanza of the account's own session: the message itself or
+    /// the one a carbon copy (XEP-0280) forwards, with whoever sent it. The extension reads these live, as Martin's
+    /// Jingle module is not there.
+    static func liveCallSignal(in message: Martin.Message, me: BareJID) -> (signal: CallSignal, from: MintzoCore.JID?)? {
+        var inner = message
+        if let carbon = message.element.findChild(where: {
+            $0.xmlns == carbonsNamespace && ($0.name == "received" || $0.name == "sent")
+        }) {
+            // Only our own server may forward messages to us.
+            guard message.from?.bareJid == me,
+                let forwarded = carbon.findChild(name: "forwarded", xmlns: forwardNamespace),
+                let element = forwarded.findChild(name: "message")
+            else { return nil }
+            inner = Martin.Message(elem: element)
+        }
+        guard inner.type != .groupchat, let signal = callSignal(in: inner) else { return nil }
+        return (signal, inner.from.flatMap { MintzoCore.JID($0.description) })
     }
 
     /// XEP-0353: a call proposal, or what became of one. Only the first Jingle namespace Martin knows is read.

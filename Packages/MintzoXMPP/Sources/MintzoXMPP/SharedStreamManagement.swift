@@ -2,6 +2,21 @@ import Foundation
 import Martin
 import MintzoCore
 
+/// The resource binder of a stream that is resumed instead of bound: the session already has its address, the one the
+/// app was given, and Martin's service discovery waits for it.
+final class ResumedResourceBinder: ResourceBinderModule {
+    private let lock = NSLock()
+    private var resumedJid: Martin.JID?
+
+    func resumed(as jid: Martin.JID) {
+        lock.withLock { resumedJid = jid }
+    }
+
+    override var bindedJid: Martin.JID? {
+        super.bindedJid ?? lock.withLock { resumedJid }
+    }
+}
+
 /// Stream management (XEP-0198) for the one session that the app and the notification extension take turns on: whoever
 /// lets the connection go leaves the session on the server, and the other resumes it.
 ///
@@ -71,6 +86,7 @@ final class SharedStreamManagement: StreamManagementModule {
     private var lastRequestAt = Date.distantPast
     private var currentOutcome = Outcome.pending
     private var staleForApp = false
+    private var stopped = false
     private var enabling: ((Result<String?, XMPPError>) -> Void)?
     private var resuming: ((Result<Void, XMPPError>) -> Void)?
     private var replayWaiters: [@Sendable (Bool) -> Void] = []
@@ -111,7 +127,8 @@ final class SharedStreamManagement: StreamManagementModule {
             sentCount = 0
             unconfirmed = []
             currentOutcome = .pending
-            staleForApp = false
+            staleForApp = record.staleForApp
+            stopped = false
         }
     }
 
@@ -271,6 +288,15 @@ final class SharedStreamManagement: StreamManagementModule {
         }
     }
 
+    /// The extension lets go of the session: what was handled is acknowledged, the server is asked to confirm what was
+    /// sent, and nothing goes out afterwards. What it returns is what the record states for the app, which resumes with
+    /// that count: it is never behind an acknowledgement the server got, and never ahead of what the server sent.
+    func conclude(timeout: TimeInterval) async -> (h: UInt32, stale: Bool) {
+        sendAck()
+        _ = await flush(timeout: timeout)
+        return ackQueue.sync { lock.withLock { stopped = true; return (counted.handled, staleForApp) } }
+    }
+
     /// Whether the server has replayed everything it holds: it answers a request after the stanzas that precede it.
     func syncReplay(timeout: TimeInterval) async -> Bool {
         await awaitCallback(timeout, fallback: false) { [self] finish in
@@ -380,7 +406,7 @@ final class SharedStreamManagement: StreamManagementModule {
     /// Runs on `ackQueue`.
     private func emitAcknowledgement(force: Bool) {
         let state = lock.withLock { () -> (h: UInt32, stale: Bool)? in
-            guard acking else { return nil }
+            guard acking, !stopped else { return nil }
             let h = counted.handled
             guard force || h != lastAckSent else { return nil }
             lastAckSent = h

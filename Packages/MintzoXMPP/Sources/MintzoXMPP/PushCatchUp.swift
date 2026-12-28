@@ -52,12 +52,9 @@ public final class PushCatchUp {
         /// when the account's archive and every group that is not muted were read, and that after the archive was asked
         /// again for the time the retries allow. A message that is later than that in the archive is lost to the alert
         /// (the app still shows it when it is opened); the alternative is an alert for every push about a muted group.
-        ///
-        /// A muted group the resumed session holds something for counts without being read: the server queued it for
-        /// the phone, which is what the push is about.
         public var explainsPush: Bool {
             !notices.isEmpty || call != nil || stats.stored > 0 || stats.recentCallSignals > 0 || stats.ownNotes > 0
-                || stats.mutedGroupsUnreadable > 0 || stats.mutedHinted > 0
+                || stats.mutedGroupsUnreadable > 0
         }
     }
 
@@ -80,26 +77,103 @@ public final class PushCatchUp {
         public var mutedGroupsUnreadable = 0
         /// How many times the archive was asked again, on the same connection, for lack of an explanation.
         public var retries = 0
-        /// Whether the app's session was taken up, to learn from the server which chats have something waiting.
+        /// Whether the app's session was taken up, so that what the server held for the phone was read from the stream.
         public var resumed = false
-        /// The chats and groups the resumed session held something for; the ones the groups to read were chosen from.
-        public var hintedChats = 0
-        public var hintedGroups = 0
-        /// Muted groups among them: they are not read, and count as the explanation of the push.
-        public var mutedHinted = 0
+        /// The stanzas of that session this run stored and so acknowledged, and those it left to the app.
+        public var liveHandled = 0
+        public var liveLeft = 0
 
         public var description: String {
             let base =
                 "archive \(archiveItems), stored \(stored), known \(known), calls \(recentCallSignals), own \(ownNotes), "
                 + "groups \(rooms), muted unreadable \(mutedGroupsUnreadable), retries \(retries)"
             guard resumed else { return base + ", no resumption" }
-            return base + ", resumed (chats \(hintedChats), groups \(hintedGroups), muted \(mutedHinted))"
+            return base + ", resumed (live \(liveHandled), left \(liveLeft))"
         }
     }
 
     private struct Item: Sendable {
         let message: InboundMessage
         let origin: MessageOrigin
+    }
+
+    /// A stanza of a resumed session, with the number the stream gave it.
+    private struct LiveStanza: @unchecked Sendable {
+        let stanza: Stanza
+        let number: UInt32
+    }
+
+    /// What the live reading of a resumed session shares between Martin's queue, where its stanzas arrive, and the task
+    /// that reads and stores them one at a time.
+    private final class LiveState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rooms: [String: String] = [:]
+        private var blocked: Set<String> = []
+        private var waiting = 0
+        private var handled = 0
+        private var left = 0
+
+        /// The rooms the account is in, with its nickname in each.
+        func setRooms(_ rooms: [String: String]) { lock.withLock { self.rooms = rooms } }
+
+        /// Our nickname in a room that is read: the account is in it, and nothing of it was left behind. A message that is
+        /// decrypted and then not stored is lost to the app, so this is asked before decrypting.
+        func nickname(of room: String) -> String? { lock.withLock { blocked.contains(room) ? nil : rooms[room] } }
+
+        /// A room has to be read in order and with no gap, so after one message that could not be stored it reads no more.
+        func block(_ room: String) { lock.withLock { _ = blocked.insert(room) } }
+
+        /// A stanza arrived and waits to be read, and `finished` says it was.
+        func queued() { lock.withLock { waiting += 1 } }
+        func finished() { lock.withLock { waiting -= 1 } }
+
+        func note(handled isHandled: Bool) { lock.withLock { if isHandled { handled += 1 } else { left += 1 } } }
+
+        var isIdle: Bool { lock.withLock { waiting == 0 } }
+        var counts: (handled: Int, left: Int) { lock.withLock { (handled, left) } }
+    }
+
+    /// What the extension leaves in the stream record: before each acknowledgement it sends, and at the end.
+    private final class RecordWriter: @unchecked Sendable {
+        private let lock = NSLock()
+        private let store: StreamResumptionStore
+        private let generation: Int
+        private var record: StreamResumptionRecord
+        private var isClosed = false
+
+        init(store: StreamResumptionStore, base: StreamResumptionRecord) {
+            self.store = store
+            generation = base.generation + 1
+            record = base
+        }
+
+        /// The session is in use, and `h` is what is about to be told to the server.
+        func holding(h: UInt32, stale: Bool) { write(.extensionHeld, h: h, stale: stale) }
+
+        /// The connection is down and the server keeps the session for the app. Nothing is written after this: an
+        /// acknowledgement that was still on its way states no more than `h`.
+        func leaving(h: UInt32, stale: Bool) { write(.suspended, h: h, stale: stale, closing: true) }
+
+        /// The server does not hold the session any more, so there is nothing to resume.
+        func discard() {
+            lock.withLock {
+                isClosed = true
+                store.clear(ifMatching: record)
+            }
+        }
+
+        private func write(_ phase: StreamResumptionRecord.Phase, h: UInt32, stale: Bool, closing: Bool = false) {
+            lock.withLock {
+                guard !isClosed else { return }
+                record.phase = phase
+                record.h = h
+                record.staleForApp = record.staleForApp || stale
+                record.generation = generation
+                record.updatedAt = Date()
+                store.save(record)
+                isClosed = closing
+            }
+        }
     }
 
     /// The call messages of the archive, in the order they were archived, and how many of them are recent. They are
@@ -147,8 +221,6 @@ public final class PushCatchUp {
 
     /// How many rooms are read in one run, the most recently active first.
     private static let maxRooms = 10
-    /// How many of the app's rooms are looked through for the ones the resumed session holds something for.
-    private static let maxHintedLookup = 500
     /// Messages per request to a room, and how many requests one room gets. A room that has more waiting than this
     /// leaves the rest to the app.
     private static let roomPageSize = 30
@@ -169,8 +241,8 @@ public final class PushCatchUp {
     private let password: String
     private let store: MintzoCore.ChatStore
     private let lockURL: URL
-    /// Where the app notes how its session can be resumed; `nil` when there is none (no App Group), and the archives
-    /// are read as if the app's session were not there.
+    /// Where the app notes how its session can be resumed; `nil` when there is none (no App Group), and then the
+    /// session is not resumed and the archives are read.
     private let streamStateURL: URL?
     private let appInfo: XMPPAccountSession.AppInfo
     private let log: @Sendable (String) -> Void
@@ -186,8 +258,6 @@ public final class PushCatchUp {
     private var roomsRead = 0
     /// The muted groups that did not let their archive be read, by address.
     private var mutedGroupsUnreadable: Set<String> = []
-    /// The muted groups the resumed session holds something for, by address.
-    private var mutedHinted: Set<String> = []
     private var retries = 0
 
     public init(
@@ -233,10 +303,15 @@ public final class PushCatchUp {
             processLock: lock, holdsProcessLock: true)
         omemo?.setLog(log)
         let (stream, continuation) = AsyncStream<Item>.makeStream()
-        let messageModule = MintzoMessageModule(omemo: omemo, ignoresLiveRooms: true) { message, origin in
+        let streams = resumption?.module
+        // Live room messages are only read from a resumed session, by `readLive`; anywhere else they come from the
+        // archives, and one decrypted here and then dropped would use up its key.
+        let messageModule = MintzoMessageModule(
+            omemo: omemo, ignoresLiveRooms: true, onRoomConfigurationChanged: { _ in streams?.markStale() }
+        ) { message, origin in
             continuation.yield(Item(message: message, origin: origin))
         }
-        Self.register(on: client, omemo: omemo, messages: messageModule, appInfo: appInfo, resumption: resumption?.module)
+        Self.register(on: client, omemo: omemo, messages: messageModule, appInfo: appInfo, streams: streams)
 
         let me = MintzoCore.JID(jid) ?? MintzoCore.JID(local: nil, domain: domain)!
         let interpreter = MessageInterpreter(accountId: accountId, me: me)
@@ -244,44 +319,64 @@ public final class PushCatchUp {
         let callWatch = CallWatch(me: me)
         let archiveTally = ArchiveTally()
 
+        let live = LiveState()
+        let (liveStream, liveContinuation) = AsyncStream<LiveStanza>.makeStream()
+        var reader: Task<Void, Never>?
+        if let streams {
+            live.setRooms(await knownRooms())
+            streams.onLiveMessage = { stanza, number in
+                live.queued()
+                if case .terminated = liveContinuation.yield(LiveStanza(stanza: stanza, number: number)) { live.finished() }
+            }
+            reader = Task {
+                for await item in liveStream {
+                    await self.readLive(
+                        item, streams: streams, messages: messageModule, interpreter: interpreter, state: live, calls: callWatch)
+                }
+            }
+        }
+
         var failure: Error?
         var call: PushCall?
         var callHandled = false
-        var hintedChats = 0
-        var hintedGroups = 0
+        var syncAnnounced = false
+        // While history is replayed OMEMO postpones key replacement and session repair until the end.
+        func announceSync() {
+            guard !syncAnnounced else { return }
+            syncAnnounced = true
+            omemo?.archiveSyncStarted()
+        }
         // Nothing found yet that a push could be about.
         func isUnexplained() -> Bool {
             news.isEmpty && stored == 0 && call == nil && callWatch.recentCount == 0 && ownNotes == 0
-                && mutedHinted.isEmpty
         }
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
             let replayed = await readReplay(resumption)
-            var firstPass = true
+            if replayed {
+                announceSync()
+                // What the session held is read one stanza at a time, so what the next one needs is stored by then.
+                await settle(live, deadline: deadline)
+                call = await ringingCall(callWatch)
+                if let call, let onCall { callHandled = await onCall(call) }
+            }
+            // What the session held is all there is to read, unless it did not explain the push: the archives are asked
+            // too, on the same connection (a push can come ahead of the stanza).
             var pendingDelays = retryDelays[...]
-            while true {
+            while !replayed || isUnexplained() {
                 callWatch.beginPass()
                 archiveTally.beginPass()
+                announceSync()
                 try await fetchNewest(
                     client, me: me.bareString, omemo: omemo, continuation: continuation, calls: callWatch,
-                    tally: archiveTally, announcesSync: firstPass, deadline: deadline)
-                firstPass = false
+                    tally: archiveTally, deadline: deadline)
                 if call == nil {
                     call = await ringingCall(callWatch)
                     if let call, let onCall { callHandled = await onCall(call) }
                 }
                 // A phone that is ringing leaves the rooms to the app, which is about to start.
                 if !callHandled {
-                    // A message that came while the run waited is among what the session holds, so it is asked each pass.
-                    var hints: PushHints?
-                    if replayed, let held = resumption?.module.hints, !held.isEmpty {
-                        hints = held
-                        hintedChats = held.chats.count
-                        hintedGroups = held.rooms.count
-                    }
-                    await catchUpRooms(
-                        client, interpreter: interpreter, omemo: omemo, deadline: deadline, hints: hints,
-                        isUnexplained: isUnexplained)
+                    await catchUpRooms(client, interpreter: interpreter, omemo: omemo, deadline: deadline, isUnexplained: isUnexplained)
                 }
                 // What was just read may still be decrypted or stored, so the wait comes before the check.
                 guard let delay = pendingDelays.first, isUnexplained(), Date().addingTimeInterval(delay + 3) < deadline
@@ -294,6 +389,8 @@ public final class PushCatchUp {
         } catch {
             failure = error
         }
+        liveContinuation.finish()
+        await reader?.value
         continuation.finish()
         await consumer.value
 
@@ -304,11 +401,8 @@ public final class PushCatchUp {
                 try? await Task.sleep(for: .seconds(min(2, max(0, deadline.timeIntervalSinceNow))))
             }
         }
+        if let resumption { await leave(resumption) }
         try? await client.disconnect(force: true)
-        // A record the server no longer honours is of no use to the next run either.
-        if let resumption, resumption.module.outcome == .failed {
-            resumption.store.clear(ifMatching: resumption.module.record)
-        }
 
         if news.isEmpty, call == nil {
             if let failure { throw failure }
@@ -322,9 +416,7 @@ public final class PushCatchUp {
             archiveItems: archiveTally.count, stored: stored, known: known, recentCallSignals: callWatch.recentCount,
             ownNotes: ownNotes, rooms: roomsRead, mutedGroupsUnreadable: mutedGroupsUnreadable.count, retries: retries)
         stats.resumed = resumption?.module.outcome == .resumed
-        stats.hintedChats = hintedChats
-        stats.hintedGroups = hintedGroups
-        stats.mutedHinted = mutedHinted.count
+        (stats.liveHandled, stats.liveLeft) = live.counts
         return Outcome(notices: notices, call: call, callHandled: callHandled, stats: stats)
     }
 
@@ -332,19 +424,56 @@ public final class PushCatchUp {
 
     /// The app's session, to be taken up, when the app has left one asleep on the server.
     private struct Resumption {
-        let store: StreamResumptionStore
-        let module: ExtensionStreamManagement
+        let module: SharedStreamManagement
+        let writer: RecordWriter
     }
 
     /// The server hands over what it holds for the phone within moments of the resumption; a session that does not
     /// answer within this time is not relied on.
     private static let replayTimeout: TimeInterval = 3
 
+    /// How long the run waits for the server to confirm what it sent, before it lets go of the session.
+    private static let flushTimeout: TimeInterval = 1.5
+
     private func makeResumption() -> Resumption? {
         guard let streamStateURL else { return nil }
         let store = StreamResumptionStore(url: streamStateURL)
         guard let record = store.load(), record.isResumable else { return nil }
-        return Resumption(store: store, module: ExtensionStreamManagement(record: record))
+        let module = SharedStreamManagement(role: .notificationExtension)
+        module.adopt(record)
+        let writer = RecordWriter(store: store, base: record)
+        // The record states what the server is about to be told, and is written before it is.
+        module.onAcknowledge = { h, stale in writer.holding(h: h, stale: stale) }
+        return Resumption(module: module, writer: writer)
+    }
+
+    /// Lets go of the session, which the app takes up again: what was handled is acknowledged and recorded, and the
+    /// server is not told anything afterwards.
+    private func leave(_ resumption: Resumption) async {
+        switch resumption.module.outcome {
+        case .failed:
+            // A record the server no longer honours is of no use to the next run either.
+            resumption.writer.discard()
+        case .pending, .resumed:
+            let state = await resumption.module.conclude(timeout: Self.flushTimeout)
+            resumption.writer.leaving(h: state.h, stale: state.stale)
+        }
+    }
+
+    /// The rooms the app is in, with its nickname in each.
+    private func knownRooms() async -> [String: String] {
+        do {
+            return try await store.roomNicknames(accountId: accountId)
+        } catch {
+            // Without them no room is read, and what the rooms said is left to the app.
+            log("Could not read the groups: \(error.localizedDescription)")
+            return [:]
+        }
+    }
+
+    /// Waits until the stanzas of the resumed session that arrived are read and stored.
+    private func settle(_ live: LiveState, deadline: Date) async {
+        while !live.isIdle, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     /// Whether the app's session was taken up and the server has handed over all it holds for the phone. If not, the
@@ -382,9 +511,9 @@ public final class PushCatchUp {
 
     private static func register(
         on client: XMPPClient, omemo: OMEMOService?, messages: MintzoMessageModule, appInfo: XMPPAccountSession.AppInfo,
-        resumption: ExtensionStreamManagement?
+        streams: SharedStreamManagement?
     ) {
-        MinimalSession.registerCore(on: client, appInfo: appInfo, resumption: resumption)
+        MinimalSession.registerCore(on: client, appInfo: appInfo, streams: streams)
         // The archive and OMEMO learn what the server supports from service discovery and publish through PEP.
         let modules = client.modulesManager
         modules.register(MessageArchiveManagementModule())
@@ -405,7 +534,7 @@ public final class PushCatchUp {
 
     private func fetchNewest(
         _ client: XMPPClient, me: String, omemo: OMEMOService?, continuation: AsyncStream<Item>.Continuation,
-        calls: CallWatch, tally: ArchiveTally, announcesSync: Bool, deadline: Date
+        calls: CallWatch, tally: ArchiveTally, deadline: Date
     ) async throws {
         let mam = client.module(.mam)
         // Service discovery runs right after the stream is ready.
@@ -420,9 +549,6 @@ public final class PushCatchUp {
             mam: mam, queryId: queryId, source: me.lowercased(), omemo: omemo, calls: calls, tally: tally,
             continuation: continuation)
         defer { subscription.cancel() }
-        // While history is replayed OMEMO postpones key replacement and session repair until the end (asking again
-        // does not restart that, as it would forget what was postponed).
-        if announcesSync { omemo?.archiveSyncStarted() }
         // No cursor: the app's own position in the archive stays where it is, so it still reads all of it.
         _ = try await Self.runQuery(
             mam: mam, version: version, form: MAMQueryForm(version: version), queryId: queryId,
@@ -504,33 +630,19 @@ public final class PushCatchUp {
     /// Muted rooms come last and are read only while nothing explains the push yet: what they say is not shown, but a push
     /// about one of them has to be recognised as such, or it would turn into a generic alert. What is stored from them
     /// is what the app would have stored.
-    ///
-    /// When the app's session was resumed and holds something for some rooms, those are the rooms the push can be
-    /// about, and only the ones that are not muted are read: a muted one that is among them explains the push as it is.
-    /// The other rooms have nothing waiting, so asking them would only take the time of the run (and fail for the ones
-    /// that refuse the account).
     private func catchUpRooms(
         _ client: XMPPClient, interpreter: MessageInterpreter, omemo: OMEMOService?, deadline: Date,
-        hints: PushHints?, isUnexplained: () -> Bool
+        isUnexplained: () -> Bool
     ) async {
         var rooms: [PushRoom]
         do {
-            rooms = try await store.roomsForPushCatchUp(
-                accountId: accountId, limit: hints == nil ? Self.maxRooms + 1 : Self.maxHintedLookup)
+            rooms = try await store.roomsForPushCatchUp(accountId: accountId, limit: Self.maxRooms + 1)
         } catch {
             log("Could not list the groups: \(error.localizedDescription)")
             isIncomplete = true
             return
         }
-        if let hints {
-            let plan = hints.plan(for: rooms)
-            mutedHinted = Set(plan.muted.map { $0.jid.lowercased() })
-            rooms = plan.read
-            if rooms.count > Self.maxRooms {
-                isIncomplete = true
-                rooms.removeLast(rooms.count - Self.maxRooms)
-            }
-        } else if rooms.count > Self.maxRooms {
+        if rooms.count > Self.maxRooms {
             // The room left out is the last one, so a muted one means every other room is read.
             if rooms.last?.isMuted == false || isUnexplained() { isIncomplete = true }
             rooms.removeLast()
@@ -743,12 +855,17 @@ public final class PushCatchUp {
                     continue
                 }
                 guard incoming.direction == .incoming, incoming.kind == .chat else { continue }
-                await handle(incoming, acknowledgement: acknowledgement, messages: messages)
+                _ = await handle(incoming, acknowledgement: acknowledgement, messages: messages)
             }
         }
     }
 
-    private func handle(_ incoming: IncomingMessage, acknowledgement: Acknowledgement?, messages: MintzoMessageModule) async {
+    /// Stores a message of a one-to-one chat and reports it when it is news. Returns whether it is stored now or was
+    /// before; `false` when it could not be, so that whoever reads the stream leaves it to the app.
+    private func handle(
+        _ incoming: IncomingMessage, acknowledgement: Acknowledgement?, messages: MintzoMessageModule
+    ) async -> Bool {
+        let isIncoming = incoming.direction == .incoming
         if incoming.isEncrypted || incoming.decryptionFailed { sawEncryptedContent = true }
         if incoming.decryptionFailed {
             // The service hands a message that is stored already on as unreadable; the store merges it. Storing a failed
@@ -757,32 +874,146 @@ public final class PushCatchUp {
                 accountId: accountId, serverId: incoming.serverId, stanzaId: incoming.stanzaId, senderJid: incoming.senderJid)
             {
                 known += 1
-                return
+                return true
             }
-            if abs(incoming.sentAt.timeIntervalSinceNow) < Self.unreadableFreshness { await report(incoming) }
-            return
+            if isIncoming, abs(incoming.sentAt.timeIntervalSinceNow) < Self.unreadableFreshness { await report(incoming) }
+            return false
         }
         let result: IngestResult
         do {
             result = try await store.ingest(incoming)
         } catch {
             log("Could not store a message: \(error.localizedDescription)")
-            return
+            return false
         }
         switch result {
         case .corrected:
-            stored += 1
-            return
+            if isIncoming { stored += 1 }
+            return true
         case .merged, .duplicate:
-            known += 1
-            return
+            if isIncoming { known += 1 }
+            return true
         case .inserted:
-            stored += 1
+            if isIncoming { stored += 1 }
         }
         // The app finds these stored when it catches up, so it will not acknowledge them: that is up to this run.
         if let acknowledgement { await acknowledge(acknowledgement, with: messages) }
         if incoming.countsAsUnread { await report(incoming) }
+        return true
     }
+
+    // MARK: Live
+
+    /// Reads one stanza of the resumed session, one at a time and in the order the server sent them, and stores what it
+    /// says as the app would. Only then is it acknowledged: the server forgets what it is told arrived, so a stanza
+    /// that could not be stored stays unacknowledged, and the server hands it to the app again.
+    private func readLive(
+        _ live: LiveStanza, streams: SharedStreamManagement, messages: MintzoMessageModule, interpreter: MessageInterpreter,
+        state: LiveState, calls: CallWatch
+    ) async {
+        defer { state.finished() }
+        guard let message = live.stanza as? Martin.Message else {
+            state.note(handled: false)
+            return
+        }
+        if let found = MintzoMessageModule.liveCallSignal(in: message, me: BareJID(jid)) {
+            calls.record(found.signal, from: found.from, at: message.delay?.stamp ?? Date())
+        }
+        var room: String?
+        var nicknames: [String: String] = [:]
+        if message.type == .groupchat {
+            // Anyone can claim to be a room; only those the app is in are believed. A room whose earlier message could
+            // not be stored is not read on: the app would carry on after a later one and never show the earlier.
+            guard let from = message.from.flatMap({ MintzoCore.JID($0.description) })?.bare.bareString,
+                let nickname = state.nickname(of: from)
+            else {
+                state.note(handled: false)
+                return
+            }
+            room = from
+            nicknames = [from: nickname]
+        }
+        // Nothing to store (a key transport, a call signal, something that is not for us) is as good as stored.
+        guard let read = messages.processResumed(stanza: message) else {
+            streams.complete(live.number)
+            state.note(handled: true)
+            return
+        }
+        var isStored = true
+        for event in interpreter.interpret(read.message, origin: read.origin, roomNicknames: nicknames) {
+            guard await apply(event, ownNickname: room.flatMap { nicknames[$0] }, messages: messages) else {
+                isStored = false
+                break
+            }
+        }
+        if isStored {
+            streams.complete(live.number)
+        } else if let room {
+            state.block(room)
+        }
+        state.note(handled: isStored)
+    }
+
+    /// Stores what one event of a live stanza says. Returns `false` when it could not, so that the stanza is not
+    /// acknowledged.
+    private func apply(_ event: InboundEvent, ownNickname: String?, messages: MintzoMessageModule) async -> Bool {
+        switch event {
+        case .message(let incoming, let acknowledgement):
+            if incoming.kind == .groupchat {
+                guard let ownNickname else { return false }
+                return await storeRoomMessage(incoming, ownNickname: ownNickname)
+            }
+            // A note to oneself explains a push, and is stored like any message that another device of ours wrote.
+            if incoming.direction == .outgoing, incoming.conversationJid.lowercased() == ownBareJid,
+                abs(incoming.sentAt.timeIntervalSinceNow) < Self.ownNoteFreshness
+            {
+                ownNotes += 1
+            }
+            return await handle(incoming, acknowledgement: acknowledgement, messages: messages)
+        case .reactions(let jid, let target, let sender, let emojis, let date, let nick):
+            return await attempt("a reaction") {
+                let update = try await store.applyIncomingReactions(
+                    accountId: accountId, conversationJid: jid, target: target, senderKey: sender, emojis: emojis, at: date)
+                noteReaction(update, conversationJid: jid, senderKey: sender, senderNick: nick, at: date)
+            }
+        case .retraction(let jid, let target, let sender):
+            // Files of a message taken back are removed when the app next starts.
+            return await attempt("a retraction") {
+                _ = try await store.applyRetraction(accountId: accountId, conversationJid: jid, targetId: target, senderJid: sender)
+            }
+        case .roomSubject(let room, let subject):
+            return await attempt("a subject") { try await store.setRoomSubject(accountId: accountId, jid: room, subject) }
+        case .invitation(let invitation):
+            return await attempt("an invitation") { try await store.saveInvitation(invitation) }
+        case .delivered(let jid, let id):
+            return await attempt("a delivery status") {
+                try await store.applyDeliveryStatus(accountId: accountId, conversationJid: jid, stanzaId: id, status: .delivered)
+            }
+        case .displayed(let jid, let id):
+            return await attempt("a delivery status") {
+                try await store.applyDeliveryStatus(accountId: accountId, conversationJid: jid, stanzaId: id, status: .displayed)
+            }
+        case .failed(let jid, let id):
+            return await attempt("a delivery status") {
+                try await store.applyDeliveryStatus(accountId: accountId, conversationJid: jid, stanzaId: id, status: .failed)
+            }
+        case .chatState:
+            return true
+        }
+    }
+
+    private func attempt(_ what: String, _ work: () async throws -> Void) async -> Bool {
+        do {
+            try await work()
+            return true
+        } catch {
+            log("Could not store \(what): \(error.localizedDescription)")
+            isIncomplete = true
+            return false
+        }
+    }
+
+    private var ownBareJid: String { (MintzoCore.JID(jid)?.bareString ?? jid).lowercased() }
 
     private static func notice(for incoming: IncomingMessage, traits: NoticeTraits) -> IncomingNotice {
         IncomingNotice(

@@ -22,16 +22,16 @@ enum MinimalSession {
     }
 
     /// Login, resource binding and service discovery: what every extension needs before anything else. With
-    /// `resumption`, the app's session is taken up instead of binding a new one.
+    /// `streams`, the session the app left on the server is taken up instead of binding a new one.
     static func registerCore(
-        on client: XMPPClient, appInfo: XMPPAccountSession.AppInfo, resumption: ExtensionStreamManagement? = nil
+        on client: XMPPClient, appInfo: XMPPAccountSession.AppInfo, streams: SharedStreamManagement? = nil
     ) {
         let modules = client.modulesManager
         modules.register(SecureAuthModule(isEncrypted: { [weak client] in client.map(ConnectorSetup.isEncrypted) ?? false }))
         modules.register(StreamFeaturesModule())
-        if let resumption { modules.register(resumption) }
+        if let streams { modules.register(streams) }
         modules.register(SaslModule())
-        let binder: ResourceBinderModule = resumption?.binder ?? ResourceBinderModule()
+        let binder: ResourceBinderModule = streams?.binder ?? ResourceBinderModule()
         modules.register(binder)
         modules.register(SessionEstablishmentModule())
         modules.register(DiscoveryModule(identity: DiscoveryModule.Identity(category: "client", type: "phone", name: appInfo.name)))

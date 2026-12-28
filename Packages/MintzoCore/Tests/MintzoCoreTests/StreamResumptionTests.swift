@@ -7,10 +7,6 @@ final class StreamResumptionTests: XCTestCase {
         FileManager.default.temporaryDirectory.appendingPathComponent("stream-\(UUID().uuidString).json")
     }
 
-    private func child(_ name: String, _ xmlns: String? = nil) -> PushHints.Child {
-        PushHints.Child(name: name, xmlns: xmlns)
-    }
-
     func testTheRecordSurvivesTheFileAndOnlyASuspendedSessionWithAnIdentifierCanBeResumed() throws {
         let store = StreamResumptionStore(url: temporaryURL())
         defer { store.clear() }
@@ -77,45 +73,21 @@ final class StreamResumptionTests: XCTestCase {
         XCTAssertNil(store.load())
     }
 
-    func testOnlyAMessageWithContentMakesAHint() {
-        var hints = PushHints()
-        hints.record(
-            type: "chat", from: "Typing@Example.org/phone", children: [child("composing", "http://jabber.org/protocol/chatstates")])
-        hints.record(type: "chat", from: "receipt@example.org/x", children: [child("received", "urn:xmpp:receipts")])
-        hints.record(
-            type: "chat", from: "marker@example.org/x",
-            children: [child("displayed", "urn:xmpp:chat-markers:0"), child("store", "urn:xmpp:hints")])
-        hints.record(type: "error", from: "failed@example.org", children: [child("body")])
-        hints.record(type: "headline", from: "news@example.org", children: [child("body")])
-        hints.record(type: "chat", from: nil, children: [child("body")])
-        XCTAssertTrue(hints.isEmpty)
+    func testARecordStampedWithTheClockIsClearedWhileItIsTheOneThatWasRead() {
+        let store = StreamResumptionStore(url: temporaryURL())
+        defer { store.clear() }
+        // About half of the instants of the clock do not come back unchanged from a time kept as seconds since 1970.
+        for h in 0..<200 {
+            let record = StreamResumptionRecord(
+                phase: .extensionHeld, id: "abc", boundJid: "me@example.org/Mintzo-1", h: UInt32(h), updatedAt: Date())
+            store.save(record)
+            store.clear(ifMatching: record)
+            XCTAssertNil(store.load(), "the record of round \(h) was left in place")
+        }
 
-        hints.record(type: "chat", from: "Anna@Example.org/phone", children: [child("body"), child("active", "http://jabber.org/protocol/chatstates")])
-        hints.record(type: "chat", from: "bob@example.org/x", children: [child("encrypted", "eu.siacs.conversations.axolotl")])
-        hints.record(type: "chat", from: "carol@example.org/x", children: [child("reactions", "urn:xmpp:reactions:0")])
-        XCTAssertEqual(hints.chats, ["anna@example.org", "bob@example.org", "carol@example.org"])
-        XCTAssertTrue(hints.rooms.isEmpty)
-    }
-
-    func testGroupMessagesAreHintsForTheRoomAndNotForTheSender() {
-        var hints = PushHints()
-        hints.record(type: "groupchat", from: "Team@muc.example.org/Anna", children: [child("body")])
-        XCTAssertEqual(hints.rooms, ["team@muc.example.org"])
-        XCTAssertTrue(hints.chats.isEmpty)
-    }
-
-    func testTheRoomPlanReadsHintedRoomsAndSetsMutedOnesApart() {
-        var hints = PushHints()
-        hints.record(type: "groupchat", from: "a@muc.example.org/x", children: [child("body")])
-        hints.record(type: "groupchat", from: "b@muc.example.org/x", children: [child("body")])
-
-        let rooms = [
-            PushRoom(jid: "a@muc.example.org", nickname: "me"),
-            PushRoom(jid: "b@muc.example.org", nickname: "me", isMuted: true),
-            PushRoom(jid: "c@muc.example.org", nickname: "me"),
-        ]
-        let plan = hints.plan(for: rooms)
-        XCTAssertEqual(plan.read.map(\.jid), ["a@muc.example.org"])
-        XCTAssertEqual(plan.muted.map(\.jid), ["b@muc.example.org"])
+        let other = StreamResumptionRecord(phase: .suspended, id: "abc", h: 1, updatedAt: Date())
+        store.save(other)
+        store.clear(ifMatching: StreamResumptionRecord(phase: .suspended, id: "abc", h: 2, updatedAt: other.updatedAt))
+        XCTAssertEqual(store.load()?.h, 1)
     }
 }

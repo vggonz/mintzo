@@ -98,8 +98,12 @@ public struct StreamResumptionStore: Sendable {
     }
 
     /// Removes the record only if it is still the one that was read: the app may have written a newer one meanwhile.
+    /// What is compared is what the file would hold for it: a time kept as seconds since 1970 does not always come back
+    /// as the same `Date`, which would leave a record that is of no use in place.
     public func clear(ifMatching record: StreamResumptionRecord) {
-        guard load() == record else { return }
+        guard let current = load(), let data = try? Self.encoder.encode(record),
+            let expected = try? Self.decoder.decode(StreamResumptionRecord.self, from: data), current == expected
+        else { return }
         clear()
     }
 
@@ -114,72 +118,4 @@ public struct StreamResumptionStore: Sendable {
         decoder.dateDecodingStrategy = .secondsSince1970
         return decoder
     }()
-}
-
-/// Which conversations the stanzas the server queued for the phone come from. A push carries no sender, so this is the
-/// extension's way of knowing what it is about: the queue holds exactly what the server had to hold back.
-///
-/// Only the envelope is read. The text of a message is never decrypted from the queue: an OMEMO key is used up by the
-/// first decryption, and what the extension decrypts has to be stored in the same step, which only the archive allows
-/// with no gap.
-public struct PushHints: Sendable, Equatable {
-    /// A child element of a queued stanza, as the stream carried it.
-    public struct Child: Sendable, Equatable {
-        public var name: String
-        public var xmlns: String?
-
-        public init(name: String, xmlns: String?) {
-            self.name = name
-            self.xmlns = xmlns
-        }
-    }
-
-    /// Bare addresses of the one-to-one conversations (and of the account itself, for what other devices did).
-    public private(set) var chats: Set<String> = []
-    /// Bare addresses of the rooms.
-    public private(set) var rooms: Set<String> = []
-
-    public init() {}
-
-    public var isEmpty: Bool { chats.isEmpty && rooms.isEmpty }
-
-    /// Namespaces of what rides along with a message without being its content.
-    private static let accompaniment: Set<String> = [
-        "http://jabber.org/protocol/chatstates", "urn:xmpp:receipts", "urn:xmpp:chat-markers:0", "urn:xmpp:sid:0",
-        "urn:xmpp:delay", "jabber:x:delay", "urn:xmpp:hints", "urn:xmpp:eme:0", "urn:xmpp:message-correct:0",
-    ]
-
-    /// Takes a queued message in. A message that is only a typing notice, a receipt or a marker is not what makes a
-    /// push, so it is left out.
-    public mutating func record(type: String?, from: String?, children: [Child]) {
-        if type == "error" || type == "headline" { return }
-        guard let from, let jid = JID(from) else { return }
-        let hasContent = children.contains { child in
-            if child.name == "body" { return true }
-            guard let xmlns = child.xmlns else { return false }
-            return !Self.accompaniment.contains(xmlns)
-        }
-        guard hasContent else { return }
-        if type == "groupchat" {
-            rooms.insert(jid.bareString)
-        } else {
-            chats.insert(jid.bareString)
-        }
-    }
-
-    public struct RoomPlan: Equatable {
-        /// Rooms that are not muted and have something queued: the ones to read.
-        public var read: [PushRoom]
-        /// Muted rooms that have something queued: a push about them is explained without reading them.
-        public var muted: [PushRoom]
-    }
-
-    /// Sorts out which of the rooms the app joins the queue speaks of.
-    public func plan(for allRooms: [PushRoom]) -> RoomPlan {
-        var plan = RoomPlan(read: [], muted: [])
-        for room in allRooms where rooms.contains(room.jid.lowercased()) {
-            if room.isMuted { plan.muted.append(room) } else { plan.read.append(room) }
-        }
-        return plan
-    }
 }

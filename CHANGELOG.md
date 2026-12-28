@@ -123,15 +123,16 @@ All notable changes to this project are documented in this file. The format foll
   the server sends along with the error condition (for example "policy-violation: Too many active connections to this
   account"), not just the condition.
 - The notification service extension takes up the app's own stream (XEP-0198 stream resumption) when the app is asleep,
-  instead of guessing which conversations to read. The server hands over what it kept for the phone, and that tells the
-  extension which one-to-one chats and groups have news; only those groups are read from their archive, and a hinted
-  group that is muted needs no read at all. The archive is still the source of every message's content: the extension
-  never decrypts what the session replays, never acknowledges more than the app did and drops the connection at the end,
-  so the app still receives everything. Runs get shorter, groups that refuse the archive are no longer asked, and fewer
-  pushes end as a generic alert. The app tells the extension how to resume through a small file in the shared container
-  and falls back to the archive-only catch-up when the file is missing, stale, or the server no longer holds the session.
-  The connection log shows how long the server keeps a lost session, and the extension log's `caught up:` line says
-  whether it resumed.
+  instead of guessing which conversations to read. The server hands over what it kept for the phone, and the extension
+  reads those stanzas itself, one at a time and in order: it decrypts and stores each as the app would, and only then
+  acknowledges it, so a stanza that could not be stored (an encrypted group message that cannot be decrypted yet) stays
+  on the server and the app receives it. The archives are asked only when the stream explains nothing. A group whose
+  earlier message could not be stored is not read any further, so the app never carries on after a gap. Runs get
+  shorter, groups that refuse the archive are no longer asked, and fewer pushes end as a generic alert. The app tells
+  the extension how to resume through a small file in the shared container and falls back to the archive-only catch-up
+  when the file is missing, stale, or the server no longer holds the session. The connection log shows how long the
+  server keeps a lost session, and the extension log's `caught up:` line says whether it resumed and how many stanzas
+  it handled and left to the app.
 - The app and the notification extension share one XEP-0198 stream state: a counter of the stanzas handled, a flag that
   says whether the extension consumed something only the app can reconcile, and a generation number, all kept in the
   stream file of the shared container. The app confirms stanzas to the server as it handles them, and before going to
