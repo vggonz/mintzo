@@ -589,12 +589,21 @@ public final class XMPPAccountSession {
         case .timeout: return .timeout
         case .sslCertError: return .certificateRejected
         case .xmlError(let message): return .streamError(message ?? "xml error")
-        case .streamError(let element): return .streamError(element.children.first?.name ?? "stream error")
+        case .streamError(let element): return .streamError(streamErrorSummary(element))
         // Nothing was sent: another address (one that starts encrypted) may work.
         case .authenticationFailure(let error) where error is SecureAuthModule.Refused: return .connectionLost
         case .authenticationFailure: return .authenticationFailed
         case .noRouteToServer: return .serverNotFound
         }
+    }
+
+    /// The condition of a stream error plus the server's own explanation when it sent one (RFC 6120 `<text/>`), which
+    /// is what tells a size limit from a session limit.
+    private static func streamErrorSummary(_ error: Element) -> String {
+        let condition = error.children.first { $0.name != "text" }?.name ?? "unknown"
+        guard let text = error.findChild(name: "text")?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return condition }
+        return "\(condition): \(text)"
     }
 
     private static func describe(_ reason: XMPPClient.State.DisconnectionReason) -> String {
@@ -607,7 +616,7 @@ public final class XMPPAccountSession {
             let detail = (error as Error?)?.localizedDescription ?? "unknown reason"
             return "TLS certificate rejected (\(detail))"
         case .xmlError(let message): return "XML error (\(message ?? "no details"))"
-        case .streamError(let element): return "stream error (\(element.children.first?.name ?? "unknown"))"
+        case .streamError(let element): return "stream error (\(streamErrorSummary(element)))"
         case .authenticationFailure(let error as SecureAuthModule.Refused):
             return "refused to sign in: \(error.localizedDescription)"
         case .authenticationFailure(let error): return "authentication failed (\(error.localizedDescription))"

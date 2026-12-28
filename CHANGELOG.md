@@ -113,6 +113,9 @@ All notable changes to this project are documented in this file. The format foll
   sends a push for every presence, receipt or typing stanza, and these would otherwise show up as empty "New message"
   alerts. A message that reaches the archive only after the retries is now missed by the alert and found when the app
   opens; the notification log shows `found false` for those pushes.
+- When the server closes the stream with an error, the connection log and the status line now include the explanation
+  the server sends along with the error condition (for example "policy-violation: Too many active connections to this
+  account"), not just the condition.
 
 ### Fixed
 
