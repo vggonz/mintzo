@@ -52,9 +52,12 @@ public final class PushCatchUp {
         /// when the account's archive and every group that is not muted were read, and that after the archive was asked
         /// again for the time the retries allow. A message that is later than that in the archive is lost to the alert
         /// (the app still shows it when it is opened); the alternative is an alert for every push about a muted group.
+        ///
+        /// A muted group the resumed session holds something for counts without being read: the server queued it for
+        /// the phone, which is what the push is about.
         public var explainsPush: Bool {
             !notices.isEmpty || call != nil || stats.stored > 0 || stats.recentCallSignals > 0 || stats.ownNotes > 0
-                || stats.mutedGroupsUnreadable > 0
+                || stats.mutedGroupsUnreadable > 0 || stats.mutedHinted > 0
         }
     }
 
@@ -77,10 +80,20 @@ public final class PushCatchUp {
         public var mutedGroupsUnreadable = 0
         /// How many times the archive was asked again, on the same connection, for lack of an explanation.
         public var retries = 0
+        /// Whether the app's session was taken up, to learn from the server which chats have something waiting.
+        public var resumed = false
+        /// The chats and groups the resumed session held something for; the ones the groups to read were chosen from.
+        public var hintedChats = 0
+        public var hintedGroups = 0
+        /// Muted groups among them: they are not read, and count as the explanation of the push.
+        public var mutedHinted = 0
 
         public var description: String {
-            "archive \(archiveItems), stored \(stored), known \(known), calls \(recentCallSignals), own \(ownNotes), "
+            let base =
+                "archive \(archiveItems), stored \(stored), known \(known), calls \(recentCallSignals), own \(ownNotes), "
                 + "groups \(rooms), muted unreadable \(mutedGroupsUnreadable), retries \(retries)"
+            guard resumed else { return base + ", no resumption" }
+            return base + ", resumed (chats \(hintedChats), groups \(hintedGroups), muted \(mutedHinted))"
         }
     }
 
@@ -134,6 +147,8 @@ public final class PushCatchUp {
 
     /// How many rooms are read in one run, the most recently active first.
     private static let maxRooms = 10
+    /// How many of the app's rooms are looked through for the ones the resumed session holds something for.
+    private static let maxHintedLookup = 500
     /// Messages per request to a room, and how many requests one room gets. A room that has more waiting than this
     /// leaves the rest to the app.
     private static let roomPageSize = 30
@@ -154,6 +169,9 @@ public final class PushCatchUp {
     private let password: String
     private let store: MintzoCore.ChatStore
     private let lockURL: URL
+    /// Where the app notes how its session can be resumed; `nil` when there is none (no App Group), and the archives
+    /// are read as if the app's session were not there.
+    private let streamStateURL: URL?
     private let appInfo: XMPPAccountSession.AppInfo
     private let log: @Sendable (String) -> Void
 
@@ -168,17 +186,20 @@ public final class PushCatchUp {
     private var roomsRead = 0
     /// The muted groups that did not let their archive be read, by address.
     private var mutedGroupsUnreadable: Set<String> = []
+    /// The muted groups the resumed session holds something for, by address.
+    private var mutedHinted: Set<String> = []
     private var retries = 0
 
     public init(
         accountId: Int64, jid: String, password: String, store: MintzoCore.ChatStore, lockURL: URL,
-        appInfo: XMPPAccountSession.AppInfo, log: @escaping @Sendable (String) -> Void = { _ in }
+        streamStateURL: URL? = nil, appInfo: XMPPAccountSession.AppInfo, log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.accountId = accountId
         self.jid = jid
         self.password = password
         self.store = store
         self.lockURL = lockURL
+        self.streamStateURL = streamStateURL
         self.appInfo = appInfo
         self.log = log
     }
@@ -202,6 +223,7 @@ public final class PushCatchUp {
 
         let (client, selector) = MinimalSession.makeClient(jid: jid, password: password, log: log)
         let domain = BareJID(jid).domain
+        let resumption = makeResumption()
 
         // Encrypted room messages name their sender by nickname only; what the app learned about who is who is needed.
         let directory = RoomDirectory(store: store, accountId: accountId)
@@ -214,7 +236,7 @@ public final class PushCatchUp {
         let messageModule = MintzoMessageModule(omemo: omemo, ignoresLiveRooms: true) { message, origin in
             continuation.yield(Item(message: message, origin: origin))
         }
-        Self.register(on: client, omemo: omemo, messages: messageModule, appInfo: appInfo)
+        Self.register(on: client, omemo: omemo, messages: messageModule, appInfo: appInfo, resumption: resumption?.module)
 
         let me = MintzoCore.JID(jid) ?? MintzoCore.JID(local: nil, domain: domain)!
         let interpreter = MessageInterpreter(accountId: accountId, me: me)
@@ -225,12 +247,16 @@ public final class PushCatchUp {
         var failure: Error?
         var call: PushCall?
         var callHandled = false
+        var hintedChats = 0
+        var hintedGroups = 0
         // Nothing found yet that a push could be about.
         func isUnexplained() -> Bool {
             news.isEmpty && stored == 0 && call == nil && callWatch.recentCount == 0 && ownNotes == 0
+                && mutedHinted.isEmpty
         }
         do {
             try await connect(client, selector: selector, deadline: min(deadline, Date().addingTimeInterval(15)))
+            let replayed = await readReplay(resumption)
             var firstPass = true
             var pendingDelays = retryDelays[...]
             while true {
@@ -246,8 +272,16 @@ public final class PushCatchUp {
                 }
                 // A phone that is ringing leaves the rooms to the app, which is about to start.
                 if !callHandled {
+                    // A message that came while the run waited is among what the session holds, so it is asked each pass.
+                    var hints: PushHints?
+                    if replayed, let held = resumption?.module.hints, !held.isEmpty {
+                        hints = held
+                        hintedChats = held.chats.count
+                        hintedGroups = held.rooms.count
+                    }
                     await catchUpRooms(
-                        client, interpreter: interpreter, omemo: omemo, deadline: deadline, isUnexplained: isUnexplained)
+                        client, interpreter: interpreter, omemo: omemo, deadline: deadline, hints: hints,
+                        isUnexplained: isUnexplained)
                 }
                 // What was just read may still be decrypted or stored, so the wait comes before the check.
                 guard let delay = pendingDelays.first, isUnexplained(), Date().addingTimeInterval(delay + 3) < deadline
@@ -271,6 +305,10 @@ public final class PushCatchUp {
             }
         }
         try? await client.disconnect(force: true)
+        // A record the server no longer honours is of no use to the next run either.
+        if let resumption, resumption.module.outcome == .failed {
+            resumption.store.clear(ifMatching: resumption.module.record)
+        }
 
         if news.isEmpty, call == nil {
             if let failure { throw failure }
@@ -280,10 +318,53 @@ public final class PushCatchUp {
         let notices = news.enumerated()
             .sorted { ($0.element.sentAt, $0.offset) < ($1.element.sentAt, $1.offset) }
             .map { $0.element.notice }
-        let stats = Stats(
+        var stats = Stats(
             archiveItems: archiveTally.count, stored: stored, known: known, recentCallSignals: callWatch.recentCount,
             ownNotes: ownNotes, rooms: roomsRead, mutedGroupsUnreadable: mutedGroupsUnreadable.count, retries: retries)
+        stats.resumed = resumption?.module.outcome == .resumed
+        stats.hintedChats = hintedChats
+        stats.hintedGroups = hintedGroups
+        stats.mutedHinted = mutedHinted.count
         return Outcome(notices: notices, call: call, callHandled: callHandled, stats: stats)
+    }
+
+    // MARK: Resumption
+
+    /// The app's session, to be taken up, when the app has left one asleep on the server.
+    private struct Resumption {
+        let store: StreamResumptionStore
+        let module: ExtensionStreamManagement
+    }
+
+    /// The server hands over what it holds for the phone within moments of the resumption; a session that does not
+    /// answer within this time is not relied on.
+    private static let replayTimeout: TimeInterval = 3
+
+    private func makeResumption() -> Resumption? {
+        guard let streamStateURL else { return nil }
+        let store = StreamResumptionStore(url: streamStateURL)
+        guard let record = store.load(), record.isResumable else { return nil }
+        return Resumption(store: store, module: ExtensionStreamManagement(record: record))
+    }
+
+    /// Whether the app's session was taken up and the server has handed over all it holds for the phone. If not, the
+    /// archives are read as they always were.
+    private func readReplay(_ resumption: Resumption?) async -> Bool {
+        guard let resumption else { return false }
+        switch resumption.module.outcome {
+        case .resumed:
+            guard await resumption.module.syncReplay(timeout: Self.replayTimeout) else {
+                log("The app's session did not finish handing over what it holds")
+                return false
+            }
+            return true
+        case .failed:
+            log("The server no longer holds the app's session")
+            return false
+        case .pending:
+            log("The app's session was not taken up")
+            return false
+        }
     }
 
     /// The newest proposal that is still open and comes from someone the user has a contact with. Anyone else can
@@ -300,9 +381,10 @@ public final class PushCatchUp {
     // MARK: Session
 
     private static func register(
-        on client: XMPPClient, omemo: OMEMOService?, messages: MintzoMessageModule, appInfo: XMPPAccountSession.AppInfo
+        on client: XMPPClient, omemo: OMEMOService?, messages: MintzoMessageModule, appInfo: XMPPAccountSession.AppInfo,
+        resumption: ExtensionStreamManagement?
     ) {
-        MinimalSession.registerCore(on: client, appInfo: appInfo)
+        MinimalSession.registerCore(on: client, appInfo: appInfo, resumption: resumption)
         // The archive and OMEMO learn what the server supports from service discovery and publish through PEP.
         let modules = client.modulesManager
         modules.register(MessageArchiveManagementModule())
@@ -422,19 +504,33 @@ public final class PushCatchUp {
     /// Muted rooms come last and are read only while nothing explains the push yet: what they say is not shown, but a push
     /// about one of them has to be recognised as such, or it would turn into a generic alert. What is stored from them
     /// is what the app would have stored.
+    ///
+    /// When the app's session was resumed and holds something for some rooms, those are the rooms the push can be
+    /// about, and only the ones that are not muted are read: a muted one that is among them explains the push as it is.
+    /// The other rooms have nothing waiting, so asking them would only take the time of the run (and fail for the ones
+    /// that refuse the account).
     private func catchUpRooms(
         _ client: XMPPClient, interpreter: MessageInterpreter, omemo: OMEMOService?, deadline: Date,
-        isUnexplained: () -> Bool
+        hints: PushHints?, isUnexplained: () -> Bool
     ) async {
         var rooms: [PushRoom]
         do {
-            rooms = try await store.roomsForPushCatchUp(accountId: accountId, limit: Self.maxRooms + 1)
+            rooms = try await store.roomsForPushCatchUp(
+                accountId: accountId, limit: hints == nil ? Self.maxRooms + 1 : Self.maxHintedLookup)
         } catch {
             log("Could not list the groups: \(error.localizedDescription)")
             isIncomplete = true
             return
         }
-        if rooms.count > Self.maxRooms {
+        if let hints {
+            let plan = hints.plan(for: rooms)
+            mutedHinted = Set(plan.muted.map { $0.jid.lowercased() })
+            rooms = plan.read
+            if rooms.count > Self.maxRooms {
+                isIncomplete = true
+                rooms.removeLast(rooms.count - Self.maxRooms)
+            }
+        } else if rooms.count > Self.maxRooms {
             // The room left out is the last one, so a muted one means every other room is read.
             if rooms.last?.isMuted == false || isUnexplained() { isIncomplete = true }
             rooms.removeLast()

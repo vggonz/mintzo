@@ -67,7 +67,9 @@ final class NotificationService: UNNotificationServiceExtension {
 
         let catchUp = PushCatchUp(
             accountId: accountId, jid: account.jid, password: password, store: store,
-            lockURL: SharedContainer.omemoLockURL, appInfo: .forExtension, log: { ExtensionLog.add($0) })
+            lockURL: SharedContainer.omemoLockURL,
+            streamStateURL: SharedContainer.isShared ? SharedContainer.streamStateURL : nil,
+            appInfo: .forExtension, log: { ExtensionLog.add($0) })
         let appLedger = SharedSettings.alertLedger
         let runLedger = SharedSettings.pushRunLedger
         // The app is the one holding the keys while it is alive, and it is not waited for: only when it has not been

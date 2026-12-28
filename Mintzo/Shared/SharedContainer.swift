@@ -30,6 +30,8 @@ enum SharedContainer {
     static var avatarsDirectory: URL { directory.appending(path: "Avatars", directoryHint: .isDirectory) }
     /// The lock that orders OMEMO decryption between the two processes.
     static var omemoLockURL: URL { directory.appending(path: "omemo.lock") }
+    /// How the app's stream can be resumed while the app sleeps (XEP-0198), for the notification extension.
+    static var streamStateURL: URL { directory.appending(path: "stream-state.json") }
     /// The lock that decides which process sends the queued messages: the app, or the share extension.
     static var outboxLockURL: URL { directory.appending(path: "outbox.lock") }
     /// What the extension reports about its runs, for Settings → Diagnostics.

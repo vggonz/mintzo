@@ -122,6 +122,16 @@ All notable changes to this project are documented in this file. The format foll
 - When the server closes the stream with an error, the connection log and the status line now include the explanation
   the server sends along with the error condition (for example "policy-violation: Too many active connections to this
   account"), not just the condition.
+- The notification service extension takes up the app's own stream (XEP-0198 stream resumption) when the app is asleep,
+  instead of guessing which conversations to read. The server hands over what it kept for the phone, and that tells the
+  extension which one-to-one chats and groups have news; only those groups are read from their archive, and a hinted
+  group that is muted needs no read at all. The archive is still the source of every message's content: the extension
+  never decrypts what the session replays, never acknowledges more than the app did and drops the connection at the end,
+  so the app still receives everything. Runs get shorter, groups that refuse the archive are no longer asked, and fewer
+  pushes end as a generic alert. The app tells the extension how to resume through a small file in the shared container
+  and falls back to the archive-only catch-up when the file is missing, stale, or the server no longer holds the session.
+  The connection log shows how long the server keeps a lost session, and the extension log's `caught up:` line says
+  whether it resumed.
 
 ### Fixed
 

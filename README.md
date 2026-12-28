@@ -485,7 +485,15 @@ the real alert. Most of its logic is in MintzoCore and MintzoXMPP, where it can 
   lock that orders work between the two processes), `StorageMigration`, `MintzoDatabase.Role` (`app` owns the schema,
   `appExtension` only uses it), `CallProposalTracker` and `CallLedger`.
 - **MintzoXMPP:** `PushCatchUp`, a minimal session without presence that connects, reads the newest archive items,
-  decrypts OMEMO with the same stores as the app, stores the messages and reports what is new.
+  decrypts OMEMO with the same stores as the app, stores the messages and reports what is new. When the app sleeps with
+  a resumable stream, it resumes that stream first (`ExtensionStreamManagement`): the stanzas the server replays are
+  never decrypted, they only tell which chats and groups have news, so the group archives that are read are those
+  and no others. The app describes its stream in `stream-state.json` in the shared container (`StreamResumptionStore`,
+  `StreamStateObserver`); without a usable record, or when the server refuses the resumption, the archives are read as
+  they always were. The extension never acknowledges more than the app did and drops the connection when it is done.
+  It does not answer what the server replays (presence, queries): the app does, when it takes the session back. Its own
+  requests count among the stanzas the server has handled, so a stanza the app lost in flight at the moment it was
+  suspended may not be resent when the app resumes the session.
 - **`Mintzo/Shared`:** sources compiled into the app and both extensions: `SharedContainer`, `CredentialVault`,
   `PreviewText`, `DatabaseChangeSignal` (a Darwin notification telling the app to re-read what an extension wrote, since
   GRDB cannot see another process's writes) and `ExtensionLog`.
