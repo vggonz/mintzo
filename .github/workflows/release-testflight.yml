@@ -13,7 +13,7 @@ on:
         options: [xcode-27, macos-26]
         default: xcode-27
       marketing_version:
-        description: Version shown to users, e.g. 0.2.0 (empty = MARKETING_VERSION from project.yml)
+        description: Version shown to users, e.g. 1.0.1 (empty = MARKETING_VERSION from project.yml)
         type: string
         default: ""
       build_number:
