@@ -1,4 +1,3 @@
-import Photos
 import SwiftUI
 import UIKit
 
@@ -138,17 +137,12 @@ struct MediaViewer: View {
     }
 
     private func save() async {
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
+        guard await PhotoLibrary.requestAccess() else {
             notice = .denied
             return
         }
-        let url = item.url
-        let isVideo = item.isVideo
         do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetCreationRequest.forAsset().addResource(with: isVideo ? .video : .photo, fileURL: url, options: nil)
-            }
+            try await PhotoLibrary.add(fileAt: item.url, isVideo: item.isVideo)
             notice = .saved
         } catch {
             notice = .failed

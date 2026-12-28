@@ -82,6 +82,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
     public var draft: String?
     /// The kinds of alert this conversation gets, or `nil` to follow the ones set in Settings.
     public var notificationKinds: NotificationKinds?
+    /// Whether the photos and videos received here are saved to the photo library, or `nil` to follow Settings.
+    public var savesMedia: Bool?
 
     public init(
         id: Int64? = nil,
@@ -100,7 +102,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         omemoPinned: Bool = false,
         createdAt: Date = Date(),
         draft: String? = nil,
-        notificationKinds: NotificationKinds? = nil
+        notificationKinds: NotificationKinds? = nil,
+        savesMedia: Bool? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -119,6 +122,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         self.createdAt = createdAt
         self.draft = draft
         self.notificationKinds = notificationKinds
+        self.savesMedia = savesMedia
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {
@@ -237,6 +241,8 @@ public struct Attachment: Codable, Sendable, Equatable, Identifiable, FetchableR
     /// When the user freed the file from this device. A freed attachment is not fetched again by itself; it is
     /// fetched when the user asks for it, which clears this.
     public var freedAt: Date?
+    /// When the file was saved to the photo library, so that fetching it again does not save it twice.
+    public var savedToLibraryAt: Date?
 
     public init(
         id: Int64? = nil,
@@ -250,7 +256,8 @@ public struct Attachment: Codable, Sendable, Equatable, Identifiable, FetchableR
         height: Int? = nil,
         durationMs: Int? = nil,
         encryptionSecret: Data? = nil,
-        freedAt: Date? = nil
+        freedAt: Date? = nil,
+        savedToLibraryAt: Date? = nil
     ) {
         self.id = id
         self.messageId = messageId
@@ -264,6 +271,7 @@ public struct Attachment: Codable, Sendable, Equatable, Identifiable, FetchableR
         self.durationMs = durationMs
         self.encryptionSecret = encryptionSecret
         self.freedAt = freedAt
+        self.savedToLibraryAt = savedToLibraryAt
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

@@ -58,6 +58,12 @@ All notable changes to this project are documented in this file. The format foll
   file is marked "Removed from this device", is not downloaded again by itself and downloads when it is tapped, while the
   server still has it. Files the user sent are kept unless asked, and files whose upload or delivery is pending are
   never freed. Link previews can be cleared too.
+- Optional "Save received photos and videos", off by default: Settings → Chats sets it for every conversation and the chat
+  menu (or the group information) can follow it or override it per chat, group or channel. Pictures (animated GIFs
+  included) and videos that other people sent are added to the Photos library once, when the file lands on the device
+  while the option is on; sent files, voice notes, other audio and documents are not saved, and nothing already on the
+  device is saved retroactively. Turning it on asks for add-only access to Photos; if that is refused it stays off, and a
+  save that is not allowed is skipped without prompting.
 - Call diagnostics in the connection log: what each call negotiated and why it ended, without addresses or content.
 - Localization in 35 languages: English, Spanish and 33 machine-generated translations that native speakers have not yet
   reviewed.

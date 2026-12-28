@@ -453,10 +453,12 @@ final class AppLaunch {
             omemoLockURL: SharedContainer.isShared ? SharedContainer.omemoLockURL : nil,
             outboxLockURL: SharedContainer.isShared ? SharedContainer.outboxLockURL : nil,
             resource: Self.sessionResource)
+        let saver = MediaLibrarySaver(store: store, files: files)
         let coordinator = AttachmentCoordinator(
             files: files, ownDomain: JID(account.jid)?.domain ?? "",
             fetch: { attachment, limit in try await session.downloadAttachment(attachment, maxBytes: limit) },
-            isTrustedSource: { attachment in (try? await store.isTrustedSource(of: attachment)) ?? false })
+            isTrustedSource: { attachment in (try? await store.isTrustedSource(of: attachment)) ?? false },
+            didFetch: { attachment in await saver.saveIfWanted(attachment) })
         let model = AppModel(
             store: store, account: account, session: session, attachments: coordinator,
             avatars: AvatarStore(files: avatars), notifications: notifications)

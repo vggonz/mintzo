@@ -49,7 +49,8 @@ implements.
   close it, and sharing or saving to Photos. Animated GIFs play while they are on screen, within a memory budget, and
   keep their animation when they are pasted or shared into Mintzo. Pictures and videos on the clipboard can be pasted
   into the message field and are sent after a preview. "Media and files" in the chat menu gathers what was shared in
-  the chat: pictures and videos in a grid by month, other files in a list.
+  the chat: pictures and videos in a grid by month, other files in a list. An optional setting, off by default and
+  overridable per chat, group or channel, copies the pictures and videos people send you to the Photos library.
 - **Storage.** Settings shows how much space the files of the chats, the message database, profile pictures and link
   previews take, and frees the files of the chats by type, age and chat while keeping every message. A file that was
   freed is marked as removed from the device and is downloaded again when it is tapped, as long as the server still
@@ -450,6 +451,16 @@ An attachment row belongs to a message. A file message has an empty body; the st
   of the message. Retracting a message deletes its attachment rows, so taken-back files never show up. A file that is
   not on the device (never fetched, or freed) is listed with its size and fetched on a tap through the same
   `AttachmentCoordinator` the chat uses.
+- **Saving to Photos.** The viewer's save button and the automatic save share `PhotoLibrary`, which only adds to the
+  library (`.addOnly` access, one `PHAssetCreationRequest` per file). The automatic save is off by default: a global
+  switch (`Preferences.savesMediaToLibrary`, Settings → Chats) and a per-conversation choice (`Conversation.savesMedia`,
+  nil follows the global switch). `AttachmentCoordinator` calls `MediaLibrarySaver` when a fetch finishes;
+  `LibrarySaveCandidate.isWanted` (MintzoCore, pure) accepts only received pictures and videos that are on the device
+  and were not saved before, so sent files, audio and documents never go to the library. The save needs add access that
+  is already granted (it never prompts; the prompt comes when the switch is turned on) and is skipped otherwise.
+  `Attachment.savedToLibraryAt` marks a file as saved, so freeing the file and fetching it again does not add it twice.
+  A file is saved only when it lands on the device, which is when its bubble loads or a tap fetches it; nothing is
+  fetched in advance.
 - **Picking and capture.** Photos and videos come from the system picker (no photo-library permission is needed) or the
   camera. Photos are re-encoded, which removes EXIF and GPS metadata. Voice notes are AAC recordings of up to five
   minutes.

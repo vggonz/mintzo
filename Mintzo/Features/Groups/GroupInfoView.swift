@@ -245,6 +245,11 @@ struct GroupInfoView: View {
             } label: {
                 Label("Notifications", systemImage: "bell.badge")
             }
+            NavigationLink {
+                ChatSavedMediaView(model: model, conversation: conversation)
+            } label: {
+                Label("Save to Photos", systemImage: "square.and.arrow.down")
+            }
         }
     }
 

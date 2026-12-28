@@ -10,6 +10,7 @@ enum Preferences {
     static let sharesLocalTimeKey = "shareLocalTime"
     static let pushNotificationsKey = "pushNotifications"
     static let linkPreviewsKey = "linkPreviews"
+    static let savesMediaToLibraryKey = "savesMediaToLibrary"
     static let sharesLastSeenKey = "shareLastSeen"
     /// The reaction palette as saved by `ReactionPalette.encoded` (read with `ReactionPalette(encoded:)`).
     static let reactionPaletteKey = "reactionPalette"
@@ -40,6 +41,8 @@ enum Preferences {
     static var sharesLastSeen: Bool { UserDefaults.standard.bool(forKey: sharesLastSeenKey) }
     /// Off until the user allows it: showing a preview means this device contacts the site a message links to.
     static var showsLinkPreviews: Bool { UserDefaults.standard.bool(forKey: linkPreviewsKey) }
+    /// Off until the user allows it: the photos and videos received are copied to the photo library, out of Mintzo's care.
+    static var savesMediaToLibrary: Bool { UserDefaults.standard.bool(forKey: savesMediaToLibraryKey) }
 
     /// The status shown to contacts, kept across launches.
     static var ownStatus: OwnStatus {

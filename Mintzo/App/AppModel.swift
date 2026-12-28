@@ -291,6 +291,11 @@ final class AppModel {
         await perform { try await store.setNotificationKinds(conversationId: conversationId, kinds) }
     }
 
+    /// Chooses whether a chat copies what it receives to the photo library; `nil` goes back to what Settings says.
+    func setSavesMedia(_ saves: Bool?, conversationId: Int64) async {
+        await perform { try await store.setSavesMedia(conversationId: conversationId, saves) }
+    }
+
     /// Saved in the background as the user types, so a failure is not worth an alert.
     func saveDraft(_ text: String, conversationId: Int64) async {
         try? await store.setDraft(conversationId: conversationId, text)

@@ -409,6 +409,17 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v21_media_library") { db in
+            // Whether one conversation saves what it receives to the photo library (null follows Settings), and
+            // when a file was saved, so that fetching it again does not save it twice.
+            try db.alter(table: "conversation") { t in
+                t.add(column: "savesMedia", .boolean)
+            }
+            try db.alter(table: "attachment") { t in
+                t.add(column: "savedToLibraryAt", .datetime)
+            }
+        }
+
         return migrator
     }
 }

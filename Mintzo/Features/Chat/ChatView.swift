@@ -13,6 +13,7 @@ struct ChatView: View {
     @State private var showsMedia = false
     @State private var showsContactProfile = false
     @State private var showsNotificationKinds = false
+    @State private var showsSavedMedia = false
     @State private var confirmsBlock = false
     @State private var callFailure: CallManager.StartFailure?
     @State private var prependAnchor: (first: String, last: String?)?
@@ -290,6 +291,11 @@ struct ChatView: View {
         .sheet(isPresented: $showsNotificationKinds) {
             DoneSheet(onDone: { showsNotificationKinds = false }) {
                 ChatNotificationsView(model: viewModel.model, conversation: viewModel.conversation)
+            }
+        }
+        .sheet(isPresented: $showsSavedMedia) {
+            DoneSheet(onDone: { showsSavedMedia = false }) {
+                ChatSavedMediaView(model: viewModel.model, conversation: viewModel.conversation)
             }
         }
         .sheet(isPresented: $showsMedia) {
@@ -637,6 +643,7 @@ struct ChatView: View {
                     : Label("Mute", systemImage: "bell.slash")
             }
             Button { showsNotificationKinds = true } label: { Label("Notifications", systemImage: "bell.badge") }
+            Button { showsSavedMedia = true } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
             if viewModel.model.supportsEncryption && (!viewModel.isGroup || viewModel.canToggleGroupEncryption) {
                 Toggle(isOn: Binding(
                     get: { viewModel.conversation.omemoEnabled },

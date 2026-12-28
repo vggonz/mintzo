@@ -124,7 +124,7 @@ targets:
         NSLocalNetworkUsageDescription: Mintzo connects to your own XMPP server, which can be on your local network.
         NSLocationWhenInUseUsageDescription: Mintzo uses your location only when you choose to share it in a chat.
         NSMicrophoneUsageDescription: Mintzo uses the microphone for voice messages and calls.
-        NSPhotoLibraryAddUsageDescription: Mintzo saves received photos and videos to your library when you ask it to.
+        NSPhotoLibraryAddUsageDescription: Mintzo saves received photos and videos to your library when you ask it to, or automatically if you turn that on.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.denibol.mintzo

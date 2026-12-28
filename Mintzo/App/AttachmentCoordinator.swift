@@ -24,16 +24,20 @@ final class AttachmentCoordinator {
     @ObservationIgnored private let fetch: (@MainActor (Attachment, Int64?) async throws -> Void)?
     /// Whether the sender may have this file fetched without asking (see `ChatStore.isTrustedSource`).
     @ObservationIgnored private let isTrustedSource: @MainActor (Attachment) async -> Bool
+    /// Runs once a fetched file is on this device (and its stored attachment says where).
+    @ObservationIgnored private let didFetch: @MainActor (Attachment) async -> Void
 
     /// `fetch` is `nil` without a live account (demo mode): nothing can be downloaded.
     init(
         files: AttachmentFiles, ownDomain: String, fetch: (@MainActor (Attachment, Int64?) async throws -> Void)?,
-        isTrustedSource: @escaping @MainActor (Attachment) async -> Bool = { _ in false }
+        isTrustedSource: @escaping @MainActor (Attachment) async -> Bool = { _ in false },
+        didFetch: @escaping @MainActor (Attachment) async -> Void = { _ in }
     ) {
         self.files = files
         self.ownDomain = ownDomain.lowercased()
         self.fetch = fetch
         self.isTrustedSource = isTrustedSource
+        self.didFetch = didFetch
     }
 
     var canDownload: Bool { fetch != nil }
@@ -93,6 +97,7 @@ final class AttachmentCoordinator {
             do {
                 try await fetch(attachment, limit)
                 self?.phases[id] = .done
+                await self?.didFetch(attachment)
             } catch let error as FileDownloadError {
                 self?.phases[id] = .failed(error)
             } catch {
