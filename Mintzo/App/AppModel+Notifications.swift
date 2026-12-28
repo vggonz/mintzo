@@ -23,15 +23,15 @@ extension AppModel {
     func handleIncoming(_ notice: IncomingNotice) {
         let item = conversations.first { $0.conversation.jid == notice.conversationJid }
         if item?.conversation.isMuted() == true { return }
+        let kinds = item?.conversation.notificationKinds ?? Preferences.notificationKinds
+        if !notice.isAllowed(by: kinds) { return }
         if isAppActive, activeChatJid == notice.conversationJid { return }
         // Without the extension dropping the server's alert, that alert is the one the user gets: a local one would be a second.
         if !isAppActive, session?.pushStatus == .active, !SharedSettings.extensionDropsPushAlerts { return }
         let title = item?.conversation.displayTitle
             ?? contacts.first { $0.jid == notice.conversationJid }?.displayName
             ?? notice.conversationJid
-        let body = NotificationBody(
-            text: notice.body, isUnreadable: notice.isUnreadable, attachmentKind: notice.attachmentKind,
-            showsPreview: Preferences.showsNotificationPreviews)
+        let body = notice.notificationBody(showsPreview: Preferences.showsNotificationPreviews)
         notifications?.post(
             title: title, body: PreviewText.notificationText(for: body, senderNick: notice.senderNick),
             jid: notice.conversationJid)

@@ -402,6 +402,13 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v20_notification_kinds") { db in
+            // The kinds of alert chosen for one conversation (`NotificationKinds`); empty follows the ones in Settings.
+            try db.alter(table: "conversation") { t in
+                t.add(column: "notificationKinds", .integer)
+            }
+        }
+
         return migrator
     }
 }

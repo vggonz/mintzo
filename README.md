@@ -57,8 +57,9 @@ implements.
   videos, files, text and links: pick a contact or a group, add an optional note and send. Recent conversations appear
   as direct share suggestions.
 - **Push notifications.** Message text, per-conversation grouping and an unread badge produced on the device by a
-  notification service extension, so message content never reaches a push service. A background refresh catches up on
-  what push did not deliver.
+  notification service extension, so message content never reaches a push service. What alerts is chosen by kind (new
+  messages, mentions, replies, reactions), globally and per conversation. A background refresh catches up on what push
+  did not deliver.
 - **Contacts and profiles.** Roster management, presence, avatars, vCards, nicknames, blocking, optional sharing of
   the local time and, also optional and off by default, of the time since the user last had the app open. People from
   the device's address book who have a Jabber or XMPP address are offered when starting a chat or adding a contact.
@@ -195,7 +196,8 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
 - Messages are de-duplicated by server id (the stanza-id of the account's own server) and, for outgoing messages, by the
   outbox stanza id. The outbox moves forward only: `pending → sent → delivered → displayed`; `failed` is reachable only
   from `pending` and `sent`.
-- Reactions are stored as the sender's complete current set per message; older updates are ignored by timestamp.
+- Reactions are stored as the sender's complete current set per message; older updates are ignored by timestamp, also
+  after the sender took the reactions back (a marker row with no emoji keeps the time of the retraction).
 - The database, downloaded files and avatars sit in one directory that is excluded from device backups, because it also
   holds the OMEMO identity and sessions: restoring a backup on another phone would otherwise clone the device. File
   protection is `completeUntilFirstUserAuthentication`; passwords are in the Keychain with
@@ -632,8 +634,12 @@ The extension is given about 30 seconds in a separate process with a small memor
      the run of an earlier push (`AlertLedger`, about 15 seconds), and was alerted by whoever stored it. The server's
      alert is dropped.
    - **generic**: the catch-up could not finish (no network, the app is synchronizing, a decryption failure), or it
-     found nothing that explains the push. The generic alert stays (with the badge at least 1 in the second case): an
-     alert that is dropped cannot be taken back, so it is never dropped without a reason.
+     found nothing that explains the push and the extension may not drop alerts. The generic alert stays (with the badge
+     at least 1 in the second case): an alert that is dropped cannot be taken back, so it is never dropped without a
+     reason. When the extension may drop alerts, a push that explains nothing is suppressed too, since a server without
+     a push filter sends one for every presence, receipt, typing or reaction stanza; the cost is that a message that
+     reaches the archive only after the retries is not alerted until the app is opened, which the notification log shows
+     as `found false`.
 
    When nothing is found and the app has not stored anything recently, the archive is asked again on the same
    connection about 2 and about 5 seconds after the first query, because a push can arrive before its message is in
@@ -654,6 +660,22 @@ The app and the extension can be alive at the same time (the app in the foregrou
 orders the OMEMO decryption between them so a message is decrypted once, and the app waits at most 8 seconds for it.
 Only one of them stores a given message, and that one alerts it. The notification log (Settings → Diagnostics) shows
 for each push what was looked at, as counts only, and why the alert was shown, replaced or dropped.
+
+### Notification kinds
+
+What may alert is decided on the device, after the message is known, so it works with any server:
+
+- **Kinds.** `NotificationKinds` (MintzoCore) is an option set of messages, mentions, replies and reactions. A message
+  alerts when messages are on, or when it is a mention and mentions are on, or when it is a reply and replies are on.
+  `NoticeTraits` says what a message is: a mention (a group message whose text names the user's nickname in the room),
+  a reply (a [XEP-0461] reply to a message the user wrote, found by its stanza id or server id). Mute silences every
+  kind.
+- **Scope.** The global choice lives in the app settings and is mirrored into the App Group for the extension; a
+  conversation may override it (`Conversation.notificationKinds`, empty means follow the global choice).
+- **Reactions.** A reaction alerts when it adds an emoji to a message the user wrote (not retracted), the sender is not
+  the user, and it is live or at most ten minutes old. The 1:1 archive is re-read on every push, so reactions are
+  applied to the store first and only a change counts. Reaction alerts go through the same extension, previews setting
+  and mute as messages; a reaction is not a message, so it never raises the unread badge.
 
 ### Group chats
 

@@ -409,14 +409,14 @@ final class MessageInterpreterTests: XCTestCase {
         let events = interpreter.interpret(stanza, origin: .live, now: now, roomNicknames: [room.bareString: "me"])
         XCTAssertEqual(events, [.reactions(
             conversationJid: "team@rooms.example.org", target: .serverId("S9"), senderKey: "occupant:occ-1",
-            emojis: ["👍"], at: now)])
+            emojis: ["👍"], at: now, senderNick: "alice")])
 
         let withoutOccupantId = reaction(groupMessage("alice"), target: "S9")
         XCTAssertEqual(
             interpreter.interpret(withoutOccupantId, origin: .live, now: now, roomNicknames: [room.bareString: "me"]),
             [.reactions(
                 conversationJid: "team@rooms.example.org", target: .serverId("S9"),
-                senderKey: "team@rooms.example.org/alice", emojis: ["👍"], at: now)])
+                senderKey: "team@rooms.example.org/alice", emojis: ["👍"], at: now, senderNick: "alice")])
     }
 
     func testOwnGroupReactionIsNotAppliedFromTheLiveReflection() {
@@ -427,7 +427,7 @@ final class MessageInterpreterTests: XCTestCase {
             stanza, origin: .archive(id: "A1", timestamp: now, isCatchUp: true), now: now, roomNicknames: nicknames)
         XCTAssertEqual(events, [.reactions(
             conversationJid: "team@rooms.example.org", target: .serverId("S9"), senderKey: "me@example.org",
-            emojis: ["👍"], at: now)])
+            emojis: ["👍"], at: now, senderNick: "me")])
     }
 
     // MARK: Corrections and retractions

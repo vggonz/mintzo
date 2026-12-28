@@ -240,6 +240,11 @@ struct GroupInfoView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            NavigationLink {
+                ChatNotificationsView(model: model, conversation: conversation)
+            } label: {
+                Label("Notifications", systemImage: "bell.badge")
+            }
         }
     }
 

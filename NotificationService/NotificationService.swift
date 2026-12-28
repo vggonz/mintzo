@@ -95,7 +95,8 @@ final class NotificationService: UNNotificationServiceExtension {
         if let outcome, outcome.stats.stored > 0 || !notices.isEmpty { runLedger.record() }
 
         var plans = await NoticePlans.make(
-            from: notices, store: store, accountId: accountId, showsPreview: SharedSettings.showsNotificationPreviews)
+            from: notices, store: store, accountId: accountId, showsPreview: SharedSettings.showsNotificationPreviews,
+            kinds: SharedSettings.notificationKinds)
         // A call the phone is not going to ring for is announced, as the newest thing there is. Muting a chat does not
         // silence its calls: the other side is waiting.
         if let outcome, let call = outcome.call, !outcome.callHandled {
@@ -112,7 +113,9 @@ final class NotificationService: UNNotificationServiceExtension {
             news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge,
             earlierGeneric: earlierGeneric)
         // The alert that stays as the server worded it stands for a message nobody found; the icon keeps count.
-        if PushPlanner.leavesGenericAlert(news: plans, found: found, handledByApp: handled, fetched: fetched) {
+        if PushPlanner.leavesGenericAlert(
+            news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress)
+        {
             badgeLedger.addGenericAlert()
         }
         ExtensionLog.add(

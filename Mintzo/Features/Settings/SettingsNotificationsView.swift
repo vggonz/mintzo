@@ -1,3 +1,4 @@
+import MintzoCore
 import SwiftUI
 import UserNotifications
 
@@ -8,8 +9,30 @@ struct SettingsNotificationsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Preferences.notificationPreviewsKey) private var showsPreviews = false
     @AppStorage(Preferences.pushNotificationsKey) private var usesPush = true
+    @AppStorage(Preferences.notifiesMessagesKey) private var notifiesMessages = true
+    @AppStorage(Preferences.notifiesMentionsKey) private var notifiesMentions = true
+    @AppStorage(Preferences.notifiesRepliesKey) private var notifiesReplies = true
+    @AppStorage(Preferences.notifiesReactionsKey) private var notifiesReactions = true
     @State private var alertsDenied = false
     @State private var refreshDenied = false
+
+    private var kinds: Binding<NotificationKinds> {
+        Binding(
+            get: {
+                var kinds: NotificationKinds = []
+                if notifiesMessages { kinds.insert(.messages) }
+                if notifiesMentions { kinds.insert(.mentions) }
+                if notifiesReplies { kinds.insert(.replies) }
+                if notifiesReactions { kinds.insert(.reactions) }
+                return kinds
+            },
+            set: {
+                notifiesMessages = $0.contains(.messages)
+                notifiesMentions = $0.contains(.mentions)
+                notifiesReplies = $0.contains(.replies)
+                notifiesReactions = $0.contains(.reactions)
+            })
+    }
 
     /// What push is doing right now; `nil` while it is switched off.
     private var pushStatusText: String? {
@@ -62,6 +85,7 @@ struct SettingsNotificationsView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            NotificationKindsSection(kinds: kinds)
         }
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)

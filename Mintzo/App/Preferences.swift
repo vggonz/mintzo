@@ -13,12 +13,25 @@ enum Preferences {
     static let sharesLastSeenKey = "shareLastSeen"
     /// The reaction palette as saved by `ReactionPalette.encoded` (read with `ReactionPalette(encoded:)`).
     static let reactionPaletteKey = "reactionPalette"
+    static let notifiesMessagesKey = "notifyMessages"
+    static let notifiesMentionsKey = "notifyMentions"
+    static let notifiesRepliesKey = "notifyReplies"
+    static let notifiesReactionsKey = "notifyReactions"
     private static let ownStatusKey = "ownStatus"
 
     static var sendsReadMarkers: Bool { bool(readMarkersKey) }
     static var sendsTypingState: Bool { bool(typingStateKey) }
     static var usesOMEMOByDefault: Bool { bool(omemoByDefaultKey) }
     static var showsNotificationPreviews: Bool { bool(notificationPreviewsKey, fallback: false) }
+    /// The kinds of alert Settings has switched on, for chats that do not choose their own.
+    static var notificationKinds: NotificationKinds {
+        var kinds: NotificationKinds = []
+        if bool(notifiesMessagesKey) { kinds.insert(.messages) }
+        if bool(notifiesMentionsKey) { kinds.insert(.mentions) }
+        if bool(notifiesRepliesKey) { kinds.insert(.replies) }
+        if bool(notifiesReactionsKey) { kinds.insert(.reactions) }
+        return kinds
+    }
     /// Whether the server may wake this device for new messages while the app is closed.
     static var usesPush: Bool { bool(pushNotificationsKey) }
     /// Off until the user allows it: a contact learns the time zone we are in.

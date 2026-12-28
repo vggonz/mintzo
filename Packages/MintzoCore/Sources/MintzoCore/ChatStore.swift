@@ -115,6 +115,23 @@ public enum ReactionApplyResult: Sendable, Equatable {
     case stale
 }
 
+/// What an update of somebody's reactions changed, for deciding whether it is worth an alert.
+public struct ReactionUpdate: Sendable, Equatable {
+    public var result: ReactionApplyResult
+    /// The emojis the sender had not used on the message before.
+    public var added: [String] = []
+    /// Whether the sender's set of reactions is not what it was.
+    public var changed = false
+    /// The message the reactions are about, when it is one of ours.
+    public var ownMessage: ReactedMessage?
+}
+
+/// A message of ours somebody reacted to.
+public struct ReactedMessage: Sendable, Equatable {
+    public var body: String
+    public var attachmentKind: AttachmentKind?
+}
+
 public struct ConversationListItem: Sendable, Equatable, Identifiable, FetchableRecord {
     public var conversation: Conversation
     public var lastBody: String?
@@ -605,6 +622,7 @@ public struct ChatStore: Sendable {
     ) async throws -> ReactionApplyResult {
         try await database.writer.write { db in
             try Self.applyReactions(db, conversationId: conversationId, target: target, senderKey: senderKey, emojis: emojis, at: date)
+                .result
         }
     }
 
@@ -612,10 +630,21 @@ public struct ChatStore: Sendable {
     public func applyReactions(
         accountId: Int64, conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at date: Date
     ) async throws -> ReactionApplyResult {
+        try await applyIncomingReactions(
+            accountId: accountId, conversationJid: conversationJid, target: target, senderKey: senderKey, emojis: emojis,
+            at: date
+        ).result
+    }
+
+    /// Like `applyReactions(accountId:…)`, and tells what changed: whether the reactions are new, and whether they are
+    /// about a message of ours.
+    public func applyIncomingReactions(
+        accountId: Int64, conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at date: Date
+    ) async throws -> ReactionUpdate {
         try await database.writer.write { db in
             guard let conversationId = try Int64.fetchOne(
                 db, sql: "SELECT id FROM conversation WHERE accountId = ? AND jid = ?", arguments: [accountId, conversationJid])
-            else { return .unknownTarget }
+            else { return ReactionUpdate(result: .unknownTarget) }
             return try Self.applyReactions(
                 db, conversationId: conversationId, target: target, senderKey: senderKey, emojis: emojis, at: date)
         }
@@ -623,7 +652,7 @@ public struct ChatStore: Sendable {
 
     private static func applyReactions(
         _ db: Database, conversationId: Int64, target: ReactionTarget, senderKey: String, emojis: [String], at date: Date
-    ) throws -> ReactionApplyResult {
+    ) throws -> ReactionUpdate {
         let normalized = ReactionRules.normalize(emojis)
         let request: QueryInterfaceRequest<Message>
         switch target {
@@ -632,20 +661,34 @@ public struct ChatStore: Sendable {
         case .serverId(let id):
             request = Message.filter(Column("conversationId") == conversationId && Column("serverId") == id)
         }
-        guard let messageId = try request.order(Column("sentAt").desc).fetchOne(db)?.id else {
-            return .unknownTarget
+        guard let message = try request.order(Column("sentAt").desc).fetchOne(db), let messageId = message.id else {
+            return ReactionUpdate(result: .unknownTarget)
         }
 
         let theirs = ReactionRecord.filter(Column("messageId") == messageId && Column("senderKey") == senderKey)
         let existing = try theirs.fetchAll(db)
         if let newest = existing.map(\.reactedAt).max(), newest > date {
-            return .stale
+            return ReactionUpdate(result: .stale)
         }
         try theirs.deleteAll(db)
         for emoji in normalized {
             try ReactionRecord(messageId: messageId, senderKey: senderKey, emoji: emoji, reactedAt: date).insert(db)
         }
-        return .applied(messageId: messageId)
+        // A retraction leaves a marker with no emoji, so that replaying the older reactions from the archive stays stale.
+        if normalized.isEmpty {
+            try ReactionRecord(messageId: messageId, senderKey: senderKey, emoji: "", reactedAt: date).insert(db)
+        }
+        let before = Set(existing.map(\.emoji).filter { !$0.isEmpty })
+        var update = ReactionUpdate(result: .applied(messageId: messageId))
+        update.added = normalized.filter { !before.contains($0) }
+        update.changed = before != Set(normalized)
+        if message.direction == .outgoing, !message.isRetracted {
+            let attachment = try Attachment.filter(Column("messageId") == messageId).order(Column("id")).fetchOne(db)
+            update.ownMessage = ReactedMessage(
+                body: message.body,
+                attachmentKind: attachment.map { AttachmentKind(mimeType: $0.mimeType, fileName: $0.fileName) })
+        }
+        return update
     }
 
     public func reactionSummaries(messageIds: [Int64], myKey: String) async throws -> [Int64: [ReactionSummary]] {
@@ -807,7 +850,7 @@ public struct ChatStore: Sendable {
 
     private static func fetchReactionSummaries(_ db: Database, messageIds: [Int64], myKey: String) throws -> [Int64: [ReactionSummary]] {
         guard !messageIds.isEmpty else { return [:] }
-        let records = try ReactionRecord.filter(messageIds.contains(Column("messageId"))).fetchAll(db)
+        let records = try ReactionRecord.filter(messageIds.contains(Column("messageId")) && Column("emoji") != "").fetchAll(db)
         return Dictionary(grouping: records, by: \.messageId)
             .mapValues { ReactionSummary.aggregate($0, myKey: myKey) }
     }

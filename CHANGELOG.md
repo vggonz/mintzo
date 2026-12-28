@@ -74,6 +74,13 @@ All notable changes to this project are documented in this file. The format foll
   monospace, which write the directives of the text styling around the selection (or take them off).
 - Mentions in groups: typing `@` offers the people in the room, and a tap completes their nickname. In a message,
   `@nickname` of an occupant and the user's own nickname are marked.
+- Notifications by kind: Settings → Notifications chooses what alerts, among new messages, mentions, replies and
+  reactions, and any conversation can override it from its options menu or, for a group, its information screen.
+  The kinds add up: with new messages off, a mention or a reply still alerts when its own switch is on. Mentions exist
+  in groups only, and Mute still silences everything.
+- Reaction alerts: when someone adds an emoji to a message the user wrote, a notification says "Reacted 👍 to “…”"
+  (with the sender's nickname in a group), or a neutral "New reaction" when message previews are off. Only newly added
+  emojis alert, never ones that were already there or that the user's own devices added.
 
 ### Changed
 
@@ -98,6 +105,11 @@ All notable changes to this project are documented in this file. The format foll
   (a message already read, a muted conversation) is dropped instead of leaving the generic alert, and a call proposal
   found while the app is closed is handed to the system's call screen so the phone rings. Builds with the extensions need
   an extension provisioning profile that includes the entitlement; the release workflow checks that before building.
+- The notification service extension drops a push that explains nothing (no message, reaction or call found after the
+  archive retries) instead of leaving a generic alert, as long as it may drop alerts. A server without a push filter
+  sends a push for every presence, receipt or typing stanza, and these would otherwise show up as empty "New message"
+  alerts. A message that reaches the archive only after the retries is now missed by the alert and found when the app
+  opens; the notification log shows `found false` for those pushes.
 
 ### Fixed
 

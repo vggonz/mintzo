@@ -15,9 +15,15 @@ public enum NotificationBody: Sendable, Equatable {
     case hidden
     /// A call is ringing and could not be handed to the phone's call screen, so it is only announced.
     case incomingCall(CallMediaKind)
+    /// Someone reacted to a message of ours; `to` says which one (as the text of an alert about it would).
+    indirect case reaction(emojis: [String], to: NotificationBody)
+    /// A reaction, with the previews off: only the fact that it happened.
+    case hiddenReaction
 
     /// The longest text shown; the system cuts it further to fit.
     public static let maxTextLength = 400
+    /// The longest part of the message reacted to that an alert quotes.
+    public static let maxQuoteLength = 100
 
     public init(text: String, isUnreadable: Bool, attachmentKind: AttachmentKind?, showsPreview: Bool) {
         guard showsPreview else {
@@ -35,6 +41,17 @@ public enum NotificationBody: Sendable, Equatable {
             // The quote a reply carries says nothing new in a one-line alert, and styling marks would only be noise.
             self = .text(String(MessageText.summary(text).prefix(Self.maxTextLength)))
         }
+    }
+
+    /// An alert about `emojis` somebody put on the message of ours with this text (or file).
+    public init(reactions emojis: [String], toText text: String, attachmentKind: AttachmentKind?, showsPreview: Bool) {
+        guard showsPreview else {
+            self = .hiddenReaction
+            return
+        }
+        var target = NotificationBody(text: text, isUnreadable: false, attachmentKind: attachmentKind, showsPreview: true)
+        if case .text(let value) = target { target = .text(String(value.prefix(Self.maxQuoteLength))) }
+        self = .reaction(emojis: emojis, to: target)
     }
 }
 
@@ -78,7 +95,8 @@ public enum PushPlanner {
     ///   - handledByApp: whether the app stored a message live a moment ago (`AlertLedger`) and so had it, and its
     ///     alert, before the extension looked.
     ///   - fetched: whether the archive could be read; when it could not, nothing is known about the push.
-    ///   - canSuppress: whether the app may drop an alert (the notification filtering entitlement).
+    ///   - canSuppress: whether the app may drop an alert (the notification filtering entitlement). A push that nothing
+    ///     explains is dropped too: the server sends one for stanzas that are no message.
     ///   - badge: the unread count to show on the icon.
     ///   - earlierGeneric: the alerts left as the server worded them since the app was last open (`BadgeLedger`). Each
     ///     stands for a message that could not be found, so the icon counts it on top of the unread messages.
@@ -92,19 +110,20 @@ public enum PushPlanner {
             let earlier = Array(news.dropLast().suffix(maxEarlier))
             return .show(latest: latest, earlier: earlier, badge: shown)
         }
-        if found || handledByApp {
-            return canSuppress ? .suppress(badge: shown) : .generic(badge: shown)
-        }
-        // Nothing explains the push. A dropped alert cannot be taken back, so the server's alert stays, and the badge
-        // admits that something is there.
-        return .generic(badge: shown + 1)
+        // Without the right to drop an alert, the server's alert stays; when nothing explains the push the badge admits
+        // that something is there. Nothing explains a push the server sent for what is no message (presence, typing,
+        // receipts, reactions it did not tell apart), so with the right to drop alerts that is what happens to it.
+        if canSuppress { return .suppress(badge: shown) }
+        return .generic(badge: found || handledByApp ? shown : shown + 1)
     }
 
     /// Whether the push is left to show as the server worded it because nothing could be found out about it: the
-    /// archive was read, and neither a message, nor the app, nor anything else explains the push. The icon counts it
-    /// (see `BadgeLedger`) since there is no stored message to count.
-    public static func leavesGenericAlert(news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool) -> Bool {
-        fetched && news.isEmpty && !found && !handledByApp
+    /// archive was read, and neither a message, nor the app, nor anything else explains the push, and the alert cannot
+    /// be dropped. The icon counts it (see `BadgeLedger`) since there is no stored message to count.
+    public static func leavesGenericAlert(
+        news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool, canSuppress: Bool
+    ) -> Bool {
+        fetched && news.isEmpty && !found && !handledByApp && !canSuppress
     }
 
     /// What a background refresh shows. No push is there to be rewritten, so each new message is an alert of its own;

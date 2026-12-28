@@ -25,14 +25,30 @@ enum PreviewText {
         let text: String
         switch body {
         case .hidden: return String(localized: "New message")
+        case .hiddenReaction: return String(localized: "New reaction")
         case .incomingCall(let media):
             return media == .video ? String(localized: "Incoming video call") : String(localized: "Incoming call")
+        case .reaction(let emojis, let target):
+            return reactionText(emojis: emojis.joined(separator: " "), to: target, senderNick: senderNick)
         case .unreadable: text = String(localized: "Encrypted message")
         case .location: text = String(localized: "📍 Location")
         case .attachment(let kind): text = attachmentSummary(kind)
         case .text(let value): text = value
         }
         return senderNick.map { "\($0): \(text)" } ?? text
+    }
+
+    /// "Reacted 👍 to “…”", with who reacted first in a room.
+    private static func reactionText(emojis: String, to target: NotificationBody, senderNick: String?) -> String {
+        let quote: String
+        switch target {
+        case .text(let value): quote = value
+        case .attachment(let kind): quote = attachmentSummary(kind)
+        case .location: quote = String(localized: "📍 Location")
+        default: return String(localized: "New reaction")
+        }
+        if let senderNick { return String(localized: "\(senderNick) reacted \(emojis) to “\(quote)”") }
+        return String(localized: "Reacted \(emojis) to “\(quote)”")
     }
 }
 

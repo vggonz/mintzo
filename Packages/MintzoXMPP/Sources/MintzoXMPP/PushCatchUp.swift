@@ -62,7 +62,8 @@ public final class PushCatchUp {
     public struct Stats: Sendable, Equatable, CustomStringConvertible {
         /// Items of the account archive the last query handed over.
         public var archiveItems = 0
-        /// Incoming messages this run stored or corrected, whether they are worth an alert or not.
+        /// Incoming messages this run stored or corrected, and reactions of others it changed, whether they are worth
+        /// an alert or not.
         public var stored = 0
         /// Incoming messages that were stored already (by the app, or an earlier run); a retry counts them again.
         public var known = 0
@@ -525,11 +526,12 @@ public final class PushCatchUp {
             for event in interpreter.interpret(message, origin: origin, roomNicknames: nicknames) {
                 switch event {
                 case .message(let incoming, _):
-                    guard await storeRoomMessage(incoming) else { return false }
-                case .reactions(let jid, let target, let sender, let emojis, let date):
+                    guard await storeRoomMessage(incoming, ownNickname: room.nickname) else { return false }
+                case .reactions(let jid, let target, let sender, let emojis, let date, let nick):
                     do {
-                        _ = try await store.applyReactions(
+                        let update = try await store.applyIncomingReactions(
                             accountId: accountId, conversationJid: jid, target: target, senderKey: sender, emojis: emojis, at: date)
+                        noteReaction(update, conversationJid: jid, senderKey: sender, senderNick: nick, at: date)
                     } catch {
                         log("Could not store a reaction: \(error.localizedDescription)")
                         isIncomplete = true
@@ -554,7 +556,7 @@ public final class PushCatchUp {
     }
 
     /// Stores a message of a room (ours too, so the history has no hole) and reports it when it is news.
-    private func storeRoomMessage(_ incoming: IncomingMessage) async -> Bool {
+    private func storeRoomMessage(_ incoming: IncomingMessage, ownNickname: String) async -> Bool {
         if incoming.isEncrypted || incoming.decryptionFailed { sawEncryptedContent = true }
         let isFresh = abs(incoming.sentAt.timeIntervalSinceNow) < Self.roomNewsWindow
         if incoming.decryptionFailed {
@@ -564,7 +566,7 @@ public final class PushCatchUp {
                 accountId: accountId, serverId: incoming.serverId, stanzaId: incoming.stanzaId, senderJid: incoming.senderJid)
             { return true }
             isIncomplete = true
-            if incoming.direction == .incoming, isFresh { report(incoming) }
+            if incoming.direction == .incoming, isFresh { await report(incoming, ownNickname: ownNickname) }
             return false
         }
         do {
@@ -572,7 +574,9 @@ public final class PushCatchUp {
             switch result {
             case .inserted:
                 if incoming.direction == .incoming { stored += 1 }
-                if incoming.direction == .incoming, incoming.countsAsUnread, isFresh { report(incoming) }
+                if incoming.direction == .incoming, incoming.countsAsUnread, isFresh {
+                    await report(incoming, ownNickname: ownNickname)
+                }
             case .corrected:
                 if incoming.direction == .incoming { stored += 1 }
             case .merged, .duplicate:
@@ -586,8 +590,26 @@ public final class PushCatchUp {
         }
     }
 
-    private func report(_ incoming: IncomingMessage) {
-        news.append((incoming.sentAt, Self.notice(for: incoming)))
+    /// `ownNickname` is ours in the room the message is from, `nil` for a one-to-one chat.
+    private func report(_ incoming: IncomingMessage, ownNickname: String? = nil) async {
+        // Failing to tell what the message is must not lose its alert.
+        let traits = (try? await store.noticeTraits(of: incoming, ownNickname: ownNickname)) ?? NoticeTraits()
+        news.append((incoming.sentAt, Self.notice(for: incoming, traits: traits)))
+    }
+
+    /// Counts a change somebody else made to the reactions of a message, and reports it when it is a reaction to a
+    /// message of ours that was made a moment ago. What a run reads again (the newest items of the archive come with
+    /// every push) is not a change, so it is reported once.
+    private func noteReaction(
+        _ update: ReactionUpdate, conversationJid: String, senderKey: String, senderNick: String?, at date: Date
+    ) {
+        guard update.changed, senderKey != (MintzoCore.JID(jid)?.bareString ?? jid) else { return }
+        stored += 1
+        guard !update.added.isEmpty, let own = update.ownMessage, abs(date.timeIntervalSinceNow) < Self.roomNewsWindow
+        else { return }
+        news.append((date, IncomingNotice(
+            conversationJid: conversationJid, body: own.body, isUnreadable: false, senderNick: senderNick,
+            attachmentKind: own.attachmentKind, reactedEmojis: update.added)))
     }
 
     /// What goes into the log: the kind of failure, never anything the server or a person wrote.
@@ -604,6 +626,18 @@ public final class PushCatchUp {
             // Anyone can claim to be a room, and the archive of the account holds no room history; groups are the app's.
             if item.message.type == "groupchat" { continue }
             for event in interpreter.interpret(item.message, origin: item.origin, roomNicknames: [:]) {
+                if case .reactions(let jid, let target, let sender, let emojis, let date, let nick) = event {
+                    // The archive holds the reaction until it ages out, and a run reads the newest items every time:
+                    // what the store has already seen is no change.
+                    do {
+                        let update = try await store.applyIncomingReactions(
+                            accountId: accountId, conversationJid: jid, target: target, senderKey: sender, emojis: emojis, at: date)
+                        noteReaction(update, conversationJid: jid, senderKey: sender, senderNick: nick, at: date)
+                    } catch {
+                        log("Could not store a reaction: \(error.localizedDescription)")
+                    }
+                    continue
+                }
                 guard case .message(let incoming, let acknowledgement) = event else { continue }
                 // Not stored here (the app reads them when it starts), but a push for one is no mystery.
                 if incoming.direction == .outgoing, incoming.conversationJid.lowercased() == ownJid,
@@ -629,7 +663,7 @@ public final class PushCatchUp {
                 known += 1
                 return
             }
-            if abs(incoming.sentAt.timeIntervalSinceNow) < Self.unreadableFreshness { report(incoming) }
+            if abs(incoming.sentAt.timeIntervalSinceNow) < Self.unreadableFreshness { await report(incoming) }
             return
         }
         let result: IngestResult
@@ -651,14 +685,15 @@ public final class PushCatchUp {
         }
         // The app finds these stored when it catches up, so it will not acknowledge them: that is up to this run.
         if let acknowledgement { await acknowledge(acknowledgement, with: messages) }
-        if incoming.countsAsUnread { report(incoming) }
+        if incoming.countsAsUnread { await report(incoming) }
     }
 
-    private static func notice(for incoming: IncomingMessage) -> IncomingNotice {
+    private static func notice(for incoming: IncomingMessage, traits: NoticeTraits) -> IncomingNotice {
         IncomingNotice(
             conversationJid: incoming.conversationJid, body: incoming.body, isUnreadable: incoming.decryptionFailed,
             senderNick: incoming.senderNick,
-            attachmentKind: incoming.attachments.first.map { AttachmentKind(mimeType: $0.mimeType, fileName: $0.fileName) })
+            attachmentKind: incoming.attachments.first.map { AttachmentKind(mimeType: $0.mimeType, fileName: $0.fileName) },
+            traits: traits)
     }
 
     /// Receipts and markers go only to contacts who may see our presence; anyone else could use them to probe us.

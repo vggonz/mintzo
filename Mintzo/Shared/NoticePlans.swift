@@ -6,24 +6,25 @@ import UserNotifications
 /// How what a catch-up found in the archive is announced. Compiled into the app (background refresh) and into the
 /// notification extension, so both word an alert the same way.
 enum NoticePlans {
-    /// One alert for each of `notices` (oldest first), leaving out the conversations the user has muted.
+    /// One alert for each of `notices` (oldest first), leaving out the conversations the user has muted and the kinds
+    /// of alert switched off, for the conversation if it chose its own and in Settings (`kinds`) if not.
     static func make(
-        from notices: [IncomingNotice], store: MintzoCore.ChatStore, accountId: Int64, showsPreview: Bool
+        from notices: [IncomingNotice], store: MintzoCore.ChatStore, accountId: Int64, showsPreview: Bool,
+        kinds: NotificationKinds
     ) async -> [NotificationPlan] {
         var titles: [String: String] = [:]
         var plans: [NotificationPlan] = []
         for notice in notices {
             let jid = notice.conversationJid
-            if (try? await store.isConversationMuted(accountId: accountId, jid: jid)) == true { continue }
+            let settings = (try? await store.alertSettings(accountId: accountId, jid: jid)) ?? ConversationAlertSettings()
+            if settings.isMuted || !notice.isAllowed(by: settings.effectiveKinds(global: kinds)) { continue }
             if titles[jid] == nil {
                 titles[jid] = (try? await store.notificationTitle(accountId: accountId, jid: jid)) ?? jid
             }
             plans.append(
                 NotificationPlan(
                     conversationJid: jid, title: titles[jid] ?? jid, senderNick: notice.senderNick,
-                    body: NotificationBody(
-                        text: notice.body, isUnreadable: notice.isUnreadable, attachmentKind: notice.attachmentKind,
-                        showsPreview: showsPreview)))
+                    body: notice.notificationBody(showsPreview: showsPreview)))
         }
         return plans
     }

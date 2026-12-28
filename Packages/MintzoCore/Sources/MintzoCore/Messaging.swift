@@ -220,8 +220,11 @@ public enum InboundEvent: Sendable, Equatable {
     /// A room announced its subject (`nil`: it was cleared).
     case roomSubject(roomJid: String, subject: String?)
     case invitation(RoomInvitation)
-    /// Someone set the reactions they have on a message; `senderKey` tells who (see `ChatStore.applyReactions`).
-    case reactions(conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at: Date)
+    /// Someone set the reactions they have on a message; `senderKey` tells who (see `ChatStore.applyReactions`), and
+    /// `senderNick` is how a room names them.
+    case reactions(
+        conversationJid: String, target: ReactionTarget, senderKey: String, emojis: [String], at: Date,
+        senderNick: String? = nil)
     /// Someone took a message back. `senderJid` is who may do that (the author), `nil` for a moderator's action. In a
     /// room that gives occupant ids it is the author's `OccupantKey`, as a nickname can pass to somebody else.
     case retraction(conversationJid: String, targetId: String, senderJid: String?)
@@ -321,7 +324,7 @@ public struct MessageInterpreter: Sendable {
             let sender = isMine ? me.bareString : (occupantId.map(OccupantKey.key(for:)) ?? from.description)
             return [.reactions(
                 conversationJid: room, target: .serverId(reactions.targetId), senderKey: sender,
-                emojis: reactions.emojis, at: timestamp(of: message, origin: origin, now: now))]
+                emojis: reactions.emojis, at: timestamp(of: message, origin: origin, now: now), senderNick: nick)]
         }
 
         let unreadable = message.encryption != nil

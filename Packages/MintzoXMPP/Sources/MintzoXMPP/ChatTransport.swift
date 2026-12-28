@@ -17,7 +17,7 @@ public struct ChatPrivacy: Sendable, Equatable {
     }
 }
 
-/// A message that just arrived live, for notifications.
+/// A message that just arrived live, for notifications. It may also be someone's reaction to a message of ours.
 public struct IncomingNotice: Sendable, Equatable {
     public var conversationJid: String
     public var body: String
@@ -27,6 +27,25 @@ public struct IncomingNotice: Sendable, Equatable {
     public var senderNick: String?
     /// What the message carries when it is a file; `body` is then only the caption, if any.
     public var attachmentKind: AttachmentKind?
+    /// What makes the message worth an alert besides being new.
+    public var traits = NoticeTraits()
+    /// The emojis somebody added to a message of ours. `body` and `attachmentKind` then describe that message.
+    public var reactedEmojis: [String] = []
+
+    /// Whether the kinds of alert switched on let this one through.
+    public func isAllowed(by kinds: NotificationKinds) -> Bool {
+        reactedEmojis.isEmpty ? kinds.alerts(forMessageWith: traits) : kinds.contains(.reactions)
+    }
+
+    /// What the alert says.
+    public func notificationBody(showsPreview: Bool) -> NotificationBody {
+        if reactedEmojis.isEmpty {
+            return NotificationBody(
+                text: body, isUnreadable: isUnreadable, attachmentKind: attachmentKind, showsPreview: showsPreview)
+        }
+        return NotificationBody(
+            reactions: reactedEmojis, toText: body, attachmentKind: attachmentKind, showsPreview: showsPreview)
+    }
 }
 
 /// Work for the inbound pipeline. Everything goes through one queue so database writes keep the order of the stream.
@@ -375,12 +394,16 @@ final class ChatTransport {
                 // The history a room replays on joining arrives as live messages, but is not news.
                 let isFresh = incoming.kind != .groupchat || abs(incoming.sentAt.timeIntervalSinceNow) < 120
                 if isNew, origin == .live, incoming.countsAsUnread, isFresh {
+                    // Failing to tell what the message is must not lose its alert.
+                    let traits = (try? await store.noticeTraits(
+                        of: incoming, ownNickname: roomNicknames[incoming.conversationJid])) ?? NoticeTraits()
                     onIncomingMessage?(IncomingNotice(
                         conversationJid: incoming.conversationJid, body: incoming.body, isUnreadable: incoming.decryptionFailed,
                         senderNick: incoming.senderNick,
                         attachmentKind: incoming.attachments.first.map {
                             AttachmentKind(mimeType: $0.mimeType, fileName: $0.fileName)
-                        }))
+                        },
+                        traits: traits))
                 }
                 // After the alert, in the same turn: the extension takes this as "the app has alerted it".
                 if stored { onLiveMessageStored?() }
@@ -388,9 +411,17 @@ final class ChatTransport {
                 try await store.setRoomSubject(accountId: accountId, jid: room, subject)
             case .invitation(let invitation):
                 try await store.saveInvitation(invitation)
-            case .reactions(let jid, let target, let sender, let emojis, let date):
-                _ = try await store.applyReactions(
+            case .reactions(let jid, let target, let sender, let emojis, let date, let nick):
+                let update = try await store.applyIncomingReactions(
                     accountId: accountId, conversationJid: jid, target: target, senderKey: sender, emojis: emojis, at: date)
+                // Ours come back from another device, and what arrives from the archive is not news.
+                guard origin == .live, sender != interpreter.me.bareString else { break }
+                if let own = update.ownMessage, !update.added.isEmpty {
+                    onIncomingMessage?(IncomingNotice(
+                        conversationJid: jid, body: own.body, isUnreadable: false, senderNick: nick,
+                        attachmentKind: own.attachmentKind, reactedEmojis: update.added))
+                }
+                if update.changed { onLiveMessageStored?() }
             case .retraction(let jid, let target, let sender):
                 let result = try await store.applyRetraction(
                     accountId: accountId, conversationJid: jid, targetId: target, senderJid: sender)

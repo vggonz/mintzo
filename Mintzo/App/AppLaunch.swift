@@ -106,7 +106,8 @@ final class AppLaunch {
             self.store = store
             SharedSettings.mirror(
                 showsNotificationPreviews: Preferences.showsNotificationPreviews,
-                usesOMEMOByDefault: Preferences.usesOMEMOByDefault)
+                usesOMEMOByDefault: Preferences.usesOMEMOByDefault,
+                notificationKinds: Preferences.notificationKinds)
             extensionSignal = DatabaseChangeSignal.Observer { [weak self] in
                 Task {
                     try? await store.notifyExternalChanges()
@@ -260,7 +261,8 @@ final class AppLaunch {
     func scenePhaseChanged(_ scenePhase: ScenePhase) {
         SharedSettings.mirror(
             showsNotificationPreviews: Preferences.showsNotificationPreviews,
-            usesOMEMOByDefault: Preferences.usesOMEMOByDefault)
+            usesOMEMOByDefault: Preferences.usesOMEMOByDefault,
+            notificationKinds: Preferences.notificationKinds)
         if scenePhase == .active {
             MintzoDatabase.resumeAll()
             // What the notification extension stored while the app was away.
@@ -406,7 +408,7 @@ final class AppLaunch {
             // The app's own setting: the notification extension's copy is empty in builds without the App Group.
             let plans = await NoticePlans.make(
                 from: outcome.notices, store: store, accountId: accountId,
-                showsPreview: Preferences.showsNotificationPreviews)
+                showsPreview: Preferences.showsNotificationPreviews, kinds: Preferences.notificationKinds)
             let unread = try? await store.unreadBadgeCount(accountId: accountId)
             let badge = unread.map { $0 + SharedSettings.badgeLedger.genericAlerts }
             await notifications.announce(PushPlanner.backgroundAlerts(news: plans), badge: badge)

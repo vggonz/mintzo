@@ -65,6 +65,8 @@ enum SharedSettings {
     static let notificationPreviewsKey = "notificationPreviews"
     /// The key Settings writes the "encrypt new chats" choice to (read back with `Preferences.usesOMEMOByDefault`).
     static let omemoByDefaultKey = "omemoByDefault"
+    /// Where the kinds of alert the user switched on are mirrored, as `NotificationKinds.rawValue`.
+    static let notificationKindsKey = "notificationKinds"
 
     private static var suite: UserDefaults? {
         SharedContainer.isShared ? UserDefaults(suiteName: SharedContainer.groupIdentifier) : nil
@@ -80,10 +82,16 @@ enum SharedSettings {
         suite?.object(forKey: omemoByDefaultKey) as? Bool ?? true
     }
 
+    /// Every kind of alert is on until the user switches one off.
+    static var notificationKinds: NotificationKinds {
+        (suite?.object(forKey: notificationKindsKey) as? Int).map(NotificationKinds.init(rawValue:)) ?? .all
+    }
+
     /// Copies the choices from where Settings writes them. Called at launch and whenever the app is about to leave.
-    static func mirror(showsNotificationPreviews: Bool, usesOMEMOByDefault: Bool) {
+    static func mirror(showsNotificationPreviews: Bool, usesOMEMOByDefault: Bool, notificationKinds: NotificationKinds) {
         suite?.set(showsNotificationPreviews, forKey: notificationPreviewsKey)
         suite?.set(usesOMEMOByDefault, forKey: omemoByDefaultKey)
+        suite?.set(notificationKinds.rawValue, forKey: notificationKindsKey)
     }
 
     /// The calls the app and the extension have dealt with. Without the shared suite the app's own defaults stand in:

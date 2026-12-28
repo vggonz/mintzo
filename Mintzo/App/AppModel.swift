@@ -286,6 +286,11 @@ final class AppModel {
         await perform { try await store.setMuted(conversationId: conversationId, until: until) }
     }
 
+    /// Chooses what a chat alerts about; `nil` goes back to what Settings says.
+    func setNotificationKinds(_ kinds: NotificationKinds?, conversationId: Int64) async {
+        await perform { try await store.setNotificationKinds(conversationId: conversationId, kinds) }
+    }
+
     /// Saved in the background as the user types, so a failure is not worth an alert.
     func saveDraft(_ text: String, conversationId: Int64) async {
         try? await store.setDraft(conversationId: conversationId, text)

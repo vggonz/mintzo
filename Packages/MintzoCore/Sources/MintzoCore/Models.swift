@@ -80,6 +80,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
     public var createdAt: Date
     /// Text typed in the conversation and not sent yet.
     public var draft: String?
+    /// The kinds of alert this conversation gets, or `nil` to follow the ones set in Settings.
+    public var notificationKinds: NotificationKinds?
 
     public init(
         id: Int64? = nil,
@@ -97,7 +99,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         omemoEnabled: Bool = false,
         omemoPinned: Bool = false,
         createdAt: Date = Date(),
-        draft: String? = nil
+        draft: String? = nil,
+        notificationKinds: NotificationKinds? = nil
     ) {
         self.id = id
         self.accountId = accountId
@@ -115,6 +118,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         self.omemoPinned = omemoPinned
         self.createdAt = createdAt
         self.draft = draft
+        self.notificationKinds = notificationKinds
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

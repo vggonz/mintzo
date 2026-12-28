@@ -82,15 +82,17 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(decide(handledByApp: true, canSuppress: false), .generic(badge: 2))
     }
 
-    func testAPushNothingExplainsKeepsTheServersAlertAndCountsOnTheBadge() {
-        XCTAssertEqual(decide(badge: 0), .generic(badge: 1))
+    func testAPushNothingExplainsIsDroppedWhenAllowedAndOtherwiseCountsOnTheBadge() {
+        XCTAssertEqual(decide(badge: 0), .suppress(badge: 0))
+        XCTAssertEqual(decide(badge: 4), .suppress(badge: 4))
         XCTAssertEqual(decide(canSuppress: false, badge: 0), .generic(badge: 1))
-        XCTAssertEqual(decide(badge: 4), .generic(badge: 5))
+        XCTAssertEqual(decide(canSuppress: false, badge: 4), .generic(badge: 5))
     }
 
     func testAlertsNobodyExplainedAddUpOnTheBadgeWithTheUnreadMessages() {
         // Two earlier alerts that stayed generic, two unread messages, and this push is the third such alert.
-        XCTAssertEqual(decide(badge: 2, earlierGeneric: 2), .generic(badge: 5))
+        XCTAssertEqual(decide(canSuppress: false, badge: 2, earlierGeneric: 2), .generic(badge: 5))
+        XCTAssertEqual(decide(badge: 2, earlierGeneric: 2), .suppress(badge: 4))
         XCTAssertEqual(decide([plan("1")], found: true, badge: 3, earlierGeneric: 2), .show(latest: plan("1"), earlier: [], badge: 5))
         // An explained push is no new alert, but the earlier ones are not forgotten.
         XCTAssertEqual(decide(found: true, canSuppress: false, badge: 2, earlierGeneric: 2), .generic(badge: 4))
@@ -99,9 +101,11 @@ final class NotificationPlannerTests: XCTestCase {
 
     func testOnlyAPushLeftGenericBecauseNothingExplainedItIsCounted() {
         func leaves(
-            _ news: [NotificationPlan] = [], found: Bool = false, handledByApp: Bool = false, fetched: Bool = true
+            _ news: [NotificationPlan] = [], found: Bool = false, handledByApp: Bool = false, fetched: Bool = true,
+            canSuppress: Bool = false
         ) -> Bool {
-            PushPlanner.leavesGenericAlert(news: news, found: found, handledByApp: handledByApp, fetched: fetched)
+            PushPlanner.leavesGenericAlert(
+                news: news, found: found, handledByApp: handledByApp, fetched: fetched, canSuppress: canSuppress)
         }
         XCTAssertTrue(leaves())
         XCTAssertFalse(leaves(found: true))
@@ -109,6 +113,21 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertFalse(leaves([plan("1")]))
         // The archive could not be read: the message may be the app's, which has counted it already.
         XCTAssertFalse(leaves(fetched: false))
+        // A push that is dropped leaves no alert to count.
+        XCTAssertFalse(leaves(canSuppress: true))
+    }
+
+    func testAReactionAlertQuotesTheMessageItIsAbout() {
+        func reaction(_ text: String, kind: AttachmentKind? = nil, previews: Bool = true) -> NotificationBody {
+            NotificationBody(reactions: ["👍", "❤️"], toText: text, attachmentKind: kind, showsPreview: previews)
+        }
+        XCTAssertEqual(reaction("lunch?"), .reaction(emojis: ["👍", "❤️"], to: .text("lunch?")))
+        XCTAssertEqual(reaction("", kind: .image), .reaction(emojis: ["👍", "❤️"], to: .attachment(.image)))
+        XCTAssertEqual(reaction("see *this*"), .reaction(emojis: ["👍", "❤️"], to: .text("see this")))
+        XCTAssertEqual(reaction("secret", previews: false), .hiddenReaction)
+        guard case .reaction(_, .text(let quote)) = reaction(String(repeating: "a", count: 500))
+        else { return XCTFail("expected a quote") }
+        XCTAssertEqual(quote.count, NotificationBody.maxQuoteLength)
     }
 
     func testTheBadgeLedgerCountsAlertsUntilItIsReset() {
