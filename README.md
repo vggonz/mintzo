@@ -680,23 +680,25 @@ The extension is given about 30 seconds in a separate process with a small memor
      conversation, a correction), or a call, or a message was stored a moment ago in the background, by the app or by
      the run of an earlier push (`AlertLedger`, about 15 seconds), and was alerted by whoever stored it. The server's
      alert is dropped.
-   - **generic**: the catch-up could not finish (no network, the app is synchronizing, a decryption failure), or it
-     found nothing that explains the push and the extension may not drop alerts. The generic alert stays (with the badge
-     at least 1 in the second case): an alert that is dropped cannot be taken back, so it is never dropped without a
-     reason. When the catch-up could not finish and the extension may drop alerts, only the first such push leaves the
-     server's alert: while it is standing (until the app is opened, or for 30 minutes; `BadgeLedger`) the ones that
-     follow are suppressed, since one more alert that says nothing is noise. When the extension may drop alerts, a push
-     that explains nothing is suppressed too, since a server without a push filter sends one for every presence,
-     receipt, typing or reaction stanza; the cost is that a message that reaches the archive only after the retries is
-     not alerted until the app is opened, which the notification log shows as `found false`.
+   - **generic**: only on a build whose extension may not drop alerts (no filtering entitlement): the catch-up could not
+     finish (no network, the app is synchronizing, a decryption failure), or it found nothing that explains the push.
+     The server's alert stays then (with the badge at least 1 in the second case, counted by `BadgeLedger` since no
+     message backs it), because an alert that cannot be dropped cannot be made better.
+
+   Where the extension may drop alerts, a push is never left as a generic alert: when the catch-up could not finish
+   (no network, a room that answers `forbidden` to a session that was not resumed, a missing password, no time left,
+   the watchdog) the push is suppressed as well (`PushPlanner.undecided`), and so is one that explains nothing, since a
+   server without a push filter sends one for every presence, receipt, typing or reaction stanza. The cost is that a
+   message the extension could not read is not alerted until the app is opened, which the notification log shows as
+   `fetched false` or `found false`.
 
    When nothing is found and the app has not stored anything recently, the archive is asked again on the same
    connection about 2 and about 5 seconds after the first query, because a push can arrive before its message is in
    the archive. Whoever stores a message is the one that alerts it: the app alerts what it receives while it is in the
    background, and the extension finds those messages stored. The extension reports whether it may drop alerts, so a
    build without the entitlement leaves the server's alert to the system and the app does not add a second one.
-3. Sets the app icon badge from the shared database: unread incoming messages in conversations that are not muted. The
-   app keeps the same number up to date while it runs.
+3. Sets the app icon badge from the shared database (`ChatStore.badgeCount`), which counts only what the user
+   subscribed to; see [The icon badge](#the-icon-badge). The app keeps the same number up to date while it runs.
 
 Dropping an alert and handing a call to the system require the `com.apple.developer.usernotifications.filtering`
 entitlement on the extension, which Apple grants on request for an App ID. It is requested in
@@ -724,7 +726,22 @@ What may alert is decided on the device, after the message is known, so it works
 - **Reactions.** A reaction alerts when it adds an emoji to a message the user wrote (not retracted), the sender is not
   the user, and it is live or at most ten minutes old. The 1:1 archive is re-read on every push, so reactions are
   applied to the store first and only a change counts. Reaction alerts go through the same extension, previews setting
-  and mute as messages; a reaction is not a message, so it never raises the unread badge.
+  and mute as messages. A reaction is not a message, so it is counted apart (see below).
+
+### The icon badge
+
+The icon shows what alerts, and an alert is shown only for what the badge counts, so the two agree:
+
+- A conversation that is not muted counts the unread messages its kinds alert for: all of them when messages are on,
+  otherwise only the mentions and replies among them when those are on, classified the same way as for an alert.
+  "Its kinds" is the conversation's own choice, or the global one when it follows Settings.
+- A reaction that alerts adds one on its conversation (`Conversation.unseenReactions`, set where the alert is planned,
+  in the extension, the background refresh and the app) when reactions are on. Opening the chat or marking it as read
+  clears it.
+- Calls are not part of it: an incoming call is handed to the phone's call screen, and a missed call is a local alert.
+- The tab bar of the app still shows the total of unread messages, whatever the kinds.
+- A build that may not drop alerts also adds the alerts it could not drop and explain (`BadgeLedger`) until the app is
+  opened.
 
 ### Group chats
 

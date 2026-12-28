@@ -420,6 +420,14 @@ public final class MintzoDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v22_unseen_reactions") { db in
+            // Reactions to messages of ours that were alerted and not seen yet: a reaction is no message, so the
+            // icon badge has no other way to count it.
+            try db.alter(table: "conversation") { t in
+                t.add(column: "unseenReactions", .integer).notNull().defaults(to: 0)
+            }
+        }
+
         return migrator
     }
 }

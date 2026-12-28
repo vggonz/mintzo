@@ -97,21 +97,14 @@ public enum PushPlanner {
     ///   - fetched: whether the archive could be read; when it could not, nothing is known about the push.
     ///   - canSuppress: whether the app may drop an alert (the notification filtering entitlement). A push that nothing
     ///     explains is dropped too: the server sends one for stanzas that are no message.
-    ///   - badge: the unread count to show on the icon.
+    ///   - badge: the number for the icon (`ChatStore.badgeCount`).
     ///   - earlierGeneric: the alerts left as the server worded them since the app was last open (`BadgeLedger`). Each
-    ///     stands for a message that could not be found, so the icon counts it on top of the unread messages.
-    ///   - standingUnreadable: an alert left as the server worded it for an earlier push nothing could be found out about
-    ///     still stands (`BadgeLedger.hasStandingUnreadablePush`).
+    ///     stands for a message that could not be found, so the icon counts it on top of the alerting messages.
     public static func decide(
         news: [NotificationPlan], found: Bool, handledByApp: Bool, fetched: Bool, canSuppress: Bool, badge: Int,
-        earlierGeneric: Int = 0, standingUnreadable: Bool = false
+        earlierGeneric: Int = 0
     ) -> PushDecision {
-        guard fetched else {
-            // A push that cannot be read says no more than the one before it, which is still on the screen: repeating
-            // it would only be noise, and the app reads everything when it opens.
-            if canSuppress, standingUnreadable { return .suppress(badge: badge + earlierGeneric) }
-            return .generic(badge: nil)
-        }
+        guard fetched else { return undecided(canSuppress: canSuppress) }
         let shown = badge + earlierGeneric
         if let latest = news.last {
             let earlier = Array(news.dropLast().suffix(maxEarlier))
@@ -122,6 +115,14 @@ public enum PushPlanner {
         // receipts, reactions it did not tell apart), so with the right to drop alerts that is what happens to it.
         if canSuppress { return .suppress(badge: shown) }
         return .generic(badge: found || handledByApp ? shown : shown + 1)
+    }
+
+    /// What a push is left as when nothing could be found out about it (the archive could not be read, there is no
+    /// account or password, time ran out). An alert that says nothing is not worth showing, and has no count on the
+    /// icon: it is dropped where that is possible, and the app reads everything when it opens. Without the right to
+    /// drop an alert, the server's stays.
+    public static func undecided(canSuppress: Bool) -> PushDecision {
+        canSuppress ? .suppress(badge: 0) : .generic(badge: nil)
     }
 
     /// Whether the push is left to show as the server worded it because nothing could be found out about it: the
@@ -191,16 +192,67 @@ extension ChatStore {
         try await database.writer.write { db in try db.notifyChanges(in: DatabaseRegion.fullDatabase) }
     }
 
-    /// The number for the icon badge: unread messages of the conversations that are not muted.
-    public func unreadBadgeCount(accountId: Int64, now: Date = Date()) async throws -> Int {
+    /// The number for the icon badge: what the user asked to be told about and has not seen. It is the number of
+    /// alerts there are to be shown, so an alert always has its count and nothing that is not alerted is counted.
+    ///
+    /// A conversation that is muted counts nothing. In the others the kinds that apply are its own, or `global` when it
+    /// follows Settings: with new messages on, every unread message counts; with them off, only the unread mentions
+    /// and replies whose kind is on; and each reaction that has not been seen counts when reactions are on.
+    public func badgeCount(accountId: Int64, global: NotificationKinds, now: Date = Date()) async throws -> Int {
         try await database.writer.read { db in
-            try Int.fetchOne(
+            let conversations = try Conversation.fetchAll(
                 db,
                 sql: """
-                    SELECT COALESCE(SUM(unreadCount), 0) FROM conversation
+                    SELECT * FROM conversation
                     WHERE accountId = ? AND (mutedUntil IS NULL OR mutedUntil <= ?)
+                      AND (unreadCount > 0 OR unseenReactions > 0)
                     """,
-                arguments: [accountId, now]) ?? 0
+                arguments: [accountId, now])
+            var total = 0
+            for conversation in conversations {
+                let kinds = conversation.notificationKinds ?? global
+                if conversation.unreadCount > 0 { total += try Self.alertingUnread(db, conversation, kinds: kinds) }
+                if kinds.contains(.reactions) { total += conversation.unseenReactions }
+            }
+            return total
+        }
+    }
+
+    /// How many of the unread messages of `conversation` are worth an alert under `kinds`.
+    private static func alertingUnread(_ db: Database, _ conversation: Conversation, kinds: NotificationKinds) throws -> Int {
+        if kinds.contains(.messages) { return conversation.unreadCount }
+        guard kinds.contains(.mentions) || kinds.contains(.replies), let id = conversation.id else { return 0 }
+        let nickname: String? =
+            conversation.kind == .groupchat
+            ? try String.fetchOne(
+                db, sql: "SELECT nickname FROM room WHERE accountId = ? AND jid = ?",
+                arguments: [conversation.accountId, conversation.jid])
+            : nil
+        // The unread messages are the newest incoming ones, as many as the counter says.
+        let unread = try Message.fetchAll(
+            db,
+            sql: """
+                SELECT * FROM message
+                WHERE conversationId = ? AND direction = 'incoming' AND isRetracted = 0
+                ORDER BY sentAt DESC, id DESC LIMIT ?
+                """,
+            arguments: [id, conversation.unreadCount])
+        var count = 0
+        for message in unread {
+            let traits = try noticeTraits(
+                db, accountId: conversation.accountId, conversationJid: conversation.jid, kind: conversation.kind,
+                body: message.body, replyToStanzaId: message.replyToStanzaId, ownNickname: nickname)
+            if kinds.alerts(forMessageWith: traits) { count += 1 }
+        }
+        return count
+    }
+
+    /// Counts a reaction that was alerted, until the conversation is read.
+    public func noteUnseenReaction(accountId: Int64, conversationJid: String) async throws {
+        try await database.writer.write { db in
+            try db.execute(
+                sql: "UPDATE conversation SET unseenReactions = unseenReactions + 1 WHERE accountId = ? AND jid = ?",
+                arguments: [accountId, conversationJid])
         }
     }
 

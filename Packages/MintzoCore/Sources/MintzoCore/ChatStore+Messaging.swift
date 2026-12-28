@@ -84,10 +84,16 @@ extension ChatStore {
     /// when there was nothing unread or the sender did not ask for markers.
     public func acknowledgeRead(conversationId: Int64) async throws -> ReadMarker? {
         try await database.writer.write { db in
-            guard let conversation = try Conversation.fetchOne(db, key: conversationId), conversation.unreadCount > 0 else {
+            guard let conversation = try Conversation.fetchOne(db, key: conversationId) else { return nil }
+            guard conversation.unreadCount > 0 else {
+                // Nothing to report as displayed, but the reactions seen now are not to count on the icon any more.
+                if conversation.unseenReactions > 0 {
+                    try db.execute(sql: "UPDATE conversation SET unseenReactions = 0 WHERE id = ?", arguments: [conversationId])
+                }
                 return nil
             }
-            try db.execute(sql: "UPDATE conversation SET unreadCount = 0 WHERE id = ?", arguments: [conversationId])
+            try db.execute(
+                sql: "UPDATE conversation SET unreadCount = 0, unseenReactions = 0 WHERE id = ?", arguments: [conversationId])
             guard conversation.kind == .chat,
                 let stanzaId = try String.fetchOne(db, sql: """
                     SELECT stanzaId FROM message

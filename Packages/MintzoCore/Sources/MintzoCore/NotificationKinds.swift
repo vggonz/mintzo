@@ -75,13 +75,24 @@ extension ChatStore {
 
     /// What makes a new message worth an alert beyond being new. `ownNickname` is ours in the group the message is in.
     public func noticeTraits(of incoming: IncomingMessage, ownNickname: String?) async throws -> NoticeTraits {
-        var traits = NoticeTraits()
-        if incoming.kind == .groupchat, let ownNickname, !ownNickname.isEmpty {
-            traits.isMention = Mentions.isMentioned(ownNickname, in: incoming.body)
+        try await database.writer.read { db in
+            try Self.noticeTraits(
+                db, accountId: incoming.accountId, conversationJid: incoming.conversationJid, kind: incoming.kind,
+                body: incoming.body, replyToStanzaId: incoming.replyToStanzaId, ownNickname: ownNickname)
         }
-        if let replied = incoming.replyToStanzaId {
+    }
+
+    static func noticeTraits(
+        _ db: Database, accountId: Int64, conversationJid: String, kind: ConversationKind, body: String,
+        replyToStanzaId: String?, ownNickname: String?
+    ) throws -> NoticeTraits {
+        var traits = NoticeTraits()
+        if kind == .groupchat, let ownNickname, !ownNickname.isEmpty {
+            traits.isMention = Mentions.isMentioned(ownNickname, in: body)
+        }
+        if let replied = replyToStanzaId {
             // A one-to-one chat names the message by its id, a group by the id the room gave it.
-            traits.isReply = try await database.writer.read { db in
+            traits.isReply =
                 try Bool.fetchOne(
                     db,
                     sql: """
@@ -90,8 +101,7 @@ extension ChatStore {
                             WHERE conversation.accountId = ? AND conversation.jid = ? AND message.direction = 'outgoing'
                               AND (message.stanzaId = ? OR message.serverId = ?))
                         """,
-                    arguments: [incoming.accountId, incoming.conversationJid, replied, replied]) ?? false
-            }
+                    arguments: [accountId, conversationJid, replied, replied]) ?? false
         }
         return traits
     }

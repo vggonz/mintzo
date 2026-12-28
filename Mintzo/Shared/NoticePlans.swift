@@ -7,7 +7,8 @@ import UserNotifications
 /// notification extension, so both word an alert the same way.
 enum NoticePlans {
     /// One alert for each of `notices` (oldest first), leaving out the conversations the user has muted and the kinds
-    /// of alert switched off, for the conversation if it chose its own and in Settings (`kinds`) if not.
+    /// of alert switched off, for the conversation if it chose its own and in Settings (`kinds`) if not. A reaction
+    /// that is alerted is also noted on its conversation, which is what puts it on the icon badge until it is read.
     static func make(
         from notices: [IncomingNotice], store: MintzoCore.ChatStore, accountId: Int64, showsPreview: Bool,
         kinds: NotificationKinds
@@ -18,6 +19,9 @@ enum NoticePlans {
             let jid = notice.conversationJid
             let settings = (try? await store.alertSettings(accountId: accountId, jid: jid)) ?? ConversationAlertSettings()
             if settings.isMuted || !notice.isAllowed(by: settings.effectiveKinds(global: kinds)) { continue }
+            if !notice.reactedEmojis.isEmpty {
+                try? await store.noteUnseenReaction(accountId: accountId, conversationJid: jid)
+            }
             if titles[jid] == nil {
                 titles[jid] = (try? await store.notificationTitle(accountId: accountId, jid: jid)) ?? jid
             }

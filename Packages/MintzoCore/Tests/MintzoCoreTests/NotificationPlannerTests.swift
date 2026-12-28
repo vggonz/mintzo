@@ -154,44 +154,15 @@ final class NotificationPlannerTests: XCTestCase {
         XCTAssertEqual(PushPlanner.backgroundAlerts(news: many).count, PushPlanner.maxEarlier + 1)
     }
 
-    func testFailedFetchLeavesTheServersAlertAndTheBadgeAlone() {
-        XCTAssertEqual(decide(handledByApp: true, fetched: false), .generic(badge: nil))
+    func testAPushNothingIsKnownAboutIsDroppedWhereAnAlertMayBeDropped() {
+        // The archive could not be read: whatever else the push seemed to be about, it leaves no alert that says nothing.
+        XCTAssertEqual(decide(handledByApp: true, fetched: false), .suppress(badge: 0))
+        XCTAssertEqual(decide([plan("1")], found: true, fetched: false), .suppress(badge: 0))
+        // Without the right to drop an alert the server's stays, and the badge is left alone.
+        XCTAssertEqual(decide(handledByApp: true, fetched: false, canSuppress: false), .generic(badge: nil))
         XCTAssertEqual(decide([plan("1")], found: true, fetched: false, canSuppress: false), .generic(badge: nil))
-    }
-
-    func testAPushThatCannotBeReadIsNotRepeatedWhileTheAlertForAnEarlierOneStands() {
-        func unreadable(canSuppress: Bool = true, standing: Bool) -> PushDecision {
-            PushPlanner.decide(
-                news: [], found: false, handledByApp: false, fetched: false, canSuppress: canSuppress, badge: 2,
-                earlierGeneric: 1, standingUnreadable: standing)
-        }
-        XCTAssertEqual(unreadable(standing: false), .generic(badge: nil))
-        XCTAssertEqual(unreadable(standing: true), .suppress(badge: 3))
-        // Without the right to drop an alert the server's stays, whatever came before.
-        XCTAssertEqual(unreadable(canSuppress: false, standing: true), .generic(badge: nil))
-        // What can be read is never held back by it.
-        XCTAssertEqual(
-            PushPlanner.decide(
-                news: [plan("1")], found: true, handledByApp: false, fetched: true, canSuppress: true, badge: 2,
-                standingUnreadable: true),
-            .show(latest: plan("1"), earlier: [], badge: 2))
-    }
-
-    func testTheAlertForAPushThatCannotBeReadStandsForAWhileAndUntilTheAppIsOpened() {
-        let suite = "UnreadableLedgerTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let ledger = BadgeLedger(defaults: defaults)
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        XCTAssertFalse(ledger.hasStandingUnreadablePush(now: now))
-        ledger.noteUnreadablePush(now: now)
-        XCTAssertTrue(BadgeLedger(defaults: defaults).hasStandingUnreadablePush(now: now.addingTimeInterval(60)))
-        XCTAssertTrue(ledger.hasStandingUnreadablePush(now: now.addingTimeInterval(BadgeLedger.unreadableWindow)))
-        XCTAssertFalse(ledger.hasStandingUnreadablePush(now: now.addingTimeInterval(BadgeLedger.unreadableWindow + 1)))
-        // The icon does not count it: the message may be one the app has counted.
-        XCTAssertEqual(ledger.genericAlerts, 0)
-        ledger.reset()
-        XCTAssertFalse(ledger.hasStandingUnreadablePush(now: now.addingTimeInterval(60)))
+        XCTAssertEqual(PushPlanner.undecided(canSuppress: true), .suppress(badge: 0))
+        XCTAssertEqual(PushPlanner.undecided(canSuppress: false), .generic(badge: nil))
     }
 
     func testTheAppsLastLiveMessageExplainsPushesForAWhile() {
@@ -239,12 +210,12 @@ final class NotificationStoreTests: XCTestCase {
         let dave = try await store.conversation(accountId: account.id!, jid: "dave@example.org", kind: .chat)
         try await store.setMuted(conversationId: dave.id!, until: t0.addingTimeInterval(-3_600))
 
-        let badge = try await store.unreadBadgeCount(accountId: account.id!, now: t0)
+        let badge = try await store.badgeCount(accountId: account.id!, global: .all, now: t0)
         XCTAssertEqual(badge, 3)
     }
 
     func testBadgeIsZeroWithoutConversations() async throws {
-        let badge = try await store.unreadBadgeCount(accountId: account.id!)
+        let badge = try await store.badgeCount(accountId: account.id!, global: .all)
         XCTAssertEqual(badge, 0)
     }
 

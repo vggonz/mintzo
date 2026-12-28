@@ -72,6 +72,8 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
     public var isPinned: Bool
     public var mutedUntil: Date?
     public var unreadCount: Int
+    /// Reactions to messages of ours that were alerted and have not been seen: the icon badge counts them.
+    public var unseenReactions: Int
     public var lastMessageId: Int64?
     public var lastActivityAt: Date
     public var omemoEnabled: Bool
@@ -96,6 +98,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         isPinned: Bool = false,
         mutedUntil: Date? = nil,
         unreadCount: Int = 0,
+        unseenReactions: Int = 0,
         lastMessageId: Int64? = nil,
         lastActivityAt: Date = Date(),
         omemoEnabled: Bool = false,
@@ -115,6 +118,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable, Fetchabl
         self.isPinned = isPinned
         self.mutedUntil = mutedUntil
         self.unreadCount = unreadCount
+        self.unseenReactions = unseenReactions
         self.lastMessageId = lastMessageId
         self.lastActivityAt = lastActivityAt
         self.omemoEnabled = omemoEnabled

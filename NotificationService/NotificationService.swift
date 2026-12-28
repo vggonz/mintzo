@@ -23,6 +23,9 @@ final class NotificationService: UNNotificationServiceExtension {
 
     private let pending = PendingPush()
 
+    /// Whether the extension may drop the server's alert (the notification filtering entitlement).
+    fileprivate static let canSuppress = Bundle.main.object(forInfoDictionaryKey: "MintzoCanSuppress") as? Bool ?? false
+
     override func didReceive(
         _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
@@ -50,24 +53,24 @@ final class NotificationService: UNNotificationServiceExtension {
     /// Works out what to tell about this push. Only one push at a time does this for the process (see `SessionHost`).
     @MainActor
     fileprivate static func decide(session: SessionHost.Session, pending: PendingPush) async -> PushDecision {
-        let canSuppress = Bundle.main.object(forInfoDictionaryKey: "MintzoCanSuppress") as? Bool ?? false
         // The app needs to know whether it may count on this extension to drop the server's alert.
         SharedSettings.noteExtension(canSuppress: canSuppress)
+        let undecided = PushPlanner.undecided(canSuppress: canSuppress)
         let store: MintzoCore.ChatStore
         do {
             store = MintzoCore.ChatStore(
                 database: try MintzoDatabase.open(at: SharedContainer.databaseURL, role: .appExtension))
         } catch {
             ExtensionLog.add("database not usable: \(describe(error))")
-            return .generic(badge: nil)
+            return undecided
         }
         guard let account = try? await store.accounts().first(where: \.isEnabled), let accountId = account.id else {
             ExtensionLog.add("no account is signed in")
-            return .generic(badge: nil)
+            return undecided
         }
         guard let password = CredentialVault.password(for: account.jid) else {
             ExtensionLog.add("the password is not available (device locked since start?)")
-            return .generic(badge: nil)
+            return undecided
         }
 
         let catchUp = PushCatchUp(
@@ -106,17 +109,15 @@ final class NotificationService: UNNotificationServiceExtension {
             // A call the phone is not going to ring for is announced, as the newest thing there is. Muting a chat does
             // not silence its calls: the other side is waiting.
             if let outcome, let call = outcome.call, !outcome.callHandled { plans.append(await callPlan(call)) }
-            // Without the count, the icon keeps what it shows rather than a wrong number.
-            guard let badge = try? await store.unreadBadgeCount(accountId: accountId) else { return .generic(badge: nil) }
+            // Without the count, nothing is known about what the icon should show.
+            let kinds = SharedSettings.notificationKinds
+            guard let badge = try? await store.badgeCount(accountId: accountId, global: kinds) else { return undecided }
             let found = outcome?.explainsPush ?? false
             let handled = appHadIt || earlierRunHadIt
             let earlierGeneric = badgeLedger.genericAlerts
-            let standing = badgeLedger.hasStandingUnreadablePush()
             let decision = PushPlanner.decide(
                 news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress, badge: badge,
-                earlierGeneric: earlierGeneric, standingUnreadable: standing)
-            // The alert of a push that could not be read stands for the ones that follow it.
-            if !fetched, case .generic = decision { badgeLedger.noteUnreadablePush() }
+                earlierGeneric: earlierGeneric)
             // The alert that stays as the server worded it stands for a message nobody found; the icon keeps count.
             if PushPlanner.leavesGenericAlert(
                 news: plans, found: found, handledByApp: handled, fetched: fetched, canSuppress: canSuppress)
@@ -124,9 +125,8 @@ final class NotificationService: UNNotificationServiceExtension {
                 badgeLedger.addGenericAlert()
             }
             ExtensionLog.add(
-                "planned: \(plans.count) alert(s) of \(notices.count) new, found \(found), app \(appHadIt), "
-                    + "earlier run \(earlierRunHadIt), unread \(badge), generic before \(earlierGeneric), "
-                    + "unreadable alert standing \(standing)")
+                "planned: \(plans.count) alert(s) of \(notices.count) new, found \(found), fetched \(fetched), "
+                    + "app \(appHadIt), earlier run \(earlierRunHadIt), badge \(badge), generic before \(earlierGeneric)")
             return decision
         }
 
@@ -163,7 +163,10 @@ final class NotificationService: UNNotificationServiceExtension {
                         let plans = await NoticePlans.make(
                             from: [notice], store: store, accountId: accountId,
                             showsPreview: SharedSettings.showsNotificationPreviews, kinds: SharedSettings.notificationKinds)
-                        guard !plans.isEmpty, let badge = try? await store.unreadBadgeCount(accountId: accountId) else {
+                        guard !plans.isEmpty,
+                            let badge = try? await store.badgeCount(
+                                accountId: accountId, global: SharedSettings.notificationKinds)
+                        else {
                             return
                         }
                         await post(plans, badge: badge + badgeLedger.genericAlerts, soundsLast: true)
@@ -178,7 +181,7 @@ final class NotificationService: UNNotificationServiceExtension {
         let timeout = min(catchUpTimeout, catchUpBudget - Date().timeIntervalSince(session.window.began))
         guard timeout >= shortestCatchUp else {
             ExtensionLog.add("too late to read: the push waited for the session in use")
-            return .generic(badge: nil)
+            return undecided
         }
         do {
             outcome = try await catchUp.run(timeout: timeout, retryDelays: retryDelays, linger: linger) { call in
@@ -202,7 +205,7 @@ final class NotificationService: UNNotificationServiceExtension {
         if let outcome, outcome.stats.stored > 0 { runLedger.record() }
         ExtensionLog.add("connection kept: \(kept.told) more alert(s) told by the extension")
         // Whatever the push was about is told already: the icon is right, and the alert of the server is dropped.
-        let unread = (try? await store.unreadBadgeCount(accountId: accountId)) ?? 0
+        let unread = (try? await store.badgeCount(accountId: accountId, global: SharedSettings.notificationKinds)) ?? 0
         return .suppress(badge: unread + badgeLedger.genericAlerts)
     }
 
@@ -340,7 +343,7 @@ private final class PendingPush: @unchecked Sendable {
     private let lock = NSLock()
     private var handler: ((UNNotificationContent) -> Void)?
     private var base = UNMutableNotificationContent()
-    private var fallback = PushDecision.generic(badge: nil)
+    private var fallback = PushPlanner.undecided(canSuppress: NotificationService.canSuppress)
     private(set) var arrivedAt = Date()
 
     var isFinished: Bool { lock.withLock { handler == nil } }
@@ -354,8 +357,9 @@ private final class PendingPush: @unchecked Sendable {
         }
     }
 
-    /// What the watchdog and the system's time limit hand over when the work is not done in time. It is the alert as
-    /// the server worded it, until the user has been told through alerts of the extension's own.
+    /// What the watchdog and the system's time limit hand over when the work is not done in time: nothing is known
+    /// about the push, so the alert is dropped where that is possible and left as the server worded it otherwise, until
+    /// the user has been told through alerts of the extension's own.
     func settle(on decision: PushDecision) { lock.withLock { fallback = decision } }
 
     @discardableResult

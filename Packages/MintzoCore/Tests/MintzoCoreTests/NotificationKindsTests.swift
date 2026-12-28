@@ -117,6 +117,73 @@ final class NotificationKindsTests: XCTestCase {
         XCTAssertEqual(unknown, ConversationAlertSettings())
     }
 
+    // MARK: Icon badge
+
+    func testTheBadgeCountsOnlyWhatTheKindsInForceAlert() async throws {
+        let accountId = account.id!
+        try await store.saveRoom(RoomRecord(accountId: accountId, jid: room, nickname: "me"))
+        _ = try await store.ingest(message("mine", direction: .outgoing))
+        for id in ["p1", "p2"] { _ = try await store.ingest(message(id)) }
+        _ = try await store.ingest(message("r1", replyTo: "mine"))
+        _ = try await store.ingest(message("g1", body: "hey @me, lunch?", in: room, kind: .groupchat))
+        _ = try await store.ingest(message("g2", body: "anyone?", in: room, kind: .groupchat))
+        func badge(_ global: NotificationKinds) async throws -> Int {
+            try await store.badgeCount(accountId: accountId, global: global, now: t0)
+        }
+
+        // Three unread in the chat, two in the room.
+        let everything = try await badge(.all)
+        XCTAssertEqual(everything, 5)
+        // With new messages off only the reply and the mention are worth a count.
+        let concerningMe = try await badge([.mentions, .replies])
+        XCTAssertEqual(concerningMe, 2)
+        let onlyMentions = try await badge([.mentions])
+        XCTAssertEqual(onlyMentions, 1)
+        let nothing = try await badge([])
+        XCTAssertEqual(nothing, 0)
+
+        // A conversation that chose its own kinds ignores Settings, one way or the other.
+        let bob = try await store.conversation(accountId: accountId, jid: "bob@example.org", kind: .chat)
+        try await store.setNotificationKinds(conversationId: bob.id!, [.messages])
+        let chosenOn = try await badge([])
+        XCTAssertEqual(chosenOn, 3)
+        try await store.setNotificationKinds(conversationId: bob.id!, [])
+        let chosenOff = try await badge(.all)
+        XCTAssertEqual(chosenOff, 2)
+    }
+
+    func testAReactionCountsOnTheBadgeWhenReactionsAreOnUntilTheConversationIsRead() async throws {
+        let accountId = account.id!
+        let bob = try await store.ingest(message("mine", direction: .outgoing)).message.conversationId
+        func badge(_ global: NotificationKinds, at now: Date? = nil) async throws -> Int {
+            try await store.badgeCount(accountId: accountId, global: global, now: now ?? t0)
+        }
+
+        try await store.noteUnseenReaction(accountId: accountId, conversationJid: "bob@example.org")
+        try await store.noteUnseenReaction(accountId: accountId, conversationJid: "bob@example.org")
+        // Nothing was unread, yet there is something to see.
+        let counted = try await badge(.all)
+        XCTAssertEqual(counted, 2)
+        let off = try await badge([.messages, .mentions, .replies])
+        XCTAssertEqual(off, 0)
+        try await store.setMuted(conversationId: bob, until: t0.addingTimeInterval(60))
+        let muted = try await badge(.all)
+        XCTAssertEqual(muted, 0)
+        let expired = try await badge(.all, at: t0.addingTimeInterval(120))
+        XCTAssertEqual(expired, 2)
+
+        // Reading the conversation without anything unread in it still clears them, and sends no marker.
+        let marker = try await store.acknowledgeRead(conversationId: bob)
+        XCTAssertNil(marker)
+        let cleared = try await badge(.all, at: t0.addingTimeInterval(120))
+        XCTAssertEqual(cleared, 0)
+
+        try await store.noteUnseenReaction(accountId: accountId, conversationJid: "bob@example.org")
+        try await store.markRead(conversationId: bob)
+        let readAgain = try await badge(.all, at: t0.addingTimeInterval(120))
+        XCTAssertEqual(readAgain, 0)
+    }
+
     // MARK: Reactions
 
     private func react(

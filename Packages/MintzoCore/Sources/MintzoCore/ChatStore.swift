@@ -233,7 +233,8 @@ public struct ChatStore: Sendable {
 
     public func markRead(conversationId: Int64) async throws {
         try await database.writer.write { db in
-            try db.execute(sql: "UPDATE conversation SET unreadCount = 0 WHERE id = ?", arguments: [conversationId])
+            try db.execute(
+                sql: "UPDATE conversation SET unreadCount = 0, unseenReactions = 0 WHERE id = ?", arguments: [conversationId])
         }
     }
 

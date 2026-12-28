@@ -32,6 +32,7 @@ final class AppModel {
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
     /// The number last handed to the system; the list is observed on every change, the badge rarely changes.
     @ObservationIgnored private var shownBadge = -1
+    @ObservationIgnored private var badgeTask: Task<Void, Never>?
     @ObservationIgnored private var hasConversationList = false
     @ObservationIgnored private var storedConversations: [ConversationListItem] = []
     /// Per conversation, the sends waiting for the one being queued; a conversation without an entry is idle.
@@ -113,6 +114,7 @@ final class AppModel {
                 $0.storedConversations = $1
                 $0.hasConversationList = true
                 $0.applyNames()
+                $0.markReactionsSeenInOpenChat()
                 $0.updateBadge()
             },
             observe({ store.contactsStream(accountId: accountId) }) {
@@ -164,6 +166,8 @@ final class AppModel {
         SharedSettings.badgeLedger.reset()
         shownBadge = -1
         hasConversationList = false
+        badgeTask?.cancel()
+        badgeTask = nil
         RemotePush.shared.onChange = nil
     }
 
@@ -190,9 +194,15 @@ final class AppModel {
                 updateBadge()
             }
         }
-        guard active, let jid = activeChatJid else { return }
+        guard let jid = activeChatJid, active else {
+            // The count follows the kinds in Settings, which may have changed while the app was open.
+            if !active, hasConversationList { updateBadge() }
+            return
+        }
         notifications?.clear(jid: jid)
-        if let item = conversations.first(where: { $0.conversation.jid == jid }), item.conversation.unreadCount > 0 {
+        if let item = conversations.first(where: { $0.conversation.jid == jid }),
+            item.conversation.unreadCount > 0 || item.conversation.unseenReactions > 0
+        {
             Task { await markRead(conversationId: item.id) }
         }
     }
@@ -200,22 +210,39 @@ final class AppModel {
     func chatDidAppear(jid: String) {
         activeChatJid = jid
         notifications?.clear(jid: jid)
+        markReactionsSeenInOpenChat()
+    }
+
+    /// The reactions on the icon are seen once their chat is open on screen, even when nothing in it is unread. Also
+    /// asked whenever the list changes: what the extension stored while the app was away arrives after the app is
+    /// active again.
+    private func markReactionsSeenInOpenChat() {
+        guard isAppActive, let jid = activeChatJid,
+            let item = conversations.first(where: { $0.conversation.jid == jid }), item.conversation.unseenReactions > 0
+        else { return }
+        Task { await markRead(conversationId: item.id) }
     }
 
     func chatDidDisappear(jid: String) {
         if activeChatJid == jid { activeChatJid = nil }
     }
 
-    /// The icon shows the unread messages and, while the app is in the background, the alerts the notification
-    /// extension left as the server worded them (their messages are not in the database).
+    /// The icon shows what the user subscribed to (`ChatStore.badgeCount`) and, while the app is in the background, the
+    /// alerts the notification extension left as the server worded them (their messages are not in the database).
     private func updateBadge() {
         guard !isDemo else { return }
-        let ledger = SharedSettings.badgeLedger
-        if isAppActive { ledger.reset() }
-        let count = unreadTotal + ledger.genericAlerts
-        guard shownBadge != count else { return }
-        shownBadge = count
-        notifications?.setBadge(count)
+        badgeTask?.cancel()
+        let store = store, accountId = accountId
+        badgeTask = Task { [weak self] in
+            let counted = try? await store.badgeCount(accountId: accountId, global: Preferences.notificationKinds)
+            guard !Task.isCancelled, let self, let counted else { return }
+            let ledger = SharedSettings.badgeLedger
+            if self.isAppActive { ledger.reset() }
+            let count = counted + ledger.genericAlerts
+            guard self.shownBadge != count else { return }
+            self.shownBadge = count
+            self.notifications?.setBadge(count)
+        }
     }
 
     /// Roster names win; for contacts without one, and for the conversations with them, the name they publish is shown.

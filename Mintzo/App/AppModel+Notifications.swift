@@ -26,6 +26,11 @@ extension AppModel {
         let kinds = item?.conversation.notificationKinds ?? Preferences.notificationKinds
         if !notice.isAllowed(by: kinds) { return }
         if isAppActive, activeChatJid == notice.conversationJid { return }
+        // A reaction is no unread message: it counts on the icon until the chat is read (see `unseenReactions`).
+        if !notice.reactedEmojis.isEmpty {
+            let store = store, accountId = accountId, jid = notice.conversationJid
+            Task { try? await store.noteUnseenReaction(accountId: accountId, conversationJid: jid) }
+        }
         // Without the extension dropping the server's alert, that alert is the one the user gets: a local one would be a second.
         if !isAppActive, session?.pushStatus == .active, !SharedSettings.extensionDropsPushAlerts { return }
         let title = item?.conversation.displayTitle
