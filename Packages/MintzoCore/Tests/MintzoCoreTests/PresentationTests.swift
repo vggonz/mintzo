@@ -189,10 +189,11 @@ final class PresentationTests: XCTestCase {
         var iterator = store.conversationListStream(accountId: account.id!).makeAsyncIterator()
         let first = try await iterator.next()
         let items = try XCTUnwrap(first)
-        XCTAssertEqual(items.count, 4)
+        XCTAssertEqual(items.count, 10)
         XCTAssertEqual(items.first?.conversation.kind, .groupchat, "pinned group first")
         XCTAssertEqual(items.first?.conversation.isPinned, true)
-        XCTAssertEqual(items.map(\.conversation.unreadCount).reduce(0, +), 5)
+        XCTAssertEqual(items.filter { $0.conversation.kind == .groupchat }.count, 2)
+        XCTAssertEqual(items.map(\.conversation.unreadCount).reduce(0, +), 6)
         XCTAssertTrue(items.contains { $0.conversation.isMuted() })
         XCTAssertTrue(items.contains { $0.conversation.omemoEnabled })
 
@@ -214,10 +215,11 @@ final class PresentationTests: XCTestCase {
 
         let alice = try await store.conversation(accountId: account.id!, jid: "alice@mintzo.demo", kind: .chat)
         let rows = try await store.messageRows(conversationId: alice.id!, myKey: account.jid)
-        XCTAssertEqual(rows.first?.message.body, "¿Seguimos con lo del sábado?")
+        XCTAssertEqual(rows.first?.message.body, "¿Has probado el sitio nuevo de tapas del centro?")
+        XCTAssertGreaterThanOrEqual(rows.count, 9, "enough history to fill the chat screen")
 
         let calls = try await store.calls(accountId: account.id!)
-        XCTAssertEqual(calls.count, 6)
+        XCTAssertEqual(calls.count, 10)
         XCTAssertEqual(calls.first?.outcome, .missed, "newest first")
         XCTAssertEqual(Set(calls.map(\.media)), [.audio, .video])
         XCTAssertTrue(calls.filter { $0.outcome == .completed }.allSatisfy { ($0.duration ?? 0) > 0 })

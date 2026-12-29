@@ -170,7 +170,7 @@ final class ContactStoreTests: XCTestCase {
     func testDemoSeedCreatesContacts() async throws {
         let demo = try await DemoSeeder.seed(into: store)
         let contacts = try await store.contacts(accountId: demo.id!)
-        XCTAssertEqual(contacts.count, 4)
+        XCTAssertEqual(contacts.count, 10)
         XCTAssertTrue(DemoSeeder.onlineJids.isSubset(of: Set(contacts.map(\.jid))))
     }
 }

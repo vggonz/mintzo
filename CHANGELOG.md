@@ -92,9 +92,13 @@ All notable changes to this project are documented in this file. The format foll
   emojis alert, never ones that were already there or that the user's own devices added.
 - Screenshots workflow: a manual run that builds the app for the iOS Simulator and takes the store screenshots of the
   sample-data mode (chat list, a chat, calls, contacts, settings) in the languages asked for, uploaded as an artifact
-  (opaque RGB PNGs, without the simulator's corner mark or Dynamic Island).
+  (opaque RGB PNGs, without the simulator's corner mark or Dynamic Island, the language code ending each file name).
+  The default device is an iPhone Pro (6.3", 1206 × 2622 px, the size the App Store requires); the `size` input also
+  offers the iPhone Pro Max (6.9", 1320 × 2868 px).
   In support, the sample data now includes a call history and sample chats in Spanish when the app language is Spanish,
-  and a Debug build accepts a `-ScreenshotScreen` launch argument to open one screen of the sample data.
+  and a Debug build accepts a `-ScreenshotScreen` launch argument to open one screen of the sample data. The sample
+  data is larger (ten contacts, ten chats among them two groups, ten calls, a longer conversation with the first
+  contact), so the lists fill the screen.
 
 ### Changed
 
