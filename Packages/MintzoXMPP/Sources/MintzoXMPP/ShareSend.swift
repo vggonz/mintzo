@@ -178,6 +178,7 @@ public final class ShareSend {
         // Decryption never happens here (the message module ignores everything that arrives), so no key lock is needed.
         let omemo = OMEMOService(
             accountId: accountId, ownJid: OMEMOAddress.bare(jid), chat: store, directory: directory)
+        omemo?.setLog(log)
         let echoes = RoomEchoes()
         let messages = MintzoMessageModule(omemo: omemo, ignoresLiveRooms: true, ignoresInbound: true, echoes: echoes) { _, _ in }
 

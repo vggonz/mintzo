@@ -165,6 +165,8 @@ All notable changes to this project are documented in this file. The format foll
   seconds of the window, waits and is then served by a session of its own (with less time to read, and the server's
   alert is left alone when too little is left). The connection is let go as soon as the app opens, the connection
   drops, or a call comes in (which the extension hands to the phone, or announces).
+- The share extension log now tells, for a note to yourself, for which of your other devices it was encrypted and why
+  any was left out, the same line the connection log already had for notes written in the app.
 
 ### Fixed
 
