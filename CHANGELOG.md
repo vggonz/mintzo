@@ -161,6 +161,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- A message that arrived while the app had just been sent to the background was lost, until the chat was opened or the
+  connection was set up anew: its database was already let go of, and the error was only written to the log. Messages
+  (and the rooms they belong to) now wait for the database to come back, in order.
+- Opening the app and leaving it again within a few seconds, with the connection failing its check in between, kept the
+  session from being left to the notification extension ("Nothing left for the notification extension"): a request that
+  was never answered counted as something the server had not confirmed. Only an unconfirmed message does now.
+- An app that iOS started in the background (the periodic refresh) set up its connection although nobody was using it,
+  and was frozen with that connection open and the session still marked as in use, so the notification extension and
+  the next refresh could not take it up for hours. The connection now starts when the app is opened (or to take over a
+  call).
 - The "Mute notifications" choices of the chat list's swipe now open next to the chat being muted, not over the whole list.
 - A push that the notification extension cannot read anything about (for example when it could not resume the app's
   session and the server refuses it the archive of a group) left a generic alert that said nothing, and a burst of

@@ -125,7 +125,10 @@ final class AppLaunch {
                 if let password = CredentialVault.password(for: account.jid) {
                     let (session, model) = makeLiveModel(account: account, password: password, store: store)
                     model.start()
-                    session.start()
+                    // Started in the background (a refresh), the app does not go online: nothing would end the
+                    // connection when iOS freezes the process, which would be left holding a session the notification
+                    // extension can never take over. The scene becoming active starts it.
+                    if UIApplication.shared.applicationState != .background { session.start() }
                     phase = .ready(model)
                     deliverQueuedLink(to: model)
                     return
@@ -279,6 +282,8 @@ final class AppLaunch {
         case .active:
             isInBackground = false
             grace.cancel()
+            // Not while signing out: the session is stopped, and `start()` would bring it back up.
+            if !isSigningOut { session.start() }
             session.resume()
             session.setAppActive(true)
         case .background:
@@ -362,6 +367,7 @@ final class AppLaunch {
         }
         if background { model.setAppActive(false) }
         session.setAppActive(true)
+        if !isSigningOut { session.start() }
         session.resume()
         let deadline = ContinuousClock.now + .seconds(20)
         while session.status != .connected, ContinuousClock.now < deadline {

@@ -496,8 +496,10 @@ the real alert. Most of its logic is in MintzoCore and MintzoXMPP, where it can 
     resumption, the archives are read as they always were. The extension never acknowledges more than it handled and
     records its count before telling the server. It does not answer what the server replays (presence, queries) but
     marks the record stale, and the app then signs in anew instead of resuming. Before the app is suspended it waits
-    for the server to confirm what it sent, and leaves no record for the extension if it does not, because the
-    extension could not send those stanzas again.
+    for the server to confirm what it sent, and leaves no record for the extension if a message is still unconfirmed,
+    because the extension could not send it again (a request nobody answered, or a presence, is not held against it).
+    An app that iOS starts in the background (the refresh) does not connect: the connection starts when the scene
+    becomes active, or to take over a call.
   - *Hand-over.* Only one process uses the stream at a time: the extension holds `stream.lock` while it reads and does
     not resume when the lock is taken; when the app starts while the extension holds it, the app posts
     `StreamHandoffSignal` (a Darwin notification), the extension stops after the stanzas already read, leaves the

@@ -363,19 +363,39 @@ final class ChatTransport {
     }
 
     private func knownRoomNicknames() async -> [String: String] {
-        if !roomNicknamesLoaded {
+        // Without them a room's message is not believed, so it would be dropped: wait for a suspended database.
+        while !roomNicknamesLoaded, !Task.isCancelled {
             do {
                 let stored = try await store.roomNicknames(accountId: accountId)
                 roomNicknames.merge(stored) { current, _ in current }
                 roomNicknamesLoaded = true
+            } catch where MintzoDatabase.isSuspension(error) {
+                try? await Task.sleep(for: .seconds(1))
             } catch {
                 log("Could not read the rooms: \(error.localizedDescription)")
+                break
             }
         }
         return roomNicknames
     }
 
+    /// A message that arrives while the database is suspended (the app is in the background) waits for it instead of
+    /// being lost: the account archive position moves with archive pages only, and a stream that was resumed has
+    /// acknowledged the message already, so nothing would bring it back until the next new stream. Everything behind it
+    /// waits too, which keeps the order of the stream.
     private func apply(_ event: InboundEvent, origin: MessageOrigin) async {
+        while !Task.isCancelled {
+            do {
+                try await applyOnce(event, origin: origin)
+                return
+            } catch {
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// Throws only when the database is suspended; every other failure is logged.
+    private func applyOnce(_ event: InboundEvent, origin: MessageOrigin) async throws {
         do {
             switch event {
             case .message(let incoming, let acknowledgement):
@@ -436,6 +456,8 @@ final class ChatTransport {
                 if tracker.apply(state, peer: peer, at: Date()) { typingJids = tracker.typing }
                 scheduleTypingExpiry()
             }
+        } catch where MintzoDatabase.isSuspension(error) {
+            throw error
         } catch {
             log("Could not process a message: \(error.localizedDescription)")
         }

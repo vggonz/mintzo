@@ -277,15 +277,24 @@ final class SharedStreamManagement: StreamManagementModule {
     /// Whether the server has acknowledged everything sent: it is asked, and waited for up to `timeout`. A resumption
     /// by another process cannot send again what a session left unacknowledged, so whoever lets go of the session
     /// first makes sure there is nothing.
+    ///
+    /// Only a message must not be given up. A request that was never answered (a ping that found the connection dead, a
+    /// service discovery, a room join) or a presence leaves nothing for the next process to send, and the failed check
+    /// that dropped the connection would otherwise keep the extension away from the session every time.
     func flush(timeout: TimeInterval) async -> Bool {
         let (isPending, isLive) = lock.withLock { (!unconfirmed.isEmpty, acking) }
         guard isPending else { return true }
         // A stream that dropped, or is being resumed, keeps what it sent for resending, and nobody can confirm it now.
-        guard isLive else { return false }
-        return await awaitCallback(timeout, fallback: false) { [self] finish in
+        guard isLive else { return !holdsUnconfirmedMessage }
+        let confirmed = await awaitCallback(timeout, fallback: false) { [self] finish in
             lock.withLock { flushWaiters.append(finish) }
             write(Stanza.from(element: Element(name: "r", xmlns: Self.xmlns)), writeCompleted: nil)
         }
+        return confirmed || !holdsUnconfirmedMessage
+    }
+
+    private var holdsUnconfirmedMessage: Bool {
+        lock.withLock { unconfirmed.contains { $0.name == "message" } }
     }
 
     /// The extension lets go of the session: what was handled is acknowledged, the server is asked to confirm what was
