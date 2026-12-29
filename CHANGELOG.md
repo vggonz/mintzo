@@ -91,7 +91,8 @@ All notable changes to this project are documented in this file. The format foll
   (with the sender's nickname in a group), or a neutral "New reaction" when message previews are off. Only newly added
   emojis alert, never ones that were already there or that the user's own devices added.
 - Screenshots workflow: a manual run that builds the app for the iOS Simulator and takes the store screenshots of the
-  sample-data mode (chat list, a chat, calls, contacts, settings) in the languages asked for, uploaded as an artifact.
+  sample-data mode (chat list, a chat, calls, contacts, settings) in the languages asked for, uploaded as an artifact
+  (opaque RGB PNGs, without the simulator's corner mark or Dynamic Island).
   In support, the sample data now includes a call history and sample chats in Spanish when the app language is Spanish,
   and a Debug build accepts a `-ScreenshotScreen` launch argument to open one screen of the sample data.
 

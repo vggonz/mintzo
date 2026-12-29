@@ -74,6 +74,7 @@ jobs:
       - name: Toolchain versions
         run: |
           xcodebuild -version
+          python3 --version
           xcrun simctl list runtimes available
 
       - name: Install XcodeGen
@@ -182,21 +183,36 @@ jobs:
               n=$((n + 1))
               name="$(printf '%02d' "$n")-$screen.png"
               file="$out/$lang/$name"
-              xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2> /dev/null || true
-              xcrun simctl launch "$UDID" "$BUNDLE_ID" \
-                -AppleLanguages "($lang)" -AppleLocale "$locale" -ScreenshotScreen "$screen"
-              # Time for the sample data to load and for a chat to finish opening.
-              sleep 8
-              xcrun simctl io "$UDID" screenshot --type=png "$file"
+              attempt=0
+              while :; do
+                attempt=$((attempt + 1))
+                xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2> /dev/null || true
+                xcrun simctl launch "$UDID" "$BUNDLE_ID" \
+                  -AppleLanguages "($lang)" -AppleLocale "$locale" -ScreenshotScreen "$screen"
+                # Time for the sample data to load and for a chat to finish opening.
+                sleep 8
+                xcrun simctl io "$UDID" screenshot --type=png "$file"
+                bytes=$(stat -f%z "$file")
+                # A picture this small is an empty screen: the app did not get to the sample data.
+                if [ "$bytes" -lt 30000 ]; then
+                  echo "::error::$lang/$name is almost empty ($bytes bytes)"
+                  exit 1
+                fi
+                # Status 3 = the simulator drew the Dynamic Island on this one (it does now and then): take it again.
+                status=0
+                python3 scripts/prepare-screenshot.py "$file" || status=$?
+                [ "$status" -eq 0 ] && break
+                if [ "$status" -eq 3 ] && [ "$attempt" -lt 4 ]; then
+                  echo "::warning::$lang/$name: Dynamic Island in the picture, taking it again"
+                  continue
+                fi
+                echo "::error::$lang/$name could not be prepared (status $status)"
+                exit 1
+              done
               bytes=$(stat -f%z "$file")
               size=$(sips -g pixelWidth -g pixelHeight "$file" | awk '/pixelWidth/ {w=$2} /pixelHeight/ {h=$2} END {print w " x " h}')
-              echo "$lang/$name: $bytes bytes, $size"
+              echo "$lang/$name: $bytes bytes, $size, attempt $attempt"
               echo "| $lang | $screen | $name | $size |" >> "$GITHUB_STEP_SUMMARY"
-              # A picture this small is an empty screen: the app did not get to the sample data.
-              if [ "$bytes" -lt 30000 ]; then
-                echo "::error::$lang/$name is almost empty ($bytes bytes)"
-                exit 1
-              fi
             done
           done
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2> /dev/null || true

@@ -948,8 +948,11 @@ includes a call history.
 
 The pictures are the `screenshots` artifact of the run (a zip with one folder per language and files numbered in the
 order of `screens`, such as `en/01-chats.png`), kept for 14 days; the job summary lists each file with its size in
-pixels. The build log is the `screenshots-log` artifact. Like the compile check, it has its own package cache prefix
-(`spm-shots-`) and only one run is active at a time.
+pixels. Each picture goes through `scripts/prepare-screenshot.py` (Python standard library only), which removes two
+marks the simulator leaves and a real iPhone does not (a 1 pt black square in the top-left corner and, now and then,
+the Dynamic Island drawn as a black pill: the workflow takes that picture again, up to four times) and drops the alpha
+channel, which the App Store rejects. The build log is the `screenshots-log` artifact. Like the compile check, it has
+its own package cache prefix (`spm-shots-`) and only one run is active at a time.
 
 ### Release to TestFlight
 
