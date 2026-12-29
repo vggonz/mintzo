@@ -1,12 +1,20 @@
 name: Compile check
 
-# Compile-only check (no IPA) for pushes to `check/**` branches: builds the app with the notification service extension
-# for the device SDK, unsigned. The outcome is reported in the job log (the error summary is printed last), in the job
-# summary, as annotations, and as the `compile-result` artifact (summary plus the full xcodebuild log). It never runs
-# for main, tags or pull requests, and the workflow only has read access to the repository.
+# Compile-only check (no IPA): builds the app with the notification service extension for the device SDK, unsigned. It
+# runs on pushes to `check/**` branches and on demand for any branch, tag or commit (the `ref` input; empty = the
+# commit of the branch the run is dispatched on). The outcome is reported in the job log (the error summary is printed
+# last), in the job summary, as annotations, and as the `compile-result` artifact (summary plus the full xcodebuild
+# log). It never runs by itself for main, tags or pull requests, and the workflow only has read access to the
+# repository.
 on:
   push:
     branches: ["check/**"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit SHA to compile (empty = the commit of the branch the run is dispatched on)
+        type: string
+        default: ""
 
 concurrency:
   group: compile-check
@@ -28,6 +36,7 @@ jobs:
       # The build runs third-party package code, so the checkout keeps no token behind.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
       - name: Install XcodeGen
@@ -47,10 +56,11 @@ jobs:
         with:
           path: .build/SourcePackages
           # The cache stores absolute checkout paths, so the key is versioned per project name. restore-keys stays
-          # here: this job has no secrets and produces nothing that is shipped, and a cache written on a `check/**`
-          # branch is not visible to runs on the default branch, so a partial restore cannot reach a release.
-          key: spm-mintzo-${{ runner.os }}-xcode-27-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
-          restore-keys: spm-mintzo-${{ runner.os }}-xcode-27-
+          # here: this job has no secrets and produces nothing that is shipped. A run dispatched on the default branch
+          # writes to the cache the release workflow reads, so the prefix differs from the release's (`spm-mintzo-`):
+          # whatever a checked commit leaves here can never be restored by a release build.
+          key: spm-check-${{ runner.os }}-xcode-27-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
+          restore-keys: spm-check-${{ runner.os }}-xcode-27-
 
       - name: Build (unsigned, device SDK)
         id: build
@@ -70,12 +80,13 @@ jobs:
         if: always()
         env:
           BUILD_OUTCOME: ${{ steps.build.outcome }}
+          REQUESTED_REF: ${{ inputs.ref }}
         run: |
           mkdir -p "$RUNNER_TEMP/result"
           out="$RUNNER_TEMP/result"
           {
-            echo "commit: $GITHUB_SHA"
-            echo "branch: $GITHUB_REF_NAME"
+            echo "commit: $(git rev-parse HEAD)"
+            echo "ref: ${REQUESTED_REF:-$GITHUB_REF_NAME}"
             echo "outcome: $BUILD_OUTCOME"
             echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo

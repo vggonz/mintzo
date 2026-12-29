@@ -93,6 +93,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- The compile check workflow can also be run on demand (`workflow_dispatch`) on any branch, tag or commit, through its
+  `ref` input, and not only by pushing a `check/**` branch. Its Swift package cache has its own key prefix, so a
+  commit that is checked can never leave anything a release build restores.
 - The icon badge counts only what the user subscribed to: the unread messages that the kinds of their conversation
   alert for (a conversation set to mentions only counts its mentions, not every message), and the reactions that
   alerted, until the chat is opened or read. Before, it was every unread message of every conversation that is not

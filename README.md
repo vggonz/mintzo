@@ -886,14 +886,15 @@ dependency (tigase-logging.swift, which Martin allows up to the next minor versi
 
 ## Continuous integration
 
-The workflows in `.github/workflows` run only on demand (the compile check on pushes to `check/**` branches), because
-macOS runners are metered. All of them have read-only repository permissions and none of them writes to the repository.
-Every action they use is pinned by its full commit SHA (the version is in a comment next to it; Dependabot updates both).
+The workflows in `.github/workflows` run only on demand (the compile check also on pushes to `check/**` branches),
+because macOS runners are metered. All of them have read-only repository permissions and none of them writes to the
+repository. Every action they use is pinned by its full commit SHA (the version is in a comment next to it; Dependabot
+updates both).
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
 | **Build IPA** | Manual | Builds an unsigned IPA of the app |
-| **Compile check** | Push to `check/**` | Compiles the app with both extensions, unsigned, and reports errors |
+| **Compile check** | Manual (any branch, tag or commit), or a push to `check/**` | Compiles the app with both extensions, unsigned, and reports errors |
 | **Release to TestFlight** | Manual | Signs, exports and uploads a build to TestFlight |
 | **Test core (Linux)** | Manual | Runs the MintzoCore tests on an Ubuntu runner |
 
@@ -920,10 +921,13 @@ re-signing tool. A build signed that way has no push, App Group or PushKit capab
 
 ### Compile check
 
-Pushing a `check/**` branch builds `project-extensions.yml` unsigned for the device SDK, so compile errors in the
-app and in both extensions appear without a signed build. The result is the last lines of the job log (the error summary
-is printed last), the job summary, up to ten error annotations and the `compile-result` artifact (summary and full
-`xcodebuild` log, kept for three days).
+Run it manually, with the optional `ref` input (a branch, tag or commit SHA; empty means the commit of the branch it is
+dispatched on), or push a `check/**` branch. It builds `project-extensions.yml` unsigned for the device SDK, so compile
+errors in the app and in both extensions appear without a signed build. The result is the last lines of the job log (the
+error summary is printed last, with the commit that was built), the job summary, up to ten error annotations and the
+`compile-result` artifact (summary and full `xcodebuild` log, kept for three days). Only one compile check runs at a
+time: starting another cancels the one in progress. Its package cache has its own key prefix (`spm-check-`), separate
+from the one the build and release workflows use.
 
 ### Release to TestFlight
 
