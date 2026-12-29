@@ -32,6 +32,7 @@ struct RootView: View {
             }
         }
         .environment(selection)
+        .task { ScreenshotMode.show(in: model, selection: selection) }
         .onChange(of: model.pendingChatJid) { _, jid in
             if jid != nil { selection.tab = .chats }
         }

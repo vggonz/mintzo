@@ -19,9 +19,12 @@ struct SettingsView: View {
         .padding(.vertical, 4)
     }
 
+    /// Sample data is announced on this screen, except when a screenshot is being taken: there it looks like a real account.
+    private var isSample: Bool { model.isDemo && !ScreenshotMode.isActive }
+
     @ViewBuilder
     private var profileRow: some View {
-        if model.isDemo {
+        if isSample {
             profileHeader
         } else {
             NavigationLink { ProfileView(model: model) } label: { profileHeader }
@@ -34,7 +37,7 @@ struct SettingsView: View {
                 Section {
                     profileRow
 
-                    if model.isDemo {
+                    if isSample {
                         Button("Sign in with your account") { launch.leaveDemo() }
                     } else {
                         HStack(spacing: 8) {
@@ -55,13 +58,13 @@ struct SettingsView: View {
                         }
                     }
                 } footer: {
-                    if model.isDemo {
+                    if isSample {
                         Text("You are viewing sample data. Sign in to use your own XMPP account.")
                     }
                 }
 
                 Section {
-                    if !model.isDemo {
+                    if !isSample {
                         NavigationLink { SettingsAccountView(model: model, launch: launch) } label: {
                             category("Account", systemImage: "person.crop.circle", tint: .blue)
                         }
@@ -75,7 +78,7 @@ struct SettingsView: View {
                     NavigationLink { SettingsNotificationsView(model: model) } label: {
                         category("Notifications", systemImage: "bell.badge.fill", tint: .red)
                     }
-                    if !model.isDemo {
+                    if !isSample {
                         NavigationLink { SettingsStorageView(model: model) } label: {
                             category("Storage", systemImage: "internaldrive.fill", tint: .orange)
                         }

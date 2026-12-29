@@ -895,6 +895,7 @@ updates both).
 |---|---|---|
 | **Build IPA** | Manual | Builds an unsigned IPA of the app |
 | **Compile check** | Manual (any branch, tag or commit), or a push to `check/**` | Compiles the app with both extensions, unsigned, and reports errors |
+| **Screenshots** | Manual (any branch, tag or commit) | Takes the store screenshots of the sample-data mode on an iOS Simulator |
 | **Release to TestFlight** | Manual | Signs, exports and uploads a build to TestFlight |
 | **Test core (Linux)** | Manual | Runs the MintzoCore tests on an Ubuntu runner |
 
@@ -928,6 +929,27 @@ error summary is printed last, with the commit that was built), the job summary,
 `compile-result` artifact (summary and full `xcodebuild` log, kept for three days). Only one compile check runs at a
 time: starting another cancels the one in progress. Its package cache has its own key prefix (`spm-check-`), separate
 from the one the build and release workflows use.
+
+### Screenshots
+
+Manual run that takes the screenshots for the store listing without a device or an account. Inputs: `runner`, the
+optional `ref` (as in the compile check), `languages` (default `en es`) and `screens` (default
+`chats chat calls contacts settings`; `group` is also available). The job builds the Debug app for the iOS Simulator
+(project `project.yml`, ad-hoc signed), creates a fresh simulator of the newest "iPhone Pro Max" type on the newest iOS
+runtime of the runner (1320 × 2868 px, the 6.9" size the App Store asks for), sets the status bar to 9:41 with full
+battery and signal, and for each language and screen launches the app with `-AppleLanguages`, `-AppleLocale` and
+`-ScreenshotScreen <screen>`. The app then opens its sample-data mode on that screen and `simctl io` takes the picture.
+The simulator is deleted at the end.
+
+Debug builds only: `-ScreenshotScreen` is read by `ScreenshotMode`, which is a constant `nil` in a Release build. While it
+is active, the "Demo" badge is hidden and Settings looks like a signed-in account. The sample chats are written in
+English and Spanish (`DemoSeeder`, picked from the app language; any other language gets English), and the sample data
+includes a call history.
+
+The pictures are the `screenshots` artifact of the run (a zip with one folder per language and files numbered in the
+order of `screens`, such as `en/01-chats.png`), kept for 14 days; the job summary lists each file with its size in
+pixels. The build log is the `screenshots-log` artifact. Like the compile check, it has its own package cache prefix
+(`spm-shots-`) and only one run is active at a time.
 
 ### Release to TestFlight
 

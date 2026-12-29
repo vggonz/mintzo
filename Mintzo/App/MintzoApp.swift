@@ -34,6 +34,7 @@ private struct AppContentView: View {
         .task {
             DonationStore.shared.start()
             await launch.bootstrap()
+            if ScreenshotMode.isActive, case .needsLogin = launch.phase { await launch.tryDemo() }
         }
         .onChange(of: scenePhase) { _, newPhase in launch.scenePhaseChanged(newPhase) }
         .onOpenURL { launch.open(url: $0) }

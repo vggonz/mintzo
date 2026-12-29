@@ -1,0 +1,226 @@
+name: Screenshots
+
+# Manual only. Builds the Debug app for the iOS Simulator, starts its sample-data mode on each requested screen in each
+# requested language, and uploads the pictures as the `screenshots` artifact of the run: a zip with one folder per
+# language and the screens numbered in the order given (`en/01-chats.png`, ...). The sample data is the app's built-in
+# demo (no account, no network), so nothing of a real account is involved. The build log goes to `screenshots-log`. The
+# workflow only has read access to the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (xcode-27 = Xcode 27 GA, macos-26 = Xcode 26.x)
+        type: choice
+        options: [xcode-27, macos-26]
+        default: xcode-27
+      ref:
+        description: Branch, tag or commit SHA to build (empty = the commit of the branch the run is dispatched on)
+        type: string
+        default: ""
+      languages:
+        description: Language codes separated by spaces; the sample chats are written in English and Spanish only
+        type: string
+        default: "en es"
+      screens:
+        description: "Screens, numbered in this order. Available: chats chat group calls contacts settings"
+        type: string
+        default: "chats chat calls contacts settings"
+
+concurrency:
+  group: screenshots
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  XCODEGEN_VERSION: "2.49.1"
+  # SHA-256 of xcodegen.zip for that release (matches the digest GitHub shows for the asset).
+  XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
+  BUNDLE_ID: com.denibol.mintzo
+
+jobs:
+  screenshots:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      # The build runs third-party package code, so the checkout keeps no token behind.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Check inputs
+        env:
+          LANGUAGES: ${{ inputs.languages }}
+          SCREENS: ${{ inputs.screens }}
+        run: |
+          set -eu
+          set -f
+          for lang in $LANGUAGES; do
+            case "$lang" in
+              [a-z][a-z] | [a-z][a-z]-[A-Z][A-Z]) ;;
+              *) echo "::error::A language code is not valid (use en, es, es-ES, ...)"; exit 1 ;;
+            esac
+          done
+          for screen in $SCREENS; do
+            case "$screen" in
+              chats | chat | group | calls | contacts | settings) ;;
+              *) echo "::error::A screen name is not valid (chats chat group calls contacts settings)"; exit 1 ;;
+            esac
+          done
+          test -n "$LANGUAGES" && test -n "$SCREENS"
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes available
+
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      # The app alone: the extensions have nothing to show on a screenshot.
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Cache Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/SourcePackages
+          # The cache stores absolute checkout paths, so the key is versioned per project name. A run dispatched on
+          # the default branch writes to the cache the release workflow reads, so the prefix differs from the
+          # release's (`spm-mintzo-`): whatever a built commit leaves here can never be restored by a release build.
+          key: spm-shots-${{ runner.os }}-${{ inputs.runner }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift') }}
+          restore-keys: spm-shots-${{ runner.os }}-${{ inputs.runner }}-
+
+      # A new device of the largest iPhone size (6.9", 1320 x 2868 px), the one the App Store asks for, on the newest
+      # iOS runtime the runner has. It is deleted at the end, so no state carries over.
+      - name: Create simulator
+        run: |
+          set -eu
+          set -o pipefail
+          runtime=$(xcrun simctl list runtimes available | grep -E '^iOS ' | sort -V | tail -1 \
+            | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+')
+          devtype=$(xcrun simctl list devicetypes | grep -E '^iPhone [0-9]+ Pro Max \(' | sort -V | tail -1 \
+            | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.[^)]+')
+          echo "runtime: $runtime"
+          echo "device type: $devtype"
+          udid=$(xcrun simctl create "Mintzo screenshots" "$devtype" "$runtime")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          echo "simulator: $udid"
+
+      - name: Build (Debug, simulator SDK)
+        id: build
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          xcodebuild build \
+            -project Mintzo.xcodeproj -scheme Mintzo \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            -clonedSourcePackagesDirPath .build/SourcePackages \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES \
+            2>&1 | tee "$RUNNER_TEMP/logs/xcodebuild.log"
+
+      - name: Summarize build
+        if: always() && steps.build.outcome != 'skipped'
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          {
+            echo "commit: $(git rev-parse HEAD)"
+            echo "build: $BUILD_OUTCOME"
+            echo
+            echo "== errors =="
+            grep -E "error:" "$RUNNER_TEMP/logs/xcodebuild.log" | sort -u | head -50 || true
+          } > "$RUNNER_TEMP/logs/summary.txt"
+          cat "$RUNNER_TEMP/logs/summary.txt"
+          { echo '```'; cat "$RUNNER_TEMP/logs/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          gzip -f "$RUNNER_TEMP/logs/xcodebuild.log" || true
+
+      - name: Capture screenshots
+        env:
+          LANGUAGES: ${{ inputs.languages }}
+          SCREENS: ${{ inputs.screens }}
+        run: |
+          set -eu
+          set -f
+          app="$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/Mintzo.app"
+          test -d "$app"
+          out="$RUNNER_TEMP/screenshots"
+          mkdir -p "$out"
+
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 \
+            --wifiBars 3 --cellularMode active --cellularBars 4 \
+            || echo "::warning::The status bar could not be overridden"
+          xcrun simctl install "$UDID" "$app"
+
+          {
+            echo "| Language | Screen | File | Size (px) |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for lang in $LANGUAGES; do
+            case "$lang" in
+              en) locale=en_US ;;
+              es) locale=es_ES ;;
+              *) locale=${lang//-/_} ;;
+            esac
+            mkdir -p "$out/$lang"
+            n=0
+            for screen in $SCREENS; do
+              n=$((n + 1))
+              name="$(printf '%02d' "$n")-$screen.png"
+              file="$out/$lang/$name"
+              xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2> /dev/null || true
+              xcrun simctl launch "$UDID" "$BUNDLE_ID" \
+                -AppleLanguages "($lang)" -AppleLocale "$locale" -ScreenshotScreen "$screen"
+              # Time for the sample data to load and for a chat to finish opening.
+              sleep 8
+              xcrun simctl io "$UDID" screenshot --type=png "$file"
+              bytes=$(stat -f%z "$file")
+              size=$(sips -g pixelWidth -g pixelHeight "$file" | awk '/pixelWidth/ {w=$2} /pixelHeight/ {h=$2} END {print w " x " h}')
+              echo "$lang/$name: $bytes bytes, $size"
+              echo "| $lang | $screen | $name | $size |" >> "$GITHUB_STEP_SUMMARY"
+              # A picture this small is an empty screen: the app did not get to the sample data.
+              if [ "$bytes" -lt 30000 ]; then
+                echo "::error::$lang/$name is almost empty ($bytes bytes)"
+                exit 1
+              fi
+            done
+          done
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2> /dev/null || true
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: warn
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-log
+          path: ${{ runner.temp }}/logs
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Delete simulator
+        if: always() && env.UDID != ''
+        run: |
+          xcrun simctl shutdown "$UDID" || true
+          xcrun simctl delete "$UDID" || true

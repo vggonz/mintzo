@@ -98,7 +98,8 @@ final class AppModel {
 
     static func makeDemo() async throws -> AppModel {
         let store = ChatStore(database: try MintzoDatabase.inMemory())
-        let account = try await DemoSeeder.seed(into: store)
+        let language = Locale.preferredLanguages.first ?? "en"
+        let account = try await DemoSeeder.seed(into: store, language: language)
         let files = AttachmentFiles(directory: FileManager.default.temporaryDirectory.appending(path: "MintzoDemo"))
         return AppModel(
             store: store, account: account, session: nil,

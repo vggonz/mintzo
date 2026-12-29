@@ -206,4 +206,25 @@ final class PresentationTests: XCTestCase {
         let bobRows = try await store.messageRows(conversationId: bob.id!, myKey: account.jid)
         XCTAssertEqual(bobRows.first?.attachments.first?.mimeType, "image/jpeg")
     }
+
+    func testDemoSeederWritesCallLogAndSpanishScript() async throws {
+        let store = ChatStore(database: try MintzoDatabase.inMemory())
+        let account = try await DemoSeeder.seed(into: store, language: "es-ES")
+        XCTAssertEqual(account.displayName, "Tú")
+
+        let alice = try await store.conversation(accountId: account.id!, jid: "alice@mintzo.demo", kind: .chat)
+        let rows = try await store.messageRows(conversationId: alice.id!, myKey: account.jid)
+        XCTAssertEqual(rows.first?.message.body, "¿Seguimos con lo del sábado?")
+
+        let calls = try await store.calls(accountId: account.id!)
+        XCTAssertEqual(calls.count, 6)
+        XCTAssertEqual(calls.first?.outcome, .missed, "newest first")
+        XCTAssertEqual(Set(calls.map(\.media)), [.audio, .video])
+        XCTAssertTrue(calls.filter { $0.outcome == .completed }.allSatisfy { ($0.duration ?? 0) > 0 })
+        XCTAssertEqual(Set(calls.map(\.sid)).count, calls.count)
+
+        let english = ChatStore(database: try MintzoDatabase.inMemory())
+        let englishAccount = try await DemoSeeder.seed(into: english, language: "fr")
+        XCTAssertEqual(englishAccount.displayName, DemoSeeder.accountName)
+    }
 }

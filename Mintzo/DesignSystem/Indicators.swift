@@ -39,11 +39,13 @@ struct UnreadBadge: View {
 /// Small capsule that marks screens showing sample data.
 struct DemoBadge: View {
     var body: some View {
-        Text("Demo")
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Color.orange.opacity(0.15), in: Capsule())
+        if !ScreenshotMode.isActive {
+            Text("Demo")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.orange.opacity(0.15), in: Capsule())
+        }
     }
 }
