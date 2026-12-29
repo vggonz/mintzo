@@ -99,13 +99,14 @@ jobs:
           restore-keys: spm-shots-${{ runner.os }}-${{ inputs.runner }}-
 
       # A new device of the largest iPhone size (6.9", 1320 x 2868 px), the one the App Store asks for, on the newest
-      # iOS runtime the runner has. It is deleted at the end, so no state carries over.
+      # iOS runtime the runner has. Runtimes built for one device model (`iOS-27-2-iPhone19-4`) are skipped: only the
+      # generic `iOS-<major>-<minor>` identifier is accepted. The device is deleted at the end, so no state carries over.
       - name: Create simulator
         run: |
           set -eu
           set -o pipefail
-          runtime=$(xcrun simctl list runtimes available | grep -E '^iOS ' | sort -V | tail -1 \
-            | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+')
+          runtime=$(xcrun simctl list runtimes available | awk '$1 == "iOS" {print $NF}' \
+            | grep -E '^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9]+-[0-9]+$' | sort -V | tail -1)
           devtype=$(xcrun simctl list devicetypes | grep -E '^iPhone [0-9]+ Pro Max \(' | sort -V | tail -1 \
             | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.[^)]+')
           echo "runtime: $runtime"
