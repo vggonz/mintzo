@@ -167,6 +167,8 @@ All notable changes to this project are documented in this file. The format foll
   drops, or a call comes in (which the extension hands to the phone, or announces).
 - The share extension log now tells, for a note to yourself, for which of your other devices it was encrypted and why
   any was left out, the same line the connection log already had for notes written in the app.
+- A push that explains nothing no longer asks a muted group for its archive again in the retry rounds of the same run
+  once the group has refused, which cuts those requests to a third. The group still counts as unreadable.
 
 ### Fixed
 

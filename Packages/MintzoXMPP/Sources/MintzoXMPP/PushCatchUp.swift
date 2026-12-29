@@ -777,7 +777,8 @@ public final class PushCatchUp {
     ///
     /// Muted rooms come last and are read only while nothing explains the push yet: what they say is not shown, but a push
     /// about one of them has to be recognised as such, or it would turn into a generic alert. What is stored from them
-    /// is what the app would have stored.
+    /// is what the app would have stored. A muted room whose archive is closed to the account is not asked again in the
+    /// retry rounds of the same run, though it still counts as unreadable.
     private func catchUpRooms(
         _ client: XMPPClient, interpreter: MessageInterpreter, omemo: OMEMOService?, deadline: Date,
         isUnexplained: () -> Bool
@@ -802,6 +803,8 @@ public final class PushCatchUp {
 
         for room in rooms {
             if room.isMuted, !isUnexplained() { return }
+            // A closed archive stays closed for the next round of this run.
+            if room.isMuted, mutedGroupsUnreadable.contains(room.jid.lowercased()) { continue }
             // Keep a second for the rest of the run.
             guard Date() < deadline.addingTimeInterval(-1) else {
                 isIncomplete = true
