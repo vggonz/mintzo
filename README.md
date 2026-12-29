@@ -936,7 +936,8 @@ Manual run that takes the screenshots for the store listing without a device or 
 optional `ref` (as in the compile check), `languages` (default `en es`) and `screens` (default
 `chats chat calls contacts settings`; `group` is also available). The job builds the Debug app for the iOS Simulator
 (project `project.yml`, ad-hoc signed), creates a fresh simulator of the newest "iPhone Pro Max" type on the newest iOS
-runtime of the runner (1320 × 2868 px, the 6.9" size the App Store asks for), sets the status bar to 9:41 with full
+runtime of the runner (1320 × 2868 px, the optional 6.9" size; the size the App Store requires is the 6.3" one, 1206 × 2622
+px, so resize the pictures to it before uploading them), sets the status bar to 9:41 with full
 battery and signal, and for each language and screen launches the app with `-AppleLanguages`, `-AppleLocale` and
 `-ScreenshotScreen <screen>`. The app then opens its sample-data mode on that screen and `simctl io` takes the picture.
 The simulator is deleted at the end.
