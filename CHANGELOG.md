@@ -27,6 +27,9 @@ All notable changes to this project are documented in this file. The format foll
   one-to-one chats the author of a quote is shown by name instead of by address.
 - Room pictures: the picture a room publishes is shown in the chat list, the chat header and the room information.
 - Tappable links in the subject of a group, in the room information.
+- A new channel can be given its own address (for example `support@groups.example.org`) instead of a random one. The
+  address accepts letters, numbers, dots, hyphens and underscores, and an address that is already in use is refused
+  without entering the room that has it.
 - `mailto:` links in messages are tappable: a tap opens the system mail composer with the address alone (the
   `?cc=`, `?bcc=`, `?subject=` and `?body=` a link may carry are dropped). Only a link with exactly one plain address
   is linked; `tel:`, `sms:`, `javascript:` and every other scheme are still plain text.

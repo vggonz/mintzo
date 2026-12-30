@@ -10,12 +10,19 @@ struct NewGroupSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var address = ""
     @State private var selected: Set<String> = []
     @State private var isCreating = false
     @State private var errorText: String?
+    @State private var addressTaken = false
+
+    /// Only channels let the address be chosen; a group keeps a made-up one, as it is private and never typed in.
+    private var localPart: RoomLocalPart {
+        kind == .channel ? RoomLocalPart.parse(address) : .random
+    }
 
     private var canCreate: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isCreating
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && localPart != .invalid && !isCreating
     }
 
     var body: some View {
@@ -34,6 +41,24 @@ struct NewGroupSheet: View {
                         Text("Anyone can find a channel and join it, and only moderators see people's addresses. Messages are not end-to-end encrypted.")
                     } else {
                         Text("Only people you invite can join, and members see each other's addresses. Messages are end-to-end encrypted (OMEMO) for members whose apps support it.")
+                    }
+                }
+
+                if kind == .channel {
+                    Section {
+                        TextField("Address", text: $address, prompt: Text(verbatim: "my-channel"))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
+                    } header: {
+                        Text("Address")
+                    } footer: {
+                        if addressTaken {
+                            Text("That address is already in use.").foregroundStyle(.red)
+                        } else {
+                            Text("Optional. Letters, numbers, dots, hyphens and underscores. Leave it empty for a random address. It can't be changed later.")
+                                .foregroundStyle(localPart == .invalid ? Color.red : Color.secondary)
+                        }
                     }
                 }
 
@@ -85,6 +110,7 @@ struct NewGroupSheet: View {
             }
         }
         .interactiveDismissDisabled(isCreating)
+        .onChange(of: address) { addressTaken = false }
     }
 
     private func toggle(_ jid: String) {
@@ -95,16 +121,20 @@ struct NewGroupSheet: View {
         guard let rooms = model.rooms else { return }
         isCreating = true
         errorText = nil
+        addressTaken = false
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let members = model.contacts.map(\.jid).filter(selected.contains)
+        let chosen = localPart
         Task {
             defer { isCreating = false }
             do {
-                let jid = try await rooms.createRoom(name: title, kind: kind, members: members)
+                let jid = try await rooms.createRoom(name: title, kind: kind, members: members, localPart: chosen)
                 dismiss()
                 onCreated(jid)
             } catch is CancellationError {
                 return
+            } catch RoomError.addressTaken {
+                addressTaken = true
             } catch {
                 errorText = groupErrorText(error)
             }

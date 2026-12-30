@@ -162,10 +162,15 @@ public final class RoomService {
         try await join(room: address, nickname: nickname, password: password, creating: false)
     }
 
-    private func join(room address: String, nickname: String, password: String?, creating: Bool) async throws -> RoomJoinOutcome {
+    private func join(
+        room address: String, nickname: String, password: String?, creating: Bool, requireNew: Bool = false
+    ) async throws -> RoomJoinOutcome {
         let room = try Self.normalize(address)
         if let running = joinTasks[room] { return try await running.value }
-        let task = Task { try await self.performJoin(room: room, nickname: nickname, password: password, creating: creating) }
+        let task = Task {
+            try await self.performJoin(
+                room: room, nickname: nickname, password: password, creating: creating, requireNew: requireNew)
+        }
         joinTasks[room] = task
         defer { if joinTasks[room] == task { joinTasks[room] = nil } }
         return try await task.value
@@ -182,7 +187,11 @@ public final class RoomService {
         try await join(room: room, nickname: nickname, password: password)
     }
 
-    private func performJoin(room: String, nickname: String, password: String?, creating: Bool) async throws -> RoomJoinOutcome {
+    /// With `requireNew` the join fails with `addressTaken` when the room already existed, before anything of it is
+    /// remembered or bookmarked.
+    private func performJoin(
+        room: String, nickname: String, password: String?, creating: Bool, requireNew: Bool
+    ) async throws -> RoomJoinOutcome {
         let nick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !nick.isEmpty else { throw RoomError.invalidNickname }
         guard isConnected else { throw RoomError.offline }
@@ -231,6 +240,7 @@ public final class RoomService {
             if !alreadyJoined {
                 let history = await historyRequest(for: room, features: features, creating: creating)
                 let created = try await Self.joinRoom(muc: muc, room: martinRoom, history: history, timeout: 25)
+                if requireNew, !created { throw RoomError.addressTaken }
                 if created { outcome = .created }
             }
 
@@ -498,12 +508,27 @@ public final class RoomService {
 
     /// Creates a room and invites `members`. A group (the default) is private: only invited people can join and
     /// everybody sees each other's address. A channel is open and listed, and only moderators see addresses.
+    /// `localPart` is the chosen part of the address before the `@`; the app makes one up unless it is custom.
+    /// A chosen address that is already in use throws `addressTaken` instead of entering somebody else's room.
     /// Returns the room's address.
-    public func createRoom(name: String, kind: RoomKind = .group, members: [String]) async throws -> String {
+    public func createRoom(
+        name: String, kind: RoomKind = .group, members: [String], localPart: RoomLocalPart = .random
+    ) async throws -> String {
         guard isConnected else { throw RoomError.offline }
+        let chosen: String?
+        switch localPart {
+        case .random: chosen = nil
+        case .custom(let text): chosen = text
+        case .invalid: throw RoomError.invalidAddress
+        }
         let service = try await findService()
-        let room = "\(Self.randomLocalPart())@\(service.jid)"
-        _ = try await join(room: room, nickname: defaultNickname, password: nil, creating: true)
+        let room = "\(chosen ?? Self.randomLocalPart())@\(service.jid)"
+        if chosen != nil { try await requireUnusedAddress(room) }
+        do {
+            _ = try await join(room: room, nickname: defaultNickname, password: nil, creating: true, requireNew: chosen != nil)
+        } catch RoomError.joinFailed(let failure) where chosen != nil && Self.meansRoomExists(failure) {
+            throw RoomError.addressTaken
+        }
         do {
             try await configure(room, name: name, kind: kind)
         } catch {
@@ -538,6 +563,23 @@ public final class RoomService {
             }
         }
         return room
+    }
+
+    /// Throws `addressTaken` when a chosen address belongs to a room of ours or to a room that answers about itself,
+    /// which only one that exists does. Checking first avoids entering a room that is not ours to begin with.
+    private func requireUnusedAddress(_ room: String) async throws {
+        if infos[room] != nil { throw RoomError.addressTaken }
+        if try await store.room(accountId: accountId, jid: room) != nil { throw RoomError.addressTaken }
+        if await freshFeatures(of: room) != nil { throw RoomError.addressTaken }
+    }
+
+    /// Joining a new room never fails for these reasons, so an existing room is the cause. Other reasons, such as the
+    /// service refusing us, are not told apart from the room being there and are shown as they are.
+    private static func meansRoomExists(_ failure: RoomJoinFailure) -> Bool {
+        switch failure {
+        case .nicknameConflict, .passwordRequired, .membersOnly: true
+        default: false
+        }
     }
 
     /// Settings of a lasting room. A group is private with members everyone can see, which is what OMEMO in groups

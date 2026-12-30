@@ -359,10 +359,13 @@ Data lives in SQLite through [GRDB](https://github.com/groue/GRDB.swift), with F
   what the room announces; the result is stored with the room (`room.kind`, migration `v17_room_kind`) and is
   refreshed whenever the room's information is read. A room whose kind is not known yet counts as a group. New groups
   are created members-only, non-anonymous and unlisted, and can be encrypted; new channels are created open, listed
-  and semi-anonymous, so that only moderators see people's addresses, and are never encrypted. The chat list can be
-  filtered to chats, groups or channels (`ConversationFilter`); the filter menu appears only when there is a room, and
-  a search always covers every conversation. The directory browser labels a result as a channel or a group in the
-  same way.
+  and semi-anonymous, so that only moderators see people's addresses, and are never encrypted. A new group always gets
+  a random address; a new channel may be given a chosen one (`RoomLocalPart`, MintzoCore: ASCII letters, digits, `.`,
+  `-` and `_`, 64 characters at most). `RoomService.createRoom` then refuses an address that is already in use, either
+  because the room answers a disco#info query or because joining it does not report the room as created, and it never
+  keeps the other room. The chat list can be filtered to chats, groups or channels (`ConversationFilter`); the filter
+  menu appears only when there is a room, and a search always covers every conversation. The directory browser labels
+  a result as a channel or a group in the same way.
 - **Address book.** `DeviceContactsModel` reads the device's contacts once, off the main thread, after the user taps
   "Choose from Contacts" in the new-chat and add-contact sheets; the system asks for permission at that moment, and
   on iOS 18 and later it offers to share only some contacts. `DeviceContactAddresses` and `DeviceContactSuggestion`

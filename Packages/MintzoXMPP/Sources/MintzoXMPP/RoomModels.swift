@@ -180,6 +180,8 @@ public struct MUCService: Sendable, Equatable {
 
 public enum RoomError: LocalizedError, Equatable {
     case invalidAddress
+    /// A room asked for under a chosen address already exists.
+    case addressTaken
     case invalidNickname
     case offline
     case noRoomService
@@ -195,6 +197,7 @@ public enum RoomError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .invalidAddress: return "This is not a valid group address."
+        case .addressTaken: return "That address is already in use."
         case .invalidNickname: return "Choose a nickname."
         case .offline: return "You are offline."
         case .noRoomService: return "The server does not offer group chats."

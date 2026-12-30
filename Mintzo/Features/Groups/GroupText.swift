@@ -24,6 +24,7 @@ func groupErrorText(_ error: Error) -> String {
     guard let error = error as? RoomError else { return error.localizedDescription }
     switch error {
     case .invalidAddress: return String(localized: "That doesn't look like a group address.")
+    case .addressTaken: return String(localized: "That address is already in use.")
     case .invalidNickname: return String(localized: "Choose a nickname.")
     case .offline: return String(localized: "You're offline.")
     case .noRoomService: return String(localized: "This server doesn't offer group chats.")
