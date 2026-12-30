@@ -18,6 +18,7 @@ implements.
 - [Building](#building)
 - [Continuous integration](#continuous-integration)
 - [Tips](#tips)
+- [Support](#support)
 - [Contributing](#contributing)
 - [Security](#security)
 - [Licenses](#licenses)
@@ -1001,6 +1002,12 @@ unlock nothing. A badge with the number of each in Settings and in the profile i
 sent to contacts or servers. Consumables cannot be restored, so each purchase is stored as an iCloud Keychain item, which
 survives reinstalling and follows the user between devices. `DonationLedger` counts each StoreKit transaction once and
 treats a refund as final.
+
+## Support
+
+Questions, feedback and help with the app: join the public support channel
+[mintzo@groups.chat.denibol.com](xmpp:mintzo@groups.chat.denibol.com?join) from any XMPP client. Bugs and feature
+requests are tracked as [GitHub issues](https://github.com/vggonz/mintzo/issues).
 
 ## Contributing
 
