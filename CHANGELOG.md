@@ -244,6 +244,9 @@ All notable changes to this project are documented in this file. The format foll
   still held in the shared container (the outbox and OMEMO locks) is now let go of when the grace period ends or the time
   runs out, a flush of the outbox stops when its lock was taken away, and the extension log records when that happened
   (`suspend:` line) so the cause can be confirmed.
+- A background refresh that iOS cut short could still end the app with a 0xDEAD10CC termination: the database and the
+  file locks are now let go of the moment the system asks the refresh to stop, before the work is cancelled, and again
+  when the wind-down ends. The extension log records it (`refresh: cut short by the system`).
 - The chat, the conversation list, the avatars and the call history stop updating, and the chat showed an error window,
   when iOS interrupted the database while the app was in the background; they now pick up again when the app returns.
   Deleting a call or clearing the call history no longer fails silently.

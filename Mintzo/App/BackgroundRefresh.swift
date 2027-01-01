@@ -51,13 +51,18 @@ enum BackgroundRefresh {
         }
         task.expirationHandler = {
             Task { @MainActor in
-                work.cancel()
-                // The catch-up answers to its own deadline rather than to cancellation. If it has not wound down by
-                // now, the database is let go of anyway: iOS kills a process it suspends holding a lock on it.
-                try? await Task.sleep(for: windDown)
                 guard !completion.isFinished else { return }
-                AppLaunch.shared.releaseDatabaseInBackground()
+                // The process may be suspended any moment from here, and iOS kills one it suspends holding a lock on
+                // a file in the shared container (0xDEAD10CC, seen on a refresh that was cut short at once). So the
+                // database and the locks go first, and the work is left to wind down afterwards.
+                AppLaunch.shared.releaseDatabaseInBackground("the refresh ran out of time")
                 ExtensionLog.add("refresh: cut short by the system")
+                // The catch-up answers to its own deadline rather than to cancellation; with the database let go of,
+                // whatever it still does fails at once.
+                work.cancel()
+                try? await Task.sleep(for: windDown)
+                // A cancelled run may still have taken a lock after the first release; none may outlive the task.
+                AppLaunch.shared.releaseDatabaseInBackground("the refresh ran out of time")
                 completion.finish(success: false)
             }
         }

@@ -433,11 +433,11 @@ final class AppLaunch {
 
     /// Lets go of the database when the app is in the background: iOS kills a process it suspends holding a lock on a
     /// database in the shared container. Not when the app came back to the foreground in the meantime.
-    func releaseDatabaseInBackground() {
+    func releaseDatabaseInBackground(_ reason: String = "the background work ended") {
         // A call, a wake for one, or a connection in its grace period keep using the database; `suspendConnection`
         // lets go of it when they are over.
         guard UIApplication.shared.applicationState != .active, !liveSessionOwnsDatabase else { return }
-        letGoBeforeSuspension("the background work ended")
+        letGoBeforeSuspension(reason)
     }
 
     private var liveSessionOwnsDatabase: Bool {
